@@ -1,0 +1,55 @@
+class AppError(Exception):
+    """Base class for all domain/application errors."""
+
+    status_code: int = 500
+    error_code: str = "internal_error"
+
+    def __init__(self, message: str = "An unexpected error occurred") -> None:
+        self.message = message
+        super().__init__(message)
+
+
+class InvalidAPIKeyError(AppError):
+    status_code = 401
+    error_code = "invalid_api_key"
+
+    def __init__(self, message: str = "API key is missing or invalid") -> None:
+        super().__init__(message)
+
+
+class QuotaExceededError(AppError):
+    status_code = 429
+    error_code = "quota_exceeded"
+
+    def __init__(
+        self, message: str = "API quota exceeded for this billing period"
+    ) -> None:
+        super().__init__(message)
+
+
+class RateLimitExceededError(AppError):
+    status_code = 429
+    error_code = "rate_limit_exceeded"
+
+    def __init__(self, message: str = "Too many requests") -> None:
+        super().__init__(message)
+
+
+class GeocodingNotFoundError(AppError):
+    status_code = 404
+    error_code = "geocoding_not_found"
+
+    def __init__(
+        self, message: str = "No matching address or coordinate found"
+    ) -> None:
+        super().__init__(message)
+
+
+class UpstreamServiceError(AppError):
+    status_code = 502
+    error_code = "upstream_service_error"
+
+    def __init__(
+        self, message: str = "An upstream routing engine failed to respond"
+    ) -> None:
+        super().__init__(message)

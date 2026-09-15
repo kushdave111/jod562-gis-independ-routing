@@ -1,0 +1,37 @@
+[project]
+name = "jod562-gis-backend"
+version = "0.1.0"
+description = "JOD562 GIS Platform & Fleet Engine Services"
+readme = "README.md"
+authors = [
+    { name = "ec-jay-chhaniyara", email = "jay.chhaniyara@easycater.co.in" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.20.0",
+    "asyncpg>=0.31.0",
+    "fastapi>=0.141.1",
+    "geoalchemy2>=0.20.0",
+    "httpx>=0.28.1",
+    "orjson>=3.12.0",
+    "pydantic-settings>=2.15.0",
+    "redis>=8.1.0",
+    "sqlalchemy>=2.0.52",
+    "uvicorn[standard]>=0.52.4",
+]
+
+[project.scripts]
+jod562-gis-backend = "jod562_gis_backend:main"
+
+[build-system]
+requires = ["uv_build>=0.12.13,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.3.1",
+    "pre-commit>=4.6.2",
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+    "ruff>=0.16.7",
+]
