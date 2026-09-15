@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -9,7 +10,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from jod562_gis_backend.api.deps import RedisDep
-from jod562_gis_backend.auth.dependencies import CurrentApiKey
+from jod562_gis_backend.auth.dependencies import (
+    CurrentPrincipal,
+    CurrentUser,
+)
 from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exceptions import AppError
 from jod562_gis_backend.core.logging import configure_logging
@@ -108,12 +112,41 @@ def create_app() -> FastAPI:
         ).model_dump()
 
     @app.get("/health/auth")
-    async def health_auth(request: Request, api_key: CurrentApiKey) -> dict:
+    async def health_auth(request: Request, principal: CurrentPrincipal) -> dict:
+        request_id = getattr(request.state, "request_id", None)
+        data: dict[str, Any]
+        if principal.is_user and principal.user:
+            data = {
+                "caller_type": "user",
+                "user_id": principal.user.user_id,
+                "email": principal.user.email,
+                "role": principal.user.role,
+                "org_id": principal.user.org_id,
+                "tenant_id": principal.user.tenant_id,
+            }
+        elif principal.api_key:
+            data = {
+                "caller_type": "api_key",
+                "org_id": principal.api_key.org_id,
+                "tenant_id": principal.api_key.tenant_id,
+                "monthly_quota": principal.api_key.monthly_quota,
+                "monthly_usage": principal.api_key.monthly_usage,
+            }
+        else:
+            data = {"caller_type": "unknown"}
+
+        return success_response(data, request_id=request_id).model_dump()
+
+    @app.get("/health/user")
+    async def health_user(request: Request, user: CurrentUser) -> dict:
         request_id = getattr(request.state, "request_id", None)
         return success_response(
             {
-                "org_id": api_key.org_id,
-                "tenant_id": api_key.tenant_id,
+                "user_id": user.user_id,
+                "email": user.email,
+                "role": user.role,
+                "org_id": user.org_id,
+                "tenant_id": user.tenant_id,
             },
             request_id=request_id,
         ).model_dump()

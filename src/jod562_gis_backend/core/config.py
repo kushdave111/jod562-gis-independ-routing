@@ -20,6 +20,18 @@ class Settings(BaseSettings):
     DATABASE_URL: str = Field(default="")
     REDIS_URL: str = Field(default="")
 
+    # Auth & JWT Configuration
+    AUTH_JWKS_URL: str | None = None
+    AUTH_PUBLIC_KEY: str | None = None
+    JWT_ALGORITHM: str = "RS256"
+    JWT_AUDIENCE: str | None = None
+    JWT_ISSUER: str | None = None
+
+    # Rate Limiting (Requests Per Minute)
+    RATE_LIMIT_CONSUMER_RPM: int = 60
+    RATE_LIMIT_DRIVER_RPM: int = 120
+    RATE_LIMIT_DEFAULT_RPM: int = 60
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -17,6 +17,44 @@ class InvalidAPIKeyError(AppError):
         super().__init__(message)
 
 
+class InvalidTokenError(AppError):
+    status_code = 401
+    error_code = "invalid_token"
+
+    def __init__(
+        self, message: str = "Authentication token is invalid or expired"
+    ) -> None:
+        super().__init__(message)
+
+
+class TokenRevokedError(AppError):
+    status_code = 401
+    error_code = "token_revoked"
+
+    def __init__(self, message: str = "Authentication token has been revoked") -> None:
+        super().__init__(message)
+
+
+class MissingAuthError(AppError):
+    status_code = 401
+    error_code = "missing_authentication"
+
+    def __init__(
+        self, message: str = "Authentication credentials were not provided"
+    ) -> None:
+        super().__init__(message)
+
+
+class InsufficientPermissionsError(AppError):
+    status_code = 403
+    error_code = "insufficient_permissions"
+
+    def __init__(
+        self, message: str = "You do not have permission to access this resource"
+    ) -> None:
+        super().__init__(message)
+
+
 class QuotaExceededError(AppError):
     status_code = 429
     error_code = "quota_exceeded"
