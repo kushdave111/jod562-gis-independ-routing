@@ -1,7 +1,31 @@
+import socket
 from functools import lru_cache
+from urllib.parse import urlparse, urlunparse
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _resolve_host_fallback(url_str: str) -> str:
+    if not url_str:
+        return url_str
+    try:
+        parsed = urlparse(url_str)
+        if (
+            parsed.hostname
+            and "." not in parsed.hostname
+            and parsed.hostname != "localhost"
+        ):
+            mdns_host = f"{parsed.hostname}.local"
+            try:
+                socket.getaddrinfo(mdns_host, parsed.port or 80)
+                netloc = parsed.netloc.replace(f"@{parsed.hostname}", f"@{mdns_host}")
+                return urlunparse(parsed._replace(netloc=netloc))
+            except socket.gaierror:
+                return url_str
+    except ValueError, socket.gaierror:
+        return url_str
+    return url_str
 
 
 class Settings(BaseSettings):
@@ -19,6 +43,11 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str = Field(default="")
     REDIS_URL: str = Field(default="")
+
+    @field_validator("DATABASE_URL", "REDIS_URL", mode="after")
+    @classmethod
+    def resolve_lan_host(cls, v: str) -> str:
+        return _resolve_host_fallback(v)
 
     # Auth & JWT Configuration
     AUTH_JWKS_URL: str | None = None

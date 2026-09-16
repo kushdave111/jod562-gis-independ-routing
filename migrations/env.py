@@ -5,11 +5,10 @@ from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+# Import every model module here so Alembic's autogenerate can see them.
+import jod562_gis_backend.models  # noqa: F401
 from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.db.base import Base
-
-# Import every model module here so Alembic's autogenerate can see them.
-from jod562_gis_backend.models.api_key import ApiKey  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
