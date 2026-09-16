@@ -12,25 +12,25 @@ Every HTTP request moves through an enterprise middleware onion and a strict 5-l
 
 ```mermaid
 flowchart TD
-    Client([Client / Frontend / Mobile]) -->|HTTP Request| CORS[1. CORSMiddleware\nValidates Origin / Pre-flight]
-    CORS --> MetricsIn[2. MetricsMiddleware\nStarts High-Precision Timer]
-    MetricsIn --> CtxIn[3. RequestContextMiddleware\nExtracts/Generates X-Request-ID\nBinds correlation_id_ctx]
-    CtxIn --> Auth[4. Auth & Rate Limiter\nVerify JWT / API Key\nSliding Window Quota]
+    Client(["Client / Frontend / Mobile"]) -->|HTTP Request| CORS["1. CORSMiddleware<br/>Validates Origin / Pre-flight"]
+    CORS --> MetricsIn["2. MetricsMiddleware<br/>Starts High-Precision Timer"]
+    MetricsIn --> CtxIn["3. RequestContextMiddleware<br/>Extracts/Generates X-Request-ID<br/>Binds correlation_id_ctx"]
+    CtxIn --> Auth["4. Auth & Rate Limiter<br/>Verify JWT / API Key<br/>Sliding Window Quota"]
 
-    subgraph Application Core
-        Auth --> Router[5. API Router - Thin Transport\napi/v1/endpoints/...]
-        Router --> Service[6. Domain Service Layer\nservices/...\nBusiness Rules & Caching]
-        Service -->|Cache Hit?| Redis[(Redis Cache)]
-        Service -->|Cache Miss / Write| Repo[7. Data Access Layer\nrepositories/...\nSQLAlchemy 2.0 + PostGIS]
-        Repo --> PostGIS[(PostgreSQL + PostGIS)]
+    subgraph AppCore["Application Core"]
+        Auth --> Router["5. API Router - Thin Transport<br/>api/v1/endpoints/..."]
+        Router --> Service["6. Domain Service Layer<br/>services/...<br/>Business Rules & Caching"]
+        Service -->|Cache Hit?| Redis[("Redis Cache")]
+        Service -->|Cache Miss / Write| Repo["7. Data Access Layer<br/>repositories/...<br/>SQLAlchemy 2.0 + PostGIS"]
+        Repo --> PostGIS[("PostgreSQL + PostGIS")]
     end
 
     Repo -->|ORM Entities / Geometries| Service
     Service -->|Pydantic DTOs| Router
-    Router --> Envelope[8. ApiResponseFactory\nFormat {success, data, error, meta}]
+    Router --> Envelope["8. ApiResponseFactory<br/>Format: success, data, error, meta"]
 
-    Envelope --> CtxOut[3. RequestContextMiddleware\nInject X-Request-ID\nInject X-Response-Time-Ms]
-    CtxOut --> MetricsOut[2. MetricsMiddleware\nRecord Latency + Status Code]
+    Envelope --> CtxOut["3. RequestContextMiddleware<br/>Inject X-Request-ID<br/>Inject X-Response-Time-Ms"]
+    CtxOut --> MetricsOut["2. MetricsMiddleware<br/>Record Latency + Status Code"]
     MetricsOut --> Client
 ```
 
@@ -42,13 +42,13 @@ When introducing a new domain capability, follow this sequential path to preserv
 
 ```mermaid
 flowchart LR
-    A[1. Model\nSQLAlchemy + GeoAlchemy2] --> B[2. Migration\nAlembic + GIST Spatial Index]
-    B --> C[3. Repository\nDAL + PostGIS Spatial Query]
-    C --> D[4. Service\nBaseGISService + Cache + Validation]
-    D --> E[5. Schema\nPydantic DTOs & GeoJSON]
-    E --> F[6. API Endpoint\nThin Route + Envelope]
-    F --> G[7. Pytest\nUnit & Integration Tests]
-    G --> H[8. Quality Gates\nRuff + Mypy + Pre-commit]
+    A["1. Model<br/>SQLAlchemy + GeoAlchemy2"] --> B["2. Migration<br/>Alembic + GIST Spatial Index"]
+    B --> C["3. Repository<br/>DAL + PostGIS Spatial Query"]
+    C --> D["4. Service<br/>BaseGISService + Cache + Validation"]
+    D --> E["5. Schema<br/>Pydantic DTOs & GeoJSON"]
+    E --> F["6. API Endpoint<br/>Thin Route + Envelope"]
+    F --> G["7. Pytest<br/>Unit & Integration Tests"]
+    G --> H["8. Quality Gates<br/>Ruff + Mypy + Pre-commit"]
 ```
 
 ---
