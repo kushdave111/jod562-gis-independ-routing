@@ -57,7 +57,7 @@ class Settings(BaseSettings):
     JWT_ISSUER: str | None = None
 
     # CORS Configuration
-    CORS_ORIGINS: list[str] = Field(default=["*"])
+    CORS_ORIGINS: list[str] | str = Field(default=["*"])
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

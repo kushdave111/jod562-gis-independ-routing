@@ -146,3 +146,23 @@ async def test_unhandled_exception_logged():
             args, kwargs = mock_log.call_args
             assert "Unhandled application error" in args[0]
             assert "request_id" in kwargs["extra"]
+
+
+def test_settings_cors_origins_parsing():
+    from jod562_gis_backend.core.config import Settings
+
+    # Wildcard string
+    s1 = Settings(CORS_ORIGINS="*")
+    assert s1.CORS_ORIGINS == ["*"]
+
+    # Comma-separated string
+    s2 = Settings(CORS_ORIGINS="http://localhost:3000, https://example.com")
+    assert s2.CORS_ORIGINS == ["http://localhost:3000", "https://example.com"]
+
+    # JSON-formatted list string
+    s3 = Settings(CORS_ORIGINS='["http://localhost:3000", "https://example.com"]')
+    assert s3.CORS_ORIGINS == ["http://localhost:3000", "https://example.com"]
+
+    # Native list
+    s4 = Settings(CORS_ORIGINS=["http://localhost:3000", "https://example.com"])
+    assert s4.CORS_ORIGINS == ["http://localhost:3000", "https://example.com"]
