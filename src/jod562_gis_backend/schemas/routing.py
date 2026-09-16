@@ -1,11 +1,15 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from jod562_gis_backend.schemas.common import Coordinate
 
 
 class Maneuver(BaseModel):
+    """Maneuver guidance for a single navigation transition."""
+
+    model_config = ConfigDict(from_attributes=True)
+
     type: str = Field(
         ...,
         description="depart, turn, new_name, merge, on_ramp, off_ramp, fork, end_of_road, arrive",
@@ -20,7 +24,11 @@ class Maneuver(BaseModel):
 
 
 class RouteStep(BaseModel):
-    instruction: str = Field(..., description="Human readable driving instruction")
+    """Single turn-by-turn navigation step within a route leg."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    instruction: str = Field(..., description="Human-readable driving instruction")
     distance_meters: float = Field(..., ge=0.0)
     duration_seconds: float = Field(..., ge=0.0)
     maneuver: Maneuver
@@ -30,6 +38,10 @@ class RouteStep(BaseModel):
 
 
 class RouteLeg(BaseModel):
+    """Route section between two waypoints."""
+
+    model_config = ConfigDict(from_attributes=True)
+
     distance_meters: float = Field(..., ge=0.0)
     duration_seconds: float = Field(..., ge=0.0)
     start_location: Coordinate
@@ -38,6 +50,10 @@ class RouteLeg(BaseModel):
 
 
 class RouteDirectionsRequest(BaseModel):
+    """Request payload for route generation between origin and destination."""
+
+    model_config = ConfigDict(from_attributes=True)
+
     origin: Coordinate
     destination: Coordinate
     waypoints: list[Coordinate] = Field(default_factory=list)
@@ -48,6 +64,10 @@ class RouteDirectionsRequest(BaseModel):
 
 
 class RouteDirectionsResponse(BaseModel):
+    """Turn-by-turn routing calculation response."""
+
+    model_config = ConfigDict(from_attributes=True)
+
     summary: str = Field(..., description="Short summary of the major roads used")
     total_distance_meters: float = Field(..., ge=0.0)
     total_duration_seconds: float = Field(..., ge=0.0)
@@ -58,12 +78,20 @@ class RouteDirectionsResponse(BaseModel):
 
 
 class DistanceMatrixRequest(BaseModel):
+    """Request payload for many-to-many distance and duration matrix calculation."""
+
+    model_config = ConfigDict(from_attributes=True)
+
     origins: list[Coordinate] = Field(..., min_length=1)
     destinations: list[Coordinate] = Field(..., min_length=1)
     costing: Literal["auto", "truck", "motorcycle", "bicycle", "pedestrian"] = "auto"
 
 
 class MatrixElement(BaseModel):
+    """Calculated duration and distance pair for a single origin-destination cell."""
+
+    model_config = ConfigDict(from_attributes=True)
+
     origin_index: int
     destination_index: int
     distance_meters: float
@@ -72,6 +100,22 @@ class MatrixElement(BaseModel):
 
 
 class DistanceMatrixResponse(BaseModel):
+    """Full distance matrix calculation response."""
+
+    model_config = ConfigDict(from_attributes=True)
+
     origins: list[Coordinate]
     destinations: list[Coordinate]
     matrix: list[list[MatrixElement]]
+
+
+__all__ = [
+    "DistanceMatrixRequest",
+    "DistanceMatrixResponse",
+    "Maneuver",
+    "MatrixElement",
+    "RouteDirectionsRequest",
+    "RouteDirectionsResponse",
+    "RouteLeg",
+    "RouteStep",
+]

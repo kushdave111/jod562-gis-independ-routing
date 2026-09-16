@@ -20,6 +20,8 @@ dependencies = [
     "redis>=8.1.0",
     "sqlalchemy>=2.0.52",
     "uvicorn[standard]>=0.52.4",
+    "geojson-pydantic>=2.1.2",
+    "shapely>=2.1.2",
 ]
 
 [project.scripts]
@@ -37,3 +39,13 @@ dev = [
     "pytest-asyncio>=1.4.0",
     "ruff>=0.16.7",
 ]
+
+[tool.mypy]
+python_version = "3.14"
+strict = false
+warn_return_any = true
+warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+module = ["shapely.*"]
+ignore_missing_imports = true

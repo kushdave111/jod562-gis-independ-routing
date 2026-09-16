@@ -4,11 +4,16 @@ from pydantic import ValidationError
 from sqlalchemy import BigInteger, CheckConstraint
 
 from jod562_gis_backend.db.base import Base
-from jod562_gis_backend.schemas.common import Coordinate
-from jod562_gis_backend.schemas.gis_geojson import BBox
-from jod562_gis_backend.schemas.gis_places import PincodeLookupResponse, POIResponse
-from jod562_gis_backend.schemas.gis_routing import (
+from jod562_gis_backend.schemas import (
+    BBox,
+    Coordinate,
+    Feature,
+    FeatureCollection,
+    PincodeLookupResponse,
+    Point,
+    POIResponse,
     RouteDirectionsRequest,
+    to_geojson_geometry,
 )
 
 EXPECTED_GIS_TABLES = [
@@ -171,3 +176,52 @@ def test_schemas_validation():
         costing="auto",
     )
     assert route_req.costing == "auto"
+
+
+def test_poi_from_attributes_with_spatial_geom():
+    """Verify that POIResponse can serialize directly from an ORM-like object with WKBElement geom."""
+    import shapely
+    from geoalchemy2.elements import WKBElement
+
+    point = shapely.Point(77.2090, 28.6139)
+    wkb = shapely.to_wkb(point)
+    wkb_elem = WKBElement(wkb)
+
+    class MockPOIModel:
+        id = 101
+        place_id = 999
+        place_name = "Rashtrapati Bhavan"
+        place_type = "landmark"
+        category_group = "government"
+        full_address = "New Delhi, Delhi 110004"
+        contact_number = None
+        website = "https://presidentofindia.gov.in"
+        geom = wkb_elem
+        status = "active"
+
+    response = POIResponse.model_validate(MockPOIModel())
+    assert response.id == 101
+    assert response.place_name == "Rashtrapati Bhavan"
+    assert response.location.lat == 28.6139
+    assert response.location.lng == 77.2090
+    assert response.location.geojson_coordinates == (77.2090, 28.6139)
+
+
+def test_geojson_pydantic_integration():
+    """Verify geojson-pydantic models and to_geojson_geometry conversion."""
+    import shapely
+    from geoalchemy2.elements import WKBElement
+
+    pt = Point(type="Point", coordinates=(77.2090, 28.6139))
+    feature = Feature(type="Feature", geometry=pt, properties={"name": "India Gate"})
+    assert feature.geometry.type == "Point"
+    assert feature.properties["name"] == "India Gate"
+
+    collection = FeatureCollection(type="FeatureCollection", features=[feature])
+    assert len(collection.features) == 1
+
+    # Test conversion from WKBElement
+    shapely_pt = shapely.Point(77.2090, 28.6139)
+    wkb_elem = WKBElement(shapely.to_wkb(shapely_pt))
+    converted = to_geojson_geometry(wkb_elem)
+    assert converted.type == "Point"
