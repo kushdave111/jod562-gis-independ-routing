@@ -56,6 +56,39 @@ class Settings(BaseSettings):
     JWT_AUDIENCE: str | None = None
     JWT_ISSUER: str | None = None
 
+    # CORS Configuration
+    CORS_ORIGINS: list[str] = Field(default=["*"])
+
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def assemble_cors_origins(cls, v: object) -> list[str]:
+        if isinstance(v, str):
+            v_str = v.strip()
+            if v_str.startswith("[") and v_str.endswith("]"):
+                import json
+
+                try:
+                    parsed = json.loads(v_str)
+                    if isinstance(parsed, list):
+                        return [
+                            str(item).strip() for item in parsed if str(item).strip()
+                        ]
+                except ValueError, TypeError:
+                    v_str = v_str.strip("[]")
+            return [origin.strip() for origin in v_str.split(",") if origin.strip()]
+        if isinstance(v, (list, tuple, set)):
+            return [str(item).strip() for item in v if str(item).strip()]
+        return ["*"]
+
+    # Database Connection Pooling
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 20
+    DB_POOL_TIMEOUT: int = 30
+    DB_POOL_RECYCLE: int = 1800
+
+    # Logging Configuration
+    LOG_FORMAT: str = "json"
+
     # Rate Limiting (Requests Per Minute)
     RATE_LIMIT_CONSUMER_RPM: int = 60
     RATE_LIMIT_DRIVER_RPM: int = 120

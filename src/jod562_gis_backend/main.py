@@ -1,32 +1,37 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request, status
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from jod562_gis_backend.api.deps import RedisDep
+from jod562_gis_backend.api.v1.router import api_v1_router
 from jod562_gis_backend.auth.dependencies import (
     CurrentPrincipal,
     CurrentUser,
 )
 from jod562_gis_backend.core.config import settings
-from jod562_gis_backend.core.exceptions import AppError
-from jod562_gis_backend.core.logging import configure_logging
+from jod562_gis_backend.core.exception_handlers import GlobalExceptionHandler
+from jod562_gis_backend.core.logging import LoggingManager
+from jod562_gis_backend.core.metrics import MetricsMiddleware, metrics_collector
 from jod562_gis_backend.core.middleware import RequestContextMiddleware
-from jod562_gis_backend.core.responses import error_response, success_response
+from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.db.redis import close_redis
 from jod562_gis_backend.db.session import engine
 
-configure_logging()
+LoggingManager.configure(
+    level=settings.LOG_LEVEL,
+    log_format=settings.LOG_FORMAT,
+)
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     yield
     await close_redis()
     await engine.dispose()
@@ -41,43 +46,16 @@ def create_app() -> FastAPI:
     )
 
     app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(MetricsMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.CORS_ORIGINS,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
-    @app.exception_handler(AppError)
-    async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
-        request_id = getattr(request.state, "request_id", None)
-        envelope = error_response(exc.error_code, exc.message, request_id=request_id)
-        return JSONResponse(status_code=exc.status_code, content=envelope.model_dump())
-
-    @app.exception_handler(RequestValidationError)
-    async def validation_error_handler(
-        request: Request, exc: RequestValidationError
-    ) -> JSONResponse:
-        request_id = getattr(request.state, "request_id", None)
-        details = [
-            {"field": ".".join(str(p) for p in err["loc"]), "issue": err["msg"]}
-            for err in exc.errors()
-        ]
-        envelope = error_response(
-            "validation_error",
-            "Request parameters failed validation",
-            request_id=request_id,
-            details=details,
-        )
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            content=envelope.model_dump(),
-        )
-
-    @app.exception_handler(Exception)
-    async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
-        request_id = getattr(request.state, "request_id", None)
-        envelope = error_response(
-            "internal_error", "An unexpected error occurred", request_id=request_id
-        )
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content=envelope.model_dump(),
-        )
+    GlobalExceptionHandler.register(app)
 
     @app.get("/health")
     async def health(request: Request) -> dict:
@@ -150,6 +128,15 @@ def create_app() -> FastAPI:
             },
             request_id=request_id,
         ).model_dump()
+
+    @app.get("/metrics", response_class=PlainTextResponse)
+    async def metrics() -> PlainTextResponse:
+        return PlainTextResponse(
+            content=metrics_collector.generate_prometheus_exposition(),
+            media_type="text/plain; version=0.0.4; charset=utf-8",
+        )
+
+    app.include_router(api_v1_router, prefix=settings.API_V1_PREFIX)
 
     return app
 

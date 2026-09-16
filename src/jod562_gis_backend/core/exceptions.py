@@ -91,3 +91,11 @@ class UpstreamServiceError(AppError):
         self, message: str = "An upstream routing engine failed to respond"
     ) -> None:
         super().__init__(message)
+
+
+class NotFoundError(AppError):
+    status_code = 404
+    error_code = "not_found"
+
+    def __init__(self, message: str = "Requested resource not found") -> None:
+        super().__init__(message)
