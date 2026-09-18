@@ -27,6 +27,9 @@
 - **Static Typing**:
   - All public methods, functions, and endpoints must be fully type-annotated (`mypy` strict compliance).
   - Avoid `Any` wherever possible; use generics or Pydantic models.
+- **Pydantic Settings & Environment Parsing**:
+  - For collection fields populated from environment variables or `.env` files (e.g., `CORS_ORIGINS: list[str] | str`), allow `str` in the union type.
+  - `pydantic-settings` attempts `json.loads(...)` on strict list types prior to model validators. Allowing `str` ensures comma-separated strings or wildcards reach `@field_validator(..., mode="before")` safely.
 
 ## 3. Error Handling & Responses
 - **Response Format**:
@@ -38,7 +41,8 @@
   - Global ASGI handler captures unexpected errors, logs full traceback via `logger.exception(...)`, and returns a sanitized `500` JSON response.
 
 ## 4. Observability & Logging
-- Log with standard `logger = logging.getLogger(__name__)`.
+- **Emission vs. Configuration**: Feature modules must always use standard `logger = logging.getLogger(__name__)`. Do not create or import module-level wrapper loggers.
+- **Centralized Configuration**: All formatting (`JsonFormatter`), log levels, and handlers are configured once at startup in `core/logging.py` via `LoggingManager.configure(...)`.
 - Structured JSON logging (`JsonFormatter`) is enabled by default.
 - Request correlation ID (`request_id`) is automatically injected into logs via `correlation_id_ctx` in `RequestContextMiddleware`. Do not manually append `request_id` to message strings.
 
