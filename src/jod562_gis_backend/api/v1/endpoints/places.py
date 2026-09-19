@@ -2,10 +2,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Request
 
-from jod562_gis_backend.api.deps import PlacesServiceDep
 from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.schemas.common import Coordinate, PaginationMeta
 from jod562_gis_backend.schemas.places import POISearchRequest
+from jod562_gis_backend.services.places import PlacesServiceDep
 
 router = APIRouter()
 
