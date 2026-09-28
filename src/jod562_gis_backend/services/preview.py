@@ -1297,9 +1297,9 @@ def render_map_preview_html() -> str:
         <div class="control-card">
           <div class="section-title">API Endpoint Specification</div>
           <div style="font-size: 11px; color: var(--text-secondary); line-height: 1.6;">
-            • <strong>Route Directions</strong>: <code>POST /v1/routing/directions</code><br/>
-            • <strong>Nearest Road Snap</strong>: <code>GET /v1/routing/nearest-road</code><br/>
-            • <strong>Distance Matrix</strong>: <code>POST /v1/routing/matrix</code><br/>
+            • <strong>Route Directions</strong>: <code>POST /v1/route/directions</code> (or <code>POST /v1/route</code>)<br/>
+            • <strong>Nearest Road Snap</strong>: <code>GET /v1/route/nearest-road</code><br/>
+            • <strong>Distance Matrix</strong>: <code>POST /v1/route/matrix</code><br/>
             • <strong>Vector Tile (MVT)</strong>: <code>GET /v1/tiles/{z}/{x}/{y}.pbf</code><br/>
             • <strong>Mapbox Style Spec</strong>: <code>GET /v1/tiles/style.json</code>
           </div>
@@ -1530,7 +1530,7 @@ def render_map_preview_html() -> str:
       }
 
       try {
-        const res = await fetch(`${origin}/v1/routing/directions`, {
+        const res = await fetch(`${origin}/v1/route/directions`, {
           method: 'POST',
           headers: headers,
           body: JSON.stringify(payload)
@@ -1651,7 +1651,7 @@ def render_map_preview_html() -> str:
       }
 
       try {
-        const res = await fetch(`${origin}/v1/routing/nearest-road?lat=${lat}&lng=${lng}&radius=200`, {
+        const res = await fetch(`${origin}/v1/route/nearest-road?lat=${lat}&lng=${lng}&radius=200`, {
           headers: headers
         });
         const json = await res.json();
@@ -1887,7 +1887,7 @@ def render_map_preview_html() -> str:
 
       // Route directions cURL
       document.getElementById('snippet-curl-route').textContent =
-`curl -X POST "${origin}/v1/routing/directions" \\
+`curl -X POST "${origin}/v1/route/directions" \\
   -H "Content-Type: application/json" \\
   ${keyHeader}\\
   -d '{
@@ -1907,7 +1907,7 @@ def render_map_preview_html() -> str:
 
       // Nearest Road
       document.getElementById('snippet-nearest-road').textContent =
-`const res = await fetch("${origin}/v1/routing/nearest-road?lat=22.3072&lng=73.1812&radius=100", {
+`const res = await fetch("${origin}/v1/route/nearest-road?lat=22.3072&lng=73.1812&radius=100", {
   headers: { "X-API-Key": "${activeApiKey}" }
 });
 const { data } = await res.json();

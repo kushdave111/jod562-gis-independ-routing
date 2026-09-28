@@ -22,7 +22,8 @@ def _serialize(data: Any) -> Any:
     return data.model_dump() if hasattr(data, "model_dump") else data
 
 
-@router.post("/directions")
+@router.post("", summary="Calculate route directions")
+@router.post("/directions", summary="Calculate route directions (alias)")
 async def calculate_route_directions(
     request: Request,
     body: RouteDirectionsRequest,

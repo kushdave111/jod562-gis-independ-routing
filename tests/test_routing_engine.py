@@ -603,13 +603,24 @@ async def test_api_directions_endpoint_osrm_car():
             "destination": {"lat": 28.6239, "lng": 77.2190},
             "profile": "car",
         }
-        res = await client.post("/v1/routing/directions", json=payload)
+        # 1. Test primary endpoint: /v1/route/directions
+        res = await client.post("/v1/route/directions", json=payload)
         assert res.status_code == 200
         data = res.json()
         assert data["success"] is True
         assert data["data"]["summary"] == "Fastest route via NH-48"
         assert data["data"]["engine_used"] == "osrm"
         assert data["data"]["cost_overlay"]["fuel_cost_inr"] == 107.0
+
+        # 2. Test direct alias: POST /v1/route
+        res_direct = await client.post("/v1/route", json=payload)
+        assert res_direct.status_code == 200
+        assert res_direct.json()["success"] is True
+
+        # 3. Test legacy backwards compatibility: POST /v1/routing/directions
+        res_legacy = await client.post("/v1/routing/directions", json=payload)
+        assert res_legacy.status_code == 200
+        assert res_legacy.json()["success"] is True
 
 
 @pytest.mark.asyncio
