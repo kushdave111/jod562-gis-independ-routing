@@ -376,7 +376,76 @@ def build_valhalla_tiles(osm_xml_path: Path, osm_pbf_path: Path | None = None) -
             "Valhalla Config Generation",
         )
 
-    # 2. Build Valhalla tiles from OSM PBF (override entrypoint to bypass /entrypoint.sh)
+    # Clean up any partial previous valhalla_tiles directory from interrupted builds
+    tiles_dir = VALHALLA_DATA_DIR / "valhalla_tiles"
+    if tiles_dir.is_dir() and not (VALHALLA_DATA_DIR / "valhalla_tiles.tar").is_file():
+        logger.info(
+            "Cleaning up partial previous valhalla_tiles directory: %s", tiles_dir
+        )
+        shutil.rmtree(tiles_dir, ignore_errors=True)
+
+    # 2. Sort OSM PBF to guarantee sorted node and way IDs (required by Valhalla mjolnir)
+    sorted_pbf = VALHALLA_DATA_DIR / "network_sorted.osm.pbf"
+    if not sorted_pbf.is_file() or (
+        target_osm.is_file() and sorted_pbf.stat().st_mtime < target_osm.stat().st_mtime
+    ):
+        logger.info("==========================================")
+        logger.info("SORTING OSM PBF FOR VALHALLA COMPLIANCE")
+        logger.info("==========================================")
+        sorted_success = False
+        try:
+            run_command(
+                [
+                    "docker",
+                    "run",
+                    "--rm",
+                    "--entrypoint",
+                    "",
+                    "-v",
+                    f"{valhalla_mount}:/custom_files",
+                    valhalla_image,
+                    "osmium",
+                    "sort",
+                    f"/custom_files/{target_osm.name}",
+                    "-o",
+                    f"/custom_files/{sorted_pbf.name}",
+                    "--overwrite",
+                ],
+                "OSM PBF Sort (via Valhalla container)",
+            )
+            sorted_success = True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "osmium sort via Valhalla container failed: %s; trying osmium-tool...",
+                exc,
+            )
+
+        if not sorted_success:
+            run_command(
+                [
+                    "docker",
+                    "run",
+                    "--rm",
+                    "-v",
+                    f"{valhalla_mount}:/data",
+                    "stefda/osmium-tool:latest",
+                    "osmium",
+                    "sort",
+                    f"/data/{target_osm.name}",
+                    "-o",
+                    f"/data/{sorted_pbf.name}",
+                    "--overwrite",
+                ],
+                "OSM PBF Sort (via stefda/osmium-tool)",
+            )
+
+    tiles_input_pbf = (
+        f"/custom_files/{sorted_pbf.name}"
+        if sorted_pbf.is_file()
+        else f"/custom_files/{target_osm.name}"
+    )
+
+    # 3. Build Valhalla tiles from sorted OSM PBF
     run_command(
         [
             "docker",
@@ -390,7 +459,7 @@ def build_valhalla_tiles(osm_xml_path: Path, osm_pbf_path: Path | None = None) -
             "valhalla_build_tiles",
             "-c",
             "/custom_files/valhalla.json",
-            "/custom_files/network.osm.pbf",
+            tiles_input_pbf,
         ],
         "Valhalla Build Tiles",
     )

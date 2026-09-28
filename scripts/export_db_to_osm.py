@@ -161,9 +161,9 @@ async def export_postgis_to_osm(
                             total_nodes += 1
                             way_node_refs.append(nid)
 
-                    # Build way entry
+                    # Build way entry (strictly sequential IDs to guarantee sorted OSM output)
                     total_ways += 1
-                    way_id = (road.id * 10) + line_idx if road.id else total_ways
+                    way_id = total_ways
 
                     ways_file.write(
                         f'  <way id="{way_id}" version="1" timestamp="2026-01-01T00:00:00Z">\n'
