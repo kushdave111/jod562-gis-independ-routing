@@ -138,7 +138,13 @@ def _link_or_copy(src: Path, dst: Path) -> None:
 
 
 def get_osrm_image() -> str:
-    """Find available OSRM image locally, defaulting to ghcr or docker hub."""
+    """Find available OSRM image locally, defaulting to osrm/osrm-backend:latest."""
+    import os
+
+    env_img = os.environ.get("OSRM_IMAGE")
+    if env_img:
+        return env_img
+
     candidates = [
         "osrm/osrm-backend:latest",
         "ghcr.io/project-osrm/osrm-backend:latest",
@@ -153,7 +159,7 @@ def get_osrm_image() -> str:
         if res.returncode == 0:
             logger.info("Using locally cached OSRM image: %s", img)
             return img
-    return "ghcr.io/project-osrm/osrm-backend:latest"
+    return "osrm/osrm-backend:latest"
 
 
 def get_valhalla_image() -> str:

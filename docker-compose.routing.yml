@@ -27,7 +27,7 @@ services:
       - gis-network
 
   osrm:
-    image: ${OSRM_IMAGE:-ghcr.io/project-osrm/osrm-backend:latest}
+    image: ${OSRM_IMAGE:-osrm/osrm-backend:latest}
     container_name: jod562-osrm
     restart: unless-stopped
     ports:
