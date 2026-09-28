@@ -23,6 +23,7 @@ dependencies = [
     "geojson-pydantic>=2.1.2",
     "shapely>=2.1.2",
     "pillow>=12.3.0",
+    "osmium>=4.3.1",
 ]
 
 [project.scripts]
@@ -48,5 +49,5 @@ warn_return_any = true
 warn_unused_configs = true
 
 [[tool.mypy.overrides]]
-module = ["shapely.*"]
+module = ["asyncpg.*", "shapely.*", "osmium.*"]
 ignore_missing_imports = true

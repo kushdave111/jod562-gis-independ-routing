@@ -10,6 +10,7 @@ class LayerKey(str, Enum):
     WATERWAYS = "waterways"
     WATERBODIES = "waterbodies"
     TRANSPORT_AREAS = "transport_areas"
+    ROADS = "roads"
     LULC = "lulc"
     ALL = "all"
 

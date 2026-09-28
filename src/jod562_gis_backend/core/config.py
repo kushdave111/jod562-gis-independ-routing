@@ -44,9 +44,18 @@ class Settings(BaseSettings):
     DATABASE_URL: str = Field(default="")
     REDIS_URL: str = Field(default="")
 
-    @field_validator("DATABASE_URL", "REDIS_URL", mode="after")
+    @field_validator(
+        "DATABASE_URL",
+        "REDIS_URL",
+        "MARTIN_URL",
+        "VALHALLA_URL",
+        "OSRM_URL",
+        mode="after",
+    )
     @classmethod
-    def resolve_lan_host(cls, v: str) -> str:
+    def resolve_lan_host(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
         return _resolve_host_fallback(v)
 
     # Auth & JWT Configuration
@@ -111,6 +120,14 @@ class Settings(BaseSettings):
     MARTIN_URL: str | None = "http://gisserver:3001"
     MARTIN_TIMEOUT_SECONDS: float = 10.0
     MAP_TILE_CACHE_TTL_SECONDS: int = 86400  # 1 day
+
+    # Routing Engine Configurations
+    VALHALLA_URL: str | None = "http://localhost:8012"
+    VALHALLA_TIMEOUT_SECONDS: float = 10.0
+    OSRM_URL: str | None = "http://localhost:5005"
+    OSRM_TIMEOUT_SECONDS: float = 5.0
+    ROUTING_CACHE_TTL_SECONDS: int = 300  # 5 minutes
+    MATRIX_CACHE_TTL_SECONDS: int = 600  # 10 minutes
 
 
 @lru_cache

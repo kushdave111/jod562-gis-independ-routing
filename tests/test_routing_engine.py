@@ -1,0 +1,765 @@
+import json
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from jod562_gis_backend.auth.api_key import ApiKeyContext
+from jod562_gis_backend.auth.dependencies import get_current_principal
+from jod562_gis_backend.auth.principal import AuthPrincipal
+from jod562_gis_backend.clients.osrm import OSRMClient
+from jod562_gis_backend.clients.valhalla import (
+    ValhallaClient,
+    decode_polyline6,
+    encode_polyline6,
+)
+from jod562_gis_backend.core.exceptions import UpstreamServiceError
+from jod562_gis_backend.main import app
+from jod562_gis_backend.schemas.common import Coordinate
+from jod562_gis_backend.schemas.routing import (
+    CostOverlaySummary,
+    DualCoordinatePUDO,
+    EnginePreference,
+    FuelType,
+    NearestRoadResponse,
+    OptimizationObjective,
+    RouteDirectionsRequest,
+    RouteDirectionsResponse,
+    TruckAttributes,
+    TruckClearanceHeight,
+    TruckGVWClass,
+    VehicleProfileType,
+)
+from jod562_gis_backend.services.cost_engine import CostOverlayEngine
+from jod562_gis_backend.services.routing import RoutingService, get_routing_service
+
+
+@pytest.fixture(autouse=True)
+def setup_auth_dependencies():
+    mock_principal = AuthPrincipal(
+        api_key=ApiKeyContext(
+            key_id="test_key_routing",
+            org_id="test_org",
+            tenant_id="test_tenant",
+            is_revoked=False,
+        )
+    )
+    app.dependency_overrides[get_current_principal] = lambda: mock_principal
+    yield
+    app.dependency_overrides.clear()
+
+
+# ==============================================================================
+# 1. Valhalla Client & Polyline6 Unit Tests
+# ==============================================================================
+
+
+def test_polyline6_encoding_and_decoding():
+    original_coords = [
+        [77.209025, 28.613939],
+        [77.219500, 28.625000],
+        [77.230000, 28.630000],
+    ]
+    encoded = encode_polyline6(original_coords)
+    assert isinstance(encoded, str)
+    assert len(encoded) > 0
+
+    decoded = decode_polyline6(encoded)
+    assert len(decoded) == len(original_coords)
+    for orig, dec in zip(original_coords, decoded):
+        assert pytest.approx(orig[0], abs=1e-5) == dec[0]
+        assert pytest.approx(orig[1], abs=1e-5) == dec[1]
+
+
+def test_valhalla_costing_options_truck():
+    client = ValhallaClient()
+    attrs = TruckAttributes(
+        gvw_class=TruckGVWClass.T_16T,
+        clearance_height=TruckClearanceHeight.H_4_0M,
+        width_meters=2.5,
+        length_meters=10.0,
+        axle_load_tons=8.0,
+        hazmat=True,
+    )
+    options = client.build_costing_options(
+        profile=VehicleProfileType.TRUCK,
+        truck_attributes=attrs,
+        avoid_tolls=True,
+        avoid_highways=True,
+        objective=OptimizationObjective.SHORTEST,
+    )
+    truck_opt = options["truck"]
+    assert truck_opt["weight"] == 16.0
+    assert truck_opt["height"] == 4.0
+    assert truck_opt["width"] == 2.5
+    assert truck_opt["length"] == 10.0
+    assert truck_opt["axle_load"] == 8.0
+    assert truck_opt["hazmat"] is True
+    assert truck_opt["use_tolls"] == 0.0
+    assert truck_opt["use_highways"] == 0.0
+    assert truck_opt["shortest"] is True
+
+
+def test_valhalla_costing_options_motorcycle():
+    client = ValhallaClient()
+    options = client.build_costing_options(
+        profile=VehicleProfileType.MOTORCYCLE,
+        avoid_highways=True,
+    )
+    moto_opt = options["motorcycle"]
+    assert moto_opt["use_highways"] == 0.0
+    assert moto_opt["use_trails"] == 0.3
+
+
+@pytest.mark.asyncio
+async def test_valhalla_route_success():
+    client = ValhallaClient()
+    mock_response = MagicMock(spec=httpx.Response)
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "trip": {
+            "summary": {"length": 15.5, "time": 1200.0},
+            "legs": [
+                {
+                    "shape": encode_polyline6([[77.2090, 28.6139], [77.2190, 28.6239]]),
+                    "summary": {"length": 15.5, "time": 1200.0},
+                    "maneuvers": [
+                        {
+                            "type": 1,
+                            "instruction": "Drive north on Ring Road",
+                            "street_names": ["Ring Road"],
+                            "length": 15.5,
+                            "time": 1200.0,
+                            "lat": 28.6139,
+                            "lon": 77.2090,
+                            "lanes": [
+                                {
+                                    "indications": ["straight"],
+                                    "valid": True,
+                                    "active": True,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    }
+
+    with patch.object(
+        client, "post", new_callable=AsyncMock, return_value=mock_response
+    ):
+        coords = [
+            Coordinate(lat=28.6139, lng=77.2090),
+            Coordinate(lat=28.6239, lng=77.2190),
+        ]
+        res = await client.route(locations=coords, profile=VehicleProfileType.CAR)
+        assert "trip" in res
+        assert res["trip"]["summary"]["length"] == 15.5
+
+
+@pytest.mark.asyncio
+async def test_valhalla_route_error():
+    client = ValhallaClient()
+    mock_response = MagicMock(spec=httpx.Response)
+    mock_response.status_code = 500
+    mock_response.text = "Internal Server Error"
+
+    with patch.object(
+        client, "post", new_callable=AsyncMock, return_value=mock_response
+    ):
+        coords = [
+            Coordinate(lat=28.6139, lng=77.2090),
+            Coordinate(lat=28.6239, lng=77.2190),
+        ]
+        with pytest.raises(UpstreamServiceError):
+            await client.route(locations=coords, profile=VehicleProfileType.CAR)
+
+
+# ==============================================================================
+# 2. OSRM Client Unit Tests
+# ==============================================================================
+
+
+@pytest.mark.asyncio
+async def test_osrm_route_success():
+    client = OSRMClient()
+    mock_response = MagicMock(spec=httpx.Response)
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "code": "Ok",
+        "routes": [
+            {
+                "distance": 12500.0,
+                "duration": 900.0,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[77.2090, 28.6139], [77.2190, 28.6239]],
+                },
+                "legs": [
+                    {
+                        "distance": 12500.0,
+                        "duration": 900.0,
+                        "summary": "NH-48",
+                        "steps": [
+                            {
+                                "name": "NH-48",
+                                "distance": 12500.0,
+                                "duration": 900.0,
+                                "maneuver": {
+                                    "type": "depart",
+                                    "location": [77.2090, 28.6139],
+                                },
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+
+    with patch.object(
+        client, "get", new_callable=AsyncMock, return_value=mock_response
+    ):
+        coords = [
+            Coordinate(lat=28.6139, lng=77.2090),
+            Coordinate(lat=28.6239, lng=77.2190),
+        ]
+        res = await client.route(coordinates=coords, profile=VehicleProfileType.CAR)
+        assert res["code"] == "Ok"
+        assert res["routes"][0]["distance"] == 12500.0
+
+
+@pytest.mark.asyncio
+async def test_osrm_table_matrix():
+    client = OSRMClient()
+    mock_response = MagicMock(spec=httpx.Response)
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "code": "Ok",
+        "durations": [[0.0, 300.0], [310.0, 0.0]],
+        "distances": [[0.0, 5000.0], [5100.0, 0.0]],
+    }
+
+    with patch.object(
+        client, "get", new_callable=AsyncMock, return_value=mock_response
+    ):
+        coords = [
+            Coordinate(lat=28.6139, lng=77.2090),
+            Coordinate(lat=28.6239, lng=77.2190),
+        ]
+        res = await client.table(coordinates=coords, sources=[0], destinations=[1])
+        assert res["code"] == "Ok"
+        assert res["durations"][0][1] == 300.0
+
+
+# ==============================================================================
+# 3. Cost Overlay Engine Unit Tests
+# ==============================================================================
+
+
+def test_cost_overlay_car_petrol():
+    overlay = CostOverlayEngine.calculate_overlays(
+        distance_meters=14000.0,  # 14 km
+        profile=VehicleProfileType.CAR,
+        fuel_type=FuelType.PETROL,
+        fuel_economy_kml=14.0,  # 14 km/L
+        fuel_price_inr=100.0,  # ₹100 / L
+        toll_distance_meters=5000.0,
+        toll_booths_count=1,
+    )
+    assert overlay.fuel_liters == 1.0
+    assert overlay.fuel_cost_inr == 100.0
+    assert overlay.toll_booths_count == 1
+    # 5 km * 1.85 = 9.25
+    assert pytest.approx(overlay.toll_cost_inr, 0.01) == 9.25
+
+
+def test_cost_overlay_commercial_truck():
+    overlay = CostOverlayEngine.calculate_overlays(
+        distance_meters=100000.0,  # 100 km
+        profile=VehicleProfileType.TRUCK,
+        fuel_type=FuelType.DIESEL,
+        gvw_class="16T",
+        fuel_price_inr=90.0,
+        toll_distance_meters=50000.0,  # 50 km on toll highway
+        toll_booths_count=2,
+    )
+    # 16T economy is 4.5 km/L -> 100 / 4.5 = 22.22 L
+    assert overlay.fuel_economy_kml == 4.5
+    assert overlay.fuel_liters == 22.22
+    assert overlay.fuel_cost_inr == round(22.22 * 90.0, 2)
+    # 50 km * 5.50 = ₹275.0
+    assert overlay.toll_cost_inr == 275.0
+
+
+def test_cost_overlay_motorcycle_zero_toll():
+    overlay = CostOverlayEngine.calculate_overlays(
+        distance_meters=45000.0,  # 45 km
+        profile=VehicleProfileType.MOTORCYCLE,
+        fuel_type=FuelType.PETROL,
+        fuel_price_inr=100.0,
+        toll_distance_meters=20000.0,
+        toll_booths_count=1,
+    )
+    # 45 km / 45 km/L = 1.0 L -> ₹100
+    assert overlay.fuel_liters == 1.0
+    assert overlay.fuel_cost_inr == 100.0
+    assert overlay.toll_cost_inr == 0.0  # Motorcycle exempt
+
+
+def test_cost_overlay_bicycle_zero_fuel():
+    overlay = CostOverlayEngine.calculate_overlays(
+        distance_meters=10000.0,
+        profile=VehicleProfileType.BICYCLE,
+    )
+    assert overlay.fuel_cost_inr == 0.0
+    assert overlay.fuel_liters == 0.0
+    assert overlay.toll_cost_inr == 0.0
+
+
+# ==============================================================================
+# 4. Domain RoutingService Unit Tests (Decision Matrix & Fallback)
+# ==============================================================================
+
+
+@pytest.mark.asyncio
+async def test_routing_service_decision_matrix_classification():
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    service = RoutingService(db=mock_db, redis=mock_redis)
+
+    assert service.classify_engine(VehicleProfileType.TRUCK) == "valhalla"
+    assert service.classify_engine(VehicleProfileType.MOTORCYCLE) == "valhalla"
+    assert (
+        service.classify_engine(VehicleProfileType.CAR, need_lane_guidance=True)
+        == "valhalla"
+    )
+    assert (
+        service.classify_engine(VehicleProfileType.CAR, has_truck_attributes=True)
+        == "valhalla"
+    )
+    assert service.classify_engine(VehicleProfileType.CAR) == "osrm"
+
+    # Explicit override
+    assert (
+        service.classify_engine(
+            VehicleProfileType.TRUCK, engine_override=EnginePreference.OSRM
+        )
+        == "osrm"
+    )
+    assert (
+        service.classify_engine(
+            VehicleProfileType.CAR, engine_override=EnginePreference.VALHALLA
+        )
+        == "valhalla"
+    )
+
+
+@pytest.mark.asyncio
+async def test_routing_service_osrm_fallback_to_valhalla_for_car():
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None  # Cache miss
+
+    mock_osrm = AsyncMock(spec=OSRMClient)
+    mock_osrm.route.side_effect = UpstreamServiceError("OSRM timed out")
+
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    mock_valhalla.route.return_value = {
+        "trip": {
+            "summary": {"length": 10.0, "time": 600.0},
+            "legs": [
+                {
+                    "shape": encode_polyline6([[77.2090, 28.6139], [77.2190, 28.6239]]),
+                    "summary": {"length": 10.0, "time": 600.0},
+                    "maneuvers": [
+                        {
+                            "type": 1,
+                            "instruction": "Head north",
+                            "length": 10.0,
+                            "time": 600.0,
+                            "lat": 28.6139,
+                            "lon": 77.2090,
+                        }
+                    ],
+                }
+            ],
+        }
+    }
+
+    service = RoutingService(
+        db=mock_db,
+        redis=mock_redis,
+        valhalla_client=mock_valhalla,
+        osrm_client=mock_osrm,
+    )
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lat=28.6139, lng=77.2090),
+        destination=Coordinate(lat=28.6239, lng=77.2190),
+        profile=VehicleProfileType.CAR,
+    )
+
+    resp = await service.calculate_directions(req)
+    assert resp.engine_used == "valhalla_fallback"
+    assert resp.total_distance_meters == 10000.0
+    mock_osrm.route.assert_awaited_once()
+    mock_valhalla.route.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_routing_service_truck_strict_safety_guard_no_osrm_fallback():
+    """Verify that if Valhalla fails for a commercial truck with height/weight limits,
+
+    it strictly REFUSES to fallback to OSRM to prevent low bridge strikes.
+    """
+    mock_db = AsyncMock()
+    mock_db_res = MagicMock()
+    mock_db_res.scalars.return_value.all.return_value = []
+    mock_db.execute.return_value = mock_db_res
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    mock_valhalla.route.side_effect = UpstreamServiceError("Valhalla unreachable")
+
+    mock_osrm = AsyncMock(spec=OSRMClient)
+
+    service = RoutingService(
+        db=mock_db,
+        redis=mock_redis,
+        valhalla_client=mock_valhalla,
+        osrm_client=mock_osrm,
+    )
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lat=28.6139, lng=77.2090),
+        destination=Coordinate(lat=28.6239, lng=77.2190),
+        profile=VehicleProfileType.TRUCK,
+        truck_attributes=TruckAttributes(
+            clearance_height=TruckClearanceHeight.H_4_5M,
+            gvw_class=TruckGVWClass.T_40T,
+        ),
+    )
+
+    with pytest.raises(UpstreamServiceError) as exc_info:
+        await service.calculate_directions(req)
+
+    assert "fallback to OSRM is prohibited for heavy commercial vehicles" in str(
+        exc_info.value
+    )
+    mock_osrm.route.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_routing_service_dual_coordinate_pudo():
+    mock_db = AsyncMock()
+    mock_db_res = MagicMock()
+    mock_db_res.scalars.return_value.all.return_value = []
+    mock_db.execute.return_value = mock_db_res
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    # Leg 1: origin to curb gate
+    mock_valhalla.route.side_effect = [
+        {
+            "trip": {
+                "summary": {"length": 5.0, "time": 300.0},
+                "legs": [
+                    {
+                        "shape": encode_polyline6(
+                            [[77.2090, 28.6139], [77.2150, 28.6200]]
+                        ),
+                        "summary": {"length": 5.0, "time": 300.0},
+                        "maneuvers": [
+                            {
+                                "type": 1,
+                                "instruction": "To Gate",
+                                "length": 5.0,
+                                "time": 300.0,
+                            }
+                        ],
+                    }
+                ],
+            }
+        },
+        # Leg 2: curb gate to door dock
+        {
+            "trip": {
+                "summary": {"length": 0.5, "time": 60.0},
+                "legs": [
+                    {
+                        "shape": encode_polyline6(
+                            [[77.2150, 28.6200], [77.2160, 28.6210]]
+                        ),
+                        "summary": {"length": 0.5, "time": 60.0},
+                        "maneuvers": [
+                            {
+                                "type": 1,
+                                "instruction": "To Loading Dock",
+                                "length": 0.5,
+                                "time": 60.0,
+                            }
+                        ],
+                    }
+                ],
+            }
+        },
+    ]
+
+    service = RoutingService(
+        db=mock_db, redis=mock_redis, valhalla_client=mock_valhalla
+    )
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lat=28.6139, lng=77.2090),
+        destination=Coordinate(lat=28.6210, lng=77.2160),
+        profile=VehicleProfileType.TRUCK,
+        pudo_destination=DualCoordinatePUDO(
+            curb_entry_point=Coordinate(lat=28.6200, lng=77.2150),
+            destination_door_point=Coordinate(lat=28.6210, lng=77.2160),
+        ),
+    )
+
+    resp = await service.calculate_directions(req)
+    assert resp.pudo_routing_applied is True
+    assert resp.total_distance_meters == 5500.0  # 5000 + 500
+    assert resp.total_duration_seconds == 360.0  # 300 + 60
+    assert len(resp.legs) == 2
+    assert resp.legs[0].leg_type == "public_network"
+    assert resp.legs[1].leg_type == "internal_campus_pudo"
+
+
+@pytest.mark.asyncio
+async def test_routing_service_redis_cache_hit():
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+
+    cached_response_payload = {
+        "summary": "Cached route",
+        "total_distance_meters": 8000.0,
+        "total_duration_seconds": 450.0,
+        "overview_polyline": "abc_polyline",
+        "geojson": {"type": "LineString", "coordinates": [[77.209, 28.613]]},
+        "legs": [],
+        "cost_overlay": None,
+        "engine_used": "cache",
+        "pudo_routing_applied": False,
+    }
+    mock_redis.get.return_value = json.dumps(cached_response_payload)
+
+    mock_osrm = AsyncMock(spec=OSRMClient)
+    service = RoutingService(db=mock_db, redis=mock_redis, osrm_client=mock_osrm)
+
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lat=28.6139, lng=77.2090),
+        destination=Coordinate(lat=28.6239, lng=77.2190),
+        profile=VehicleProfileType.CAR,
+    )
+
+    resp = await service.calculate_directions(req)
+    assert resp.total_distance_meters == 8000.0
+    assert resp.engine_used == "cache"
+    mock_osrm.route.assert_not_called()
+
+
+# ==============================================================================
+# 5. API Endpoints Integration Tests (AsyncClient via FastAPI ASGI)
+# ==============================================================================
+
+
+@pytest.mark.asyncio
+async def test_api_directions_endpoint_osrm_car():
+    mock_service = AsyncMock(spec=RoutingService)
+    mock_service.calculate_directions.return_value = RouteDirectionsResponse(
+        summary="Fastest route via NH-48",
+        total_distance_meters=15000.0,
+        total_duration_seconds=950.0,
+        overview_polyline="test_poly_str",
+        geojson={
+            "type": "LineString",
+            "coordinates": [[77.209, 28.613], [77.219, 28.623]],
+        },
+        legs=[],
+        cost_overlay=CostOverlaySummary(
+            fuel_cost_inr=107.0,
+            fuel_liters=1.07,
+            fuel_economy_kml=14.0,
+            fuel_type=FuelType.PETROL,
+            fuel_price_per_unit=100.0,
+            toll_cost_inr=18.5,
+            toll_booths_count=1,
+            toll_distance_meters=10000.0,
+        ),
+        engine_used="osrm",
+    )
+
+    app.dependency_overrides[get_routing_service] = lambda: mock_service
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        payload = {
+            "origin": {"lat": 28.6139, "lng": 77.2090},
+            "destination": {"lat": 28.6239, "lng": 77.2190},
+            "profile": "car",
+        }
+        res = await client.post("/v1/routing/directions", json=payload)
+        assert res.status_code == 200
+        data = res.json()
+        assert data["success"] is True
+        assert data["data"]["summary"] == "Fastest route via NH-48"
+        assert data["data"]["engine_used"] == "osrm"
+        assert data["data"]["cost_overlay"]["fuel_cost_inr"] == 107.0
+
+
+@pytest.mark.asyncio
+async def test_api_matrix_endpoint():
+    mock_service = AsyncMock(spec=RoutingService)
+    mock_service.calculate_matrix.return_value = {
+        "origins": [{"lat": 28.6139, "lng": 77.2090}],
+        "destinations": [{"lat": 28.6239, "lng": 77.2190}],
+        "matrix": [
+            [
+                {
+                    "origin_index": 0,
+                    "destination_index": 0,
+                    "duration_seconds": 300.0,
+                    "distance_meters": 5000.0,
+                    "status": "OK",
+                }
+            ]
+        ],
+        "engine_used": "osrm",
+    }
+
+    app.dependency_overrides[get_routing_service] = lambda: mock_service
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        payload = {
+            "origins": [{"lat": 28.6139, "lng": 77.2090}],
+            "destinations": [{"lat": 28.6239, "lng": 77.2190}],
+            "profile": "car",
+        }
+        res = await client.post("/v1/routing/matrix", json=payload)
+        assert res.status_code == 200
+        body = res.json()
+        assert body["success"] is True
+        assert body["data"]["matrix"][0][0]["duration_seconds"] == 300.0
+
+
+@pytest.mark.asyncio
+async def test_api_isochrones_endpoint():
+    mock_service = AsyncMock(spec=RoutingService)
+    mock_service.calculate_isochrones.return_value = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[77.2, 28.6], [77.21, 28.61], [77.2, 28.6]]],
+                },
+                "properties": {"contour": 10},
+            }
+        ],
+        "center": {"lat": 28.6139, "lng": 77.2090},
+    }
+
+    app.dependency_overrides[get_routing_service] = lambda: mock_service
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        payload = {
+            "center": {"lat": 28.6139, "lng": 77.2090},
+            "contours_minutes": [10],
+            "profile": "car",
+        }
+        res = await client.post("/v1/routing/isochrones", json=payload)
+        assert res.status_code == 200
+        body = res.json()
+        assert body["success"] is True
+        assert len(body["data"]["features"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_api_match_endpoint():
+    mock_service = AsyncMock(spec=RoutingService)
+    mock_service.match_trace.return_value = {
+        "matched_points": [
+            {
+                "original_coordinate": {"lat": 28.6139, "lng": 77.2090},
+                "matched_coordinate": {"lat": 28.61395, "lng": 77.20905},
+                "distance_meters": 6.2,
+                "road_name": "Ring Road",
+            }
+        ],
+        "confidence": 0.95,
+        "total_distance_meters": 1200.0,
+        "geojson": {"type": "LineString", "coordinates": [[77.20905, 28.61395]]},
+        "engine_used": "osrm",
+    }
+
+    app.dependency_overrides[get_routing_service] = lambda: mock_service
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        payload = {
+            "coordinates": [
+                {"lat": 28.6139, "lng": 77.2090},
+                {"lat": 28.6239, "lng": 77.2190},
+            ],
+            "profile": "car",
+        }
+        res = await client.post("/v1/routing/match", json=payload)
+        assert res.status_code == 200
+        body = res.json()
+        assert body["success"] is True
+        assert body["data"]["confidence"] == 0.95
+
+
+@pytest.mark.asyncio
+async def test_api_nearest_road_endpoint_found():
+    mock_service = AsyncMock(spec=RoutingService)
+    mock_service.find_nearest_road.return_value = NearestRoadResponse(
+        snapped_coordinate=Coordinate(lat=28.6140, lng=77.2092),
+        distance_meters=12.5,
+        road_id="road_123",
+        road_name="Barakhamba Road",
+        road_class="primary",
+        speed_limit_kmh=50,
+        surface="asphalt",
+        oneway="yes",
+        access="yes",
+    )
+
+    app.dependency_overrides[get_routing_service] = lambda: mock_service
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.get(
+            "/v1/routing/nearest-road?lat=28.6139&lng=77.2090&radius=50.0"
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["success"] is True
+        assert body["data"]["road_name"] == "Barakhamba Road"
+        assert body["data"]["road_id"] == "road_123"
+
+
+@pytest.mark.asyncio
+async def test_api_nearest_road_endpoint_not_found():
+    mock_service = AsyncMock(spec=RoutingService)
+    mock_service.find_nearest_road.return_value = None
+
+    app.dependency_overrides[get_routing_service] = lambda: mock_service
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.get(
+            "/v1/routing/nearest-road?lat=28.6139&lng=77.2090&radius=50.0"
+        )
+        assert res.status_code == 404
+        body = res.json()
+        assert body["success"] is False
+        assert body["error"]["code"] == "not_found"

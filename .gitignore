@@ -179,3 +179,12 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+
+# Routing Engine Data & Caches
+docker/routing/data/
+*.osm
+*.osm.xml
+*.osm.gz
+*.osm.pbf
+*.osrm*
+valhalla_tiles/

@@ -392,4 +392,73 @@ uv run pytest -v
 uv run ruff format src tests
 ```
 
+---
+
+## 6. Self-Hosted Valhalla & OSRM Routing Engines Setup
+
+The platform uses a hybrid multi-engine architecture running entirely on self-hosted infrastructure with **ZERO external internet downloads**:
+- **Valhalla (:8012)**: Multi-modal routing (commercial trucks with clearance/weight/axle limits, 3D HUD lane guidance, motorcycles, auto-rickshaws, buses, bicycles, pedestrians, isochrones, and map-matching).
+- **OSRM (:5005)**: Sub-50ms car/cab routing and many-to-many distance matrices using Contraction Hierarchies (CH).
+- **Data Source**: 100% extracted from the internal PostGIS database (`road_networks` and `turn_restriction_rules_*`).
+
+### 6.1 One-Command Automated Build & Launch
+
+Run the orchestrator script to export the database road network, build the C++ routing graphs inside official Docker containers, and start the services:
+
+```powershell
+# 1. End-to-end: Stream PostGIS roads -> Build OSRM CH & Valhalla Tiles -> Start Docker services
+uv run python scripts/build_routing_graphs.py
+
+# 2. Build for a specific state partition (e.g. Rajasthan)
+uv run python scripts/build_routing_graphs.py --state RJ
+
+# 3. Fast test build (limit to first 10,000 roads)
+uv run python scripts/build_routing_graphs.py --limit 10000
+
+# 4. Skip DB export and rebuild graphs using existing docker/routing/data/network.osm.xml
+uv run python scripts/build_routing_graphs.py --skip-export
+```
+
+### 6.2 Managing Docker Routing Services
+
+Once the routing tiles are built, the services run via Docker Compose:
+
+```powershell
+# Start routing engines in the background
+docker compose -f docker-compose.routing.yml up -d
+
+# View real-time logs
+docker compose -f docker-compose.routing.yml logs -f
+
+# Check container status
+docker compose -f docker-compose.routing.yml ps
+
+# Stop routing engines
+docker compose -f docker-compose.routing.yml down
+```
+
+### 6.3 Service Verification & Health Checks
+
+Verify that both routing engines are online and answering queries:
+
+```powershell
+# Valhalla Health Check
+curl http://localhost:8012/status
+
+# Valhalla Route Ping
+curl "http://localhost:8012/route?json={\"locations\":[{\"lat\":28.6139,\"lon\":77.2090},{\"lat\":28.6200,\"lon\":77.2150}],\"costing\":\"auto\"}"
+
+# OSRM Route Ping
+curl "http://localhost:5005/route/v1/driving/77.2090,28.6139;77.2150,28.6200?overview=false"
+```
+
+### 6.4 Storage Layout & Artifacts
+
+All persistent graphs and intermediate files live in `docker/routing/data/` (gitignored):
+- `docker/routing/data/network.osm.xml`: Intermediate standard OSM XML exported from PostGIS.
+- `docker/routing/data/network.osm.pbf`: Compact binary OSM PBF format converted for Valhalla tiles.
+- `docker/routing/data/valhalla/valhalla_tiles/`: Multi-modal routing tiles organized hierarchically.
+- `docker/routing/data/valhalla/valhalla_tiles.tar`: Memory-mapped routing tile extract.
+- `docker/routing/data/osrm/network.osrm*`: OSRM Contraction Hierarchies graph binaries.
+
 Follow these standards, and your code will remain robust, testable, and enterprise-ready!

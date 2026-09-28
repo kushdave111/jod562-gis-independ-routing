@@ -1,12 +1,12 @@
 def render_map_preview_html() -> str:
-    """Generate a high-performance, enterprise-grade Map Studio Console UI."""
+    """Generate a high-performance, enterprise-grade Map Studio & Routing Console UI."""
     return """<!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>JOD562 GIS Platform | Map API Inspector</title>
-  <meta name="description" content="Enterprise GIS Map Studio & API Console for high-performance vector tiles." />
+  <title>JOD562 GIS Platform | Map API Inspector &amp; Routing Studio</title>
+  <meta name="description" content="Enterprise GIS Map Studio, Map API Inspector, Vector Tile Inspector &amp; Multimodal Routing Console." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🗺️</text></svg>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -14,6 +14,35 @@ def render_map_preview_html() -> str:
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
   <style>
     :root {
+      --bg-canvas: #f8fafc;
+      --nav-bg: rgba(255, 255, 255, 0.95);
+      --sidebar-bg: rgba(255, 255, 255, 0.96);
+      --card-bg: #ffffff;
+      --card-hover: #f1f5f9;
+      --border: rgba(15, 23, 42, 0.08);
+      --border-strong: rgba(15, 23, 42, 0.16);
+      --border-focus: #0284c7;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #0284c7;
+      --accent-hover: #0369a1;
+      --accent-bg: rgba(2, 132, 199, 0.08);
+      --accent-border: rgba(2, 132, 199, 0.25);
+      --success: #059669;
+      --success-bg: rgba(5, 150, 105, 0.08);
+      --success-border: rgba(5, 150, 105, 0.25);
+      --warn: #d97706;
+      --warn-bg: rgba(217, 119, 6, 0.08);
+      --warn-border: rgba(217, 119, 6, 0.25);
+      --hud-bg: rgba(255, 255, 255, 0.92);
+      --code-bg: #0f172a;
+      --code-text: #f8fafc;
+      --shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.08), 0 8px 10px -6px rgba(15, 23, 42, 0.04);
+      --route-glow: rgba(2, 132, 199, 0.4);
+    }
+
+    [data-theme="dark"] {
       --bg-canvas: #090d16;
       --nav-bg: rgba(11, 15, 25, 0.92);
       --sidebar-bg: rgba(15, 23, 42, 0.94);
@@ -37,34 +66,9 @@ def render_map_preview_html() -> str:
       --warn-border: rgba(245, 158, 11, 0.3);
       --hud-bg: rgba(11, 15, 25, 0.85);
       --code-bg: #050811;
+      --code-text: #f8fafc;
       --shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.65);
-    }
-
-    [data-theme="light"] {
-      --bg-canvas: #e2e8f0;
-      --nav-bg: rgba(255, 255, 255, 0.95);
-      --sidebar-bg: rgba(255, 255, 255, 0.97);
-      --card-bg: rgba(241, 245, 249, 0.9);
-      --card-hover: #ffffff;
-      --border: rgba(15, 23, 42, 0.08);
-      --border-strong: rgba(15, 23, 42, 0.18);
-      --border-focus: #0284c7;
-      --text-primary: #0f172a;
-      --text-secondary: #475569;
-      --text-muted: #94a3b8;
-      --accent: #0284c7;
-      --accent-hover: #0369a1;
-      --accent-bg: rgba(2, 132, 199, 0.08);
-      --accent-border: rgba(2, 132, 199, 0.3);
-      --success: #059669;
-      --success-bg: rgba(5, 150, 105, 0.12);
-      --success-border: rgba(5, 150, 105, 0.25);
-      --warn: #d97706;
-      --warn-bg: rgba(217, 119, 6, 0.12);
-      --warn-border: rgba(217, 119, 6, 0.25);
-      --hud-bg: rgba(255, 255, 255, 0.9);
-      --code-bg: #f8fafc;
-      --shadow: 0 20px 40px -15px rgba(15, 23, 42, 0.15);
+      --route-glow: rgba(56, 189, 248, 0.5);
     }
 
     * {
@@ -84,7 +88,7 @@ def render_map_preview_html() -> str:
       flex-direction: column;
     }
 
-    /* Top App Navigation Bar */
+    /* Top Navigation App Bar */
     #top-nav {
       height: 52px;
       width: 100vw;
@@ -125,7 +129,7 @@ def render_map_preview_html() -> str:
       font-weight: 700;
       font-size: 13px;
       letter-spacing: -0.02em;
-      box-shadow: 0 2px 8px rgba(2, 132, 199, 0.35);
+      box-shadow: 0 2px 8px rgba(2, 132, 199, 0.25);
     }
 
     .brand-title {
@@ -214,7 +218,7 @@ def render_map_preview_html() -> str:
       align-items: center;
       justify-content: center;
       cursor: pointer;
-      font-size: 15px;
+      font-size: 14px;
       transition: all 0.15s ease;
     }
 
@@ -246,6 +250,35 @@ def render_map_preview_html() -> str:
       color: var(--accent);
     }
 
+    .primary-btn {
+      background: var(--accent);
+      color: #ffffff;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      width: 100%;
+    }
+
+    .primary-btn:hover {
+      background: var(--accent-hover);
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(2, 132, 199, 0.25);
+    }
+
+    .primary-btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+      transform: none;
+    }
+
     /* Main Workspace Layout */
     #workspace {
       position: relative;
@@ -268,7 +301,7 @@ def render_map_preview_html() -> str:
       top: 14px;
       left: 14px;
       bottom: 14px;
-      width: 380px;
+      width: 400px;
       max-width: calc(100vw - 28px);
       background: var(--sidebar-bg);
       backdrop-filter: blur(18px);
@@ -284,7 +317,7 @@ def render_map_preview_html() -> str:
     }
 
     #sidebar.collapsed {
-      transform: translateX(-410px);
+      transform: translateX(-430px);
       opacity: 0;
       pointer-events: none;
     }
@@ -328,7 +361,7 @@ def render_map_preview_html() -> str:
     }
 
     .sidebar-title {
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.05em;
@@ -337,23 +370,23 @@ def render_map_preview_html() -> str:
 
     .tabs-bar {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      background: rgba(0, 0, 0, 0.12);
+      grid-template-columns: repeat(5, 1fr);
+      background: rgba(0, 0, 0, 0.03);
       border-bottom: 1px solid var(--border);
-      padding: 4px 8px;
-      gap: 4px;
+      padding: 4px 6px;
+      gap: 3px;
     }
 
-    [data-theme="light"] .tabs-bar {
-      background: rgba(0, 0, 0, 0.03);
+    [data-theme="dark"] .tabs-bar {
+      background: rgba(0, 0, 0, 0.18);
     }
 
     .tab-btn {
-      padding: 7px 4px;
+      padding: 7px 2px;
       border: none;
       background: transparent;
       color: var(--text-secondary);
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 600;
       border-radius: 6px;
       cursor: pointer;
@@ -365,20 +398,20 @@ def render_map_preview_html() -> str:
     }
 
     .tab-btn svg {
-      width: 15px;
-      height: 15px;
-      opacity: 0.7;
+      width: 14px;
+      height: 14px;
+      opacity: 0.75;
     }
 
     .tab-btn:hover {
       color: var(--text-primary);
-      background: var(--card-bg);
+      background: var(--card-hover);
     }
 
     .tab-btn.active {
       background: var(--card-bg);
       color: var(--accent);
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
     }
 
     .tab-btn.active svg {
@@ -392,7 +425,7 @@ def render_map_preview_html() -> str:
       padding: 16px;
       display: none;
       flex-direction: column;
-      gap: 16px;
+      gap: 14px;
     }
 
     .tab-content.active {
@@ -426,39 +459,43 @@ def render_map_preview_html() -> str:
 
     .segmented-control {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      background: rgba(0, 0, 0, 0.2);
+      grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
+      background: rgba(0, 0, 0, 0.04);
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 3px;
       gap: 3px;
     }
 
-    [data-theme="light"] .segmented-control {
-      background: rgba(0, 0, 0, 0.05);
+    [data-theme="dark"] .segmented-control {
+      background: rgba(0, 0, 0, 0.2);
     }
 
     .segmented-control button {
-      padding: 6px 10px;
+      padding: 6px 8px;
       border: none;
       background: transparent;
       color: var(--text-secondary);
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 600;
       border-radius: 6px;
       cursor: pointer;
       transition: all 0.15s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
     }
 
     .segmented-control button.active {
-      background: var(--accent);
-      color: #ffffff;
-      box-shadow: 0 2px 6px rgba(2, 132, 199, 0.4);
+      background: var(--card-bg);
+      color: var(--accent);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
     }
 
     .input-field, .select-field {
       width: 100%;
-      background: rgba(0, 0, 0, 0.2);
+      background: rgba(0, 0, 0, 0.02);
       border: 1px solid var(--border);
       border-radius: 8px;
       color: var(--text-primary);
@@ -489,8 +526,8 @@ def render_map_preview_html() -> str:
     .toggle-switch {
       position: relative;
       display: inline-block;
-      width: 42px;
-      height: 22px;
+      width: 38px;
+      height: 20px;
       flex-shrink: 0;
     }
 
@@ -506,20 +543,20 @@ def render_map_preview_html() -> str:
       top: 0; left: 0; right: 0; bottom: 0;
       background-color: var(--border-strong);
       transition: .2s;
-      border-radius: 22px;
+      border-radius: 20px;
     }
 
     .slider:before {
       position: absolute;
       content: "";
-      height: 16px;
-      width: 16px;
+      height: 14px;
+      width: 14px;
       left: 3px;
       bottom: 3px;
       background-color: #ffffff;
       transition: .2s;
       border-radius: 50%;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
     }
 
     input:checked + .slider {
@@ -527,7 +564,7 @@ def render_map_preview_html() -> str:
     }
 
     input:checked + .slider:before {
-      transform: translateX(20px);
+      transform: translateX(18px);
     }
 
     .chip-row {
@@ -540,12 +577,15 @@ def render_map_preview_html() -> str:
       background: var(--card-bg);
       border: 1px solid var(--border);
       color: var(--text-secondary);
-      padding: 4px 9px;
+      padding: 4px 8px;
       border-radius: 6px;
       font-size: 11px;
       font-weight: 500;
       cursor: pointer;
       transition: all 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
     }
 
     .chip-btn:hover {
@@ -561,6 +601,146 @@ def render_map_preview_html() -> str:
       font-weight: 600;
     }
 
+    /* Mode Selection Pill Bar */
+    .mode-bar {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .mode-btn {
+      padding: 8px 6px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card-bg);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      transition: all 0.15s ease;
+    }
+
+    .mode-btn svg {
+      width: 15px;
+      height: 15px;
+    }
+
+    .mode-btn:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .mode-btn.active-origin {
+      border-color: var(--success);
+      color: var(--success);
+      background: var(--success-bg);
+    }
+
+    .mode-btn.active-dest {
+      border-color: #ef4444;
+      color: #ef4444;
+      background: rgba(239, 68, 68, 0.08);
+    }
+
+    .mode-btn.active-inspect {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-bg);
+    }
+
+    /* Route Stat Box */
+    .metric-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .metric-box {
+      background: rgba(0, 0, 0, 0.02);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+
+    [data-theme="dark"] .metric-box {
+      background: rgba(0, 0, 0, 0.2);
+    }
+
+    .metric-box-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      font-weight: 600;
+      color: var(--text-muted);
+      letter-spacing: 0.04em;
+    }
+
+    .metric-box-val {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-top: 2px;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Turn-by-Turn Maneuver List */
+    .steps-list {
+      max-height: 240px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--card-bg);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .step-item {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      font-size: 11px;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .step-item:last-child {
+      border-bottom: none;
+    }
+
+    .step-item:hover {
+      background: var(--card-hover);
+    }
+
+    .step-icon {
+      font-size: 13px;
+      width: 18px;
+      text-align: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    .step-content {
+      flex: 1;
+    }
+
+    .step-instruction {
+      font-weight: 600;
+      color: var(--text-primary);
+      line-height: 1.35;
+    }
+
+    .step-meta {
+      font-size: 10px;
+      color: var(--text-muted);
+      margin-top: 2px;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
     /* Code Snippet Box */
     .code-container {
       background: var(--code-bg);
@@ -573,12 +753,12 @@ def render_map_preview_html() -> str:
 
     .code-header {
       padding: 6px 10px;
-      background: rgba(255, 255, 255, 0.03);
-      border-bottom: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      color: var(--text-muted);
+      color: #94a3b8;
       font-size: 10px;
       text-transform: uppercase;
       letter-spacing: 0.05em;
@@ -589,15 +769,15 @@ def render_map_preview_html() -> str:
       overflow-x: auto;
       white-space: pre-wrap;
       word-break: break-all;
-      color: var(--text-primary);
-      max-height: 180px;
+      color: var(--code-text);
+      max-height: 170px;
       line-height: 1.5;
     }
 
     .copy-btn {
       background: transparent;
       border: none;
-      color: var(--text-secondary);
+      color: #94a3b8;
       cursor: pointer;
       display: flex;
       align-items: center;
@@ -609,8 +789,8 @@ def render_map_preview_html() -> str:
     }
 
     .copy-btn:hover {
-      color: var(--accent);
-      background: var(--accent-bg);
+      color: #38bdf8;
+      background: rgba(56, 189, 248, 0.15);
     }
 
     /* Live HUD Panels */
@@ -711,6 +891,42 @@ def render_map_preview_html() -> str:
       transform: translateX(-50%) translateY(0);
       opacity: 1;
     }
+
+    /* Custom Map Marker Styling */
+    .custom-marker {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 12px;
+      color: #ffffff;
+      box-shadow: 0 3px 8px rgba(0, 0, 0, 0.4);
+      border: 2px solid #ffffff;
+      cursor: grab;
+      user-select: none;
+    }
+
+    .marker-origin {
+      background: #059669;
+    }
+
+    .marker-dest {
+      background: #dc2626;
+    }
+
+    .marker-snap {
+      background: #0284c7;
+      animation: snap-pulse 1.8s infinite ease-out;
+    }
+
+    @keyframes snap-pulse {
+      0% { box-shadow: 0 0 0 0 rgba(2, 132, 199, 0.7); }
+      70% { box-shadow: 0 0 0 14px rgba(2, 132, 199, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(2, 132, 199, 0); }
+    }
   </style>
 </head>
 <body>
@@ -730,7 +946,7 @@ def render_map_preview_html() -> str:
     <div class="nav-right">
       <div id="badge-mode" class="status-pill format-badge">
         <span class="status-dot"></span>
-        <span id="badge-mode-text">VECTOR MVT</span>
+        <span id="badge-mode-text">MVT + ROUTING</span>
       </div>
 
       <div id="badge-auth" class="status-pill clean">
@@ -744,7 +960,7 @@ def render_map_preview_html() -> str:
       </button>
 
       <button class="icon-btn" onclick="toggleTheme()" title="Toggle Dark/Light Theme">
-        <span id="theme-icon">☀️</span>
+        <span id="theme-icon">🌙</span>
       </button>
 
       <button class="icon-btn" onclick="toggleSidebar()" title="Toggle Studio Sidebar">
@@ -766,7 +982,7 @@ def render_map_preview_html() -> str:
     <!-- Studio Console Sidebar -->
     <aside id="sidebar">
       <div class="sidebar-header">
-        <span class="sidebar-title">Tile Diagnostic Console</span>
+        <span class="sidebar-title">Map & Routing Console</span>
         <button class="icon-btn" style="width:26px; height:26px;" onclick="toggleSidebar()" title="Collapse Panel">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
@@ -778,6 +994,10 @@ def render_map_preview_html() -> str:
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
           Layers
         </button>
+        <button class="tab-btn" onclick="switchTab('tab-routing')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+          Routing
+        </button>
         <button class="tab-btn" onclick="switchTab('tab-access')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           Access
@@ -788,7 +1008,7 @@ def render_map_preview_html() -> str:
         </button>
         <button class="tab-btn" onclick="switchTab('tab-telemetry')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-          Telemetry
+          Telem
         </button>
       </nav>
 
@@ -797,7 +1017,55 @@ def render_map_preview_html() -> str:
         <div class="control-card">
           <div class="section-title">Vector Basemap Engine</div>
           <div style="font-size: 11px; color: var(--text-secondary); line-height: 1.5;">
-            Serving high-performance Mapbox Vector Tiles (MVT / Protobuf) rendered with MapLibre GL.
+            Serving enterprise Mapbox Vector Tiles (MVT / Protobuf) rendered natively with MapLibre GL.
+          </div>
+        </div>
+
+        <div class="control-card">
+          <div class="section-title">Layer Visibility Toggles</div>
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <div class="toggle-row">
+              <span style="font-size: 12px; font-weight: 500;">🛣️ Road Network (Tiered)</span>
+              <label class="toggle-switch">
+                <input type="checkbox" id="layer-toggle-roads" checked onchange="toggleLayerGroup('roads', this.checked)" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="toggle-row">
+              <span style="font-size: 12px; font-weight: 500;">🚆 Rail Networks</span>
+              <label class="toggle-switch">
+                <input type="checkbox" id="layer-toggle-railways" checked onchange="toggleLayerGroup('railways', this.checked)" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="toggle-row">
+              <span style="font-size: 12px; font-weight: 500;">💧 Waterways & Lakes</span>
+              <label class="toggle-switch">
+                <input type="checkbox" id="layer-toggle-water" checked onchange="toggleLayerGroup('water', this.checked)" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="toggle-row">
+              <span style="font-size: 12px; font-weight: 500;">🏛️ Administrative Boundaries</span>
+              <label class="toggle-switch">
+                <input type="checkbox" id="layer-toggle-admin" checked onchange="toggleLayerGroup('admin', this.checked)" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="toggle-row">
+              <span style="font-size: 12px; font-weight: 500;">🌳 Land Use & Cover (LULC)</span>
+              <label class="toggle-switch">
+                <input type="checkbox" id="layer-toggle-lulc" checked onchange="toggleLayerGroup('lulc', this.checked)" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="toggle-row">
+              <span style="font-size: 12px; font-weight: 500;">✈️ Transport Areas</span>
+              <label class="toggle-switch">
+                <input type="checkbox" id="layer-toggle-transport" checked onchange="toggleLayerGroup('transport', this.checked)" />
+                <span class="slider"></span>
+              </label>
+            </div>
           </div>
         </div>
 
@@ -814,7 +1082,122 @@ def render_map_preview_html() -> str:
         </div>
       </section>
 
-      <!-- TAB 2: Access & Keys -->
+      <!-- TAB 2: Routing Playground -->
+      <section id="tab-routing" class="tab-content">
+        <div class="control-card">
+          <div class="section-title">Interactive Placement Mode</div>
+          <div class="mode-bar">
+            <button id="btn-mode-origin" class="mode-btn active-origin" onclick="setInteractionMode('origin')">
+              <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="8"/></svg>
+              <span>Origin (A)</span>
+            </button>
+            <button id="btn-mode-dest" class="mode-btn" onclick="setInteractionMode('dest')">
+              <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="8"/></svg>
+              <span>Dest (B)</span>
+            </button>
+            <button id="btn-mode-inspect" class="mode-btn" onclick="setInteractionMode('inspect')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="1" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="1" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="23" y2="12"/></svg>
+              <span>Inspect Road</span>
+            </button>
+          </div>
+          <div style="font-size: 11px; color: var(--text-muted); line-height: 1.4;" id="mode-instruction">
+            Click anywhere on the map to place <strong>Origin (A)</strong> marker or drag pins to adjust.
+          </div>
+        </div>
+
+        <div class="control-card">
+          <div class="section-title">Vehicle Profile & Routing Engine</div>
+          <div class="segmented-control" id="profile-selector">
+            <button class="active" onclick="setProfile('car')">🚗 Car</button>
+            <button onclick="setProfile('motorcycle')">🏍️ 2-Wheeler</button>
+            <button onclick="setProfile('truck')">🚚 Truck</button>
+            <button onclick="setProfile('pedestrian')">🚶 Walk</button>
+          </div>
+
+          <div style="display: flex; gap: 8px; margin-top: 4px;">
+            <div style="flex: 1;">
+              <span class="section-title" style="font-size: 10px;">Routing Engine</span>
+              <select id="engine-select" class="select-field" onchange="selectedEngine = this.value">
+                <option value="auto">Auto Classification (Fallback Safe)</option>
+                <option value="valhalla">Valhalla (8002 - Multimodal)</option>
+                <option value="osrm">OSRM (5000 - High-Speed)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="control-card">
+          <div class="section-title">Quick Route Presets</div>
+          <div class="chip-row">
+            <button class="chip-btn" onclick="loadRoutePreset('vadodara')">📍 Vadodara Transit</button>
+            <button class="chip-btn" onclick="loadRoutePreset('mumbai')">📍 Mumbai Expressway</button>
+            <button class="chip-btn" onclick="loadRoutePreset('delhi')">📍 Delhi Ring Road</button>
+          </div>
+        </div>
+
+        <div class="control-card">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div class="section-title" style="margin-bottom: 0;">Waypoints</div>
+            <button class="copy-btn" onclick="clearRoutingState()" style="color: #ef4444;">Clear</button>
+          </div>
+          <div style="font-family: 'JetBrains Mono', monospace; font-size: 11px; display: flex; flex-direction: column; gap: 6px;">
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <span style="color: #059669; font-weight: 700;">A:</span>
+              <span id="coord-origin-display" style="color: var(--text-secondary);">Click map to set</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <span style="color: #dc2626; font-weight: 700;">B:</span>
+              <span id="coord-dest-display" style="color: var(--text-secondary);">Click map to set</span>
+            </div>
+          </div>
+          <button id="btn-calc-route" class="primary-btn" onclick="calculateRoute()" style="margin-top: 4px;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+            <span>Calculate Route</span>
+          </button>
+        </div>
+
+        <!-- Route Result Stats Card -->
+        <div class="control-card" id="route-result-card" style="display: none;">
+          <div style="display: flex; align-items: center; justify-content: space-between;">
+            <div class="section-title" style="margin-bottom: 0;">Route Summary</div>
+            <span id="res-engine-badge" class="badge-env" style="text-transform: uppercase;">Valhalla</span>
+          </div>
+          <div class="metric-grid">
+            <div class="metric-box">
+              <div class="metric-box-label">Distance</div>
+              <div id="res-distance" class="metric-box-val">0.0 km</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-box-label">Duration</div>
+              <div id="res-duration" class="metric-box-val">0 min</div>
+            </div>
+          </div>
+          <div id="cost-overlay-box" style="font-size: 11px; color: var(--text-secondary); background: rgba(0,0,0,0.02); padding: 8px; border-radius: 6px; border: 1px solid var(--border);">
+            💰 <span id="res-cost">Toll & fuel cost overlay calculating...</span>
+          </div>
+
+          <!-- Turn-by-Turn Steps -->
+          <div class="section-title" style="margin-top: 4px;">Turn-By-Turn Navigation</div>
+          <div id="steps-container" class="steps-list"></div>
+        </div>
+
+        <!-- Road Snapping Inspection Result Card -->
+        <div class="control-card" id="road-inspect-card" style="display: none; border-color: var(--accent-border);">
+          <div style="display: flex; align-items: center; justify-content: space-between;">
+            <div class="section-title" style="color: var(--accent); margin-bottom: 0;">Snapped Road Edge</div>
+            <span id="snap-dist-badge" class="badge-env">0m snap</span>
+          </div>
+          <div style="font-size: 13px; font-weight: 700; color: var(--text-primary);" id="snap-road-name">Unnamed Road</div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-family: 'JetBrains Mono', monospace; font-size: 11px; margin-top: 4px;">
+            <div><span style="color: var(--text-muted);">Class:</span> <span id="snap-road-class">-</span></div>
+            <div><span style="color: var(--text-muted);">Speed:</span> <span id="snap-road-speed">-</span></div>
+            <div><span style="color: var(--text-muted);">Oneway:</span> <span id="snap-road-oneway">-</span></div>
+            <div><span style="color: var(--text-muted);">Surface:</span> <span id="snap-road-surface">-</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: Access & Keys -->
       <section id="tab-access" class="tab-content">
         <div class="control-card">
           <div class="toggle-row">
@@ -838,24 +1221,35 @@ def render_map_preview_html() -> str:
             <div class="chip-row" style="margin-top: 4px;">
               <button class="chip-btn active" onclick="setApiKeyPreset('jod_test_key_1')">jod_test_key_1</button>
               <button class="chip-btn" onclick="setApiKeyPreset('jod_live_test_key_12345')">jod_live_test_key_12345</button>
-              <button class="chip-btn" onclick="setApiKeyPreset('invalid_key_xyz')">invalid_key (Test Watermark)</button>
+              <button class="chip-btn" onclick="setApiKeyPreset('invalid_key_xyz')">invalid_key (Watermark)</button>
             </div>
           </div>
         </div>
 
-        <div class="control-card" style="background: rgba(56, 189, 248, 0.05); border-color: var(--accent-border);">
+        <div class="control-card" style="background: rgba(2, 132, 199, 0.05); border-color: var(--accent-border);">
           <div style="font-size: 12px; font-weight: 600; color: var(--accent);">Enterprise Watermarking Policy</div>
           <div style="font-size: 11px; color: var(--text-secondary); line-height: 1.5;">
-            Unauthenticated or invalid requests degrade gracefully into <strong>API KEY REQUIRED</strong> watermarked tiles. Clean tiles are served instantly upon valid key authentication.
+            Unauthenticated tile requests degrade gracefully into <strong>API KEY REQUIRED</strong> watermarked tiles. Clean tiles and routing services are authorized instantly upon valid key authentication.
           </div>
         </div>
       </section>
 
-      <!-- TAB 3: Integration Code Snippets -->
+      <!-- TAB 4: Integration Code Snippets -->
       <section id="tab-snippets" class="tab-content">
         <div class="code-container">
           <div class="code-header">
-            <span>MapLibre GL JS / Mapbox</span>
+            <span>Routing Directions API (cURL)</span>
+            <button class="copy-btn" onclick="copySnippet('snippet-curl-route')">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              Copy
+            </button>
+          </div>
+          <div class="code-body" id="snippet-curl-route"></div>
+        </div>
+
+        <div class="code-container">
+          <div class="code-header">
+            <span>MapLibre GL JS Style Spec</span>
             <button class="copy-btn" onclick="copySnippet('snippet-maplibre')">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               Copy
@@ -866,48 +1260,48 @@ def render_map_preview_html() -> str:
 
         <div class="code-container">
           <div class="code-header">
-            <span>QGIS Vector Tile Connection URL</span>
-            <button class="copy-btn" onclick="copySnippet('snippet-qgis')">
+            <span>Nearest Road Snapping (JS)</span>
+            <button class="copy-btn" onclick="copySnippet('snippet-nearest-road')">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               Copy
             </button>
           </div>
-          <div class="code-body" id="snippet-qgis"></div>
+          <div class="code-body" id="snippet-nearest-road"></div>
         </div>
       </section>
 
-      <!-- TAB 4: Telemetry & Inspector -->
+      <!-- TAB 5: Telemetry & Inspector -->
       <section id="tab-telemetry" class="tab-content">
         <div class="control-card">
           <div class="section-title">Live Response Telemetry</div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-family: 'JetBrains Mono', monospace; font-size: 11px;">
-            <div style="background: rgba(0,0,0,0.2); padding: 8px; border-radius: 6px;">
+            <div style="background: rgba(0,0,0,0.02); padding: 8px; border-radius: 6px; border: 1px solid var(--border);">
               <span style="color: var(--text-muted); font-size: 10px; display: block;">HTTP STATUS</span>
               <span style="color: var(--success); font-weight: 700;">200 OK</span>
             </div>
-            <div style="background: rgba(0,0,0,0.2); padding: 8px; border-radius: 6px;">
+            <div style="background: rgba(0,0,0,0.02); padding: 8px; border-radius: 6px; border: 1px solid var(--border);">
               <span style="color: var(--text-muted); font-size: 10px; display: block;">CACHE-CONTROL</span>
               <span id="telemetry-cache" style="color: var(--accent); font-weight: 600;">public, max-age</span>
             </div>
-            <div style="background: rgba(0,0,0,0.2); padding: 8px; border-radius: 6px;">
+            <div style="background: rgba(0,0,0,0.02); padding: 8px; border-radius: 6px; border: 1px solid var(--border);">
               <span style="color: var(--text-muted); font-size: 10px; display: block;">WATERMARKED</span>
               <span id="telemetry-wm" style="color: var(--text-primary); font-weight: 600;">false</span>
             </div>
-            <div style="background: rgba(0,0,0,0.2); padding: 8px; border-radius: 6px;">
-              <span style="color: var(--text-muted); font-size: 10px; display: block;">ENGINE RESOLVER</span>
-              <span style="color: var(--accent); font-weight: 600;">PostGIS / Redis</span>
+            <div style="background: rgba(0,0,0,0.02); padding: 8px; border-radius: 6px; border: 1px solid var(--border);">
+              <span style="color: var(--text-muted); font-size: 10px; display: block;">ROUTING ENGINES</span>
+              <span style="color: var(--accent); font-weight: 600;">Valhalla & OSRM</span>
             </div>
           </div>
         </div>
 
         <div class="control-card">
           <div class="section-title">API Endpoint Specification</div>
-          <div style="font-size: 11px; color: var(--text-secondary); line-height: 1.5;">
-            • <strong>Vector (PBF)</strong>: <code>GET /v1/tiles/{z}/{x}/{y}.pbf</code><br/>
-            • <strong>Vector (MVT)</strong>: <code>GET /v1/tiles/{z}/{x}/{y}.mvt</code><br/>
-            • <strong>Style Spec</strong>: <code>GET /v1/tiles/style.json</code><br/>
-            • <strong>TileJSON</strong>: <code>GET /v1/tiles/tilejson.json</code><br/>
-            • <strong>Glyphs / Fonts</strong>: <code>GET /v1/tiles/fonts/{fontstack}/{range}.pbf</code>
+          <div style="font-size: 11px; color: var(--text-secondary); line-height: 1.6;">
+            • <strong>Route Directions</strong>: <code>POST /v1/routing/directions</code><br/>
+            • <strong>Nearest Road Snap</strong>: <code>GET /v1/routing/nearest-road</code><br/>
+            • <strong>Distance Matrix</strong>: <code>POST /v1/routing/matrix</code><br/>
+            • <strong>Vector Tile (MVT)</strong>: <code>GET /v1/tiles/{z}/{x}/{y}.pbf</code><br/>
+            • <strong>Mapbox Style Spec</strong>: <code>GET /v1/tiles/style.json</code>
           </div>
         </div>
       </section>
@@ -943,7 +1337,7 @@ def render_map_preview_html() -> str:
   <!-- Floating Toast Notification -->
   <div id="toast">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
-    <span id="toast-text">Copied to clipboard</span>
+    <span id="toast-text">Notification</span>
   </div>
 
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -951,7 +1345,18 @@ def render_map_preview_html() -> str:
     let isAuthenticated = true;
     let activeApiKey = 'jod_test_key_1';
     let sessionNonce = Date.now();
-    let currentTheme = 'dark';
+    let currentTheme = 'light';
+
+    // Routing states
+    let interactionMode = 'origin'; // 'origin', 'dest', 'inspect'
+    let selectedProfile = 'car';
+    let selectedEngine = 'auto';
+    let originCoord = null;
+    let destCoord = null;
+    let markerOrigin = null;
+    let markerDest = null;
+    let markerSnap = null;
+    let currentRouteGeoJson = null;
 
     const origin = window.location.origin;
 
@@ -968,12 +1373,404 @@ def render_map_preview_html() -> str:
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-right');
 
     map.on('error', (e) => {
-      console.warn('MapLibre error event:', e?.error?.message || e);
+      console.warn('MapLibre event:', e?.error?.message || e);
     });
 
-    // Update Coordinates HUD on move
     map.on('move', updateHUD);
     map.on('zoom', updateHUD);
+
+    // Map Click Interaction Handler
+    map.on('click', (e) => {
+      const lng = parseFloat(e.lngLat.lng.toFixed(6));
+      const lat = parseFloat(e.lngLat.lat.toFixed(6));
+
+      if (interactionMode === 'origin') {
+        setOriginPoint(lng, lat);
+        setInteractionMode('dest');
+      } else if (interactionMode === 'dest') {
+        setDestPoint(lng, lat);
+        calculateRoute();
+      } else if (interactionMode === 'inspect') {
+        inspectRoadAtPoint(lng, lat);
+      }
+    });
+
+    map.on('load', () => {
+      initRouteLayers();
+    });
+
+    map.on('style.load', () => {
+      initRouteLayers();
+      if (currentRouteGeoJson) {
+        setRouteOnMap(currentRouteGeoJson);
+      }
+    });
+
+    function initRouteLayers() {
+      if (!map.getSource('route-source')) {
+        map.addSource('route-source', {
+          type: 'geojson',
+          data: {
+            type: 'FeatureCollection',
+            features: []
+          }
+        });
+      }
+
+      if (!map.getLayer('route-casing')) {
+        map.addLayer({
+          id: 'route-casing',
+          type: 'line',
+          source: 'route-source',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': '#0369a1',
+            'line-width': 8,
+            'line-opacity': 0.7
+          }
+        });
+      }
+
+      if (!map.getLayer('route-core')) {
+        map.addLayer({
+          id: 'route-core',
+          type: 'line',
+          source: 'route-source',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': '#38bdf8',
+            'line-width': 4.5
+          }
+        });
+      }
+    }
+
+    function setInteractionMode(mode) {
+      interactionMode = mode;
+      document.getElementById('btn-mode-origin').className = 'mode-btn' + (mode === 'origin' ? ' active-origin' : '');
+      document.getElementById('btn-mode-dest').className = 'mode-btn' + (mode === 'dest' ? ' active-dest' : '');
+      document.getElementById('btn-mode-inspect').className = 'mode-btn' + (mode === 'inspect' ? ' active-inspect' : '');
+
+      const instElem = document.getElementById('mode-instruction');
+      if (mode === 'origin') {
+        instElem.innerHTML = 'Click anywhere on the map to set <strong>Origin (A)</strong>.';
+      } else if (mode === 'dest') {
+        instElem.innerHTML = 'Click anywhere on the map to set <strong>Destination (B)</strong>.';
+      } else if (mode === 'inspect') {
+        instElem.innerHTML = 'Click any road to snap and inspect <strong>PostGIS road edge attributes</strong>.';
+      }
+    }
+
+    function setOriginPoint(lng, lat) {
+      originCoord = { lng, lat };
+      document.getElementById('coord-origin-display').textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+
+      if (!markerOrigin) {
+        const el = document.createElement('div');
+        el.className = 'custom-marker marker-origin';
+        el.textContent = 'A';
+        markerOrigin = new maplibregl.Marker({ element: el, draggable: true })
+          .setLngLat([lng, lat])
+          .addTo(map);
+
+        markerOrigin.on('dragend', () => {
+          const pos = markerOrigin.getLngLat();
+          originCoord = { lng: pos.lng, lat: pos.lat };
+          document.getElementById('coord-origin-display').textContent = `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}`;
+          if (destCoord) calculateRoute();
+        });
+      } else {
+        markerOrigin.setLngLat([lng, lat]);
+      }
+    }
+
+    function setDestPoint(lng, lat) {
+      destCoord = { lng, lat };
+      document.getElementById('coord-dest-display').textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+
+      if (!markerDest) {
+        const el = document.createElement('div');
+        el.className = 'custom-marker marker-dest';
+        el.textContent = 'B';
+        markerDest = new maplibregl.Marker({ element: el, draggable: true })
+          .setLngLat([lng, lat])
+          .addTo(map);
+
+        markerDest.on('dragend', () => {
+          const pos = markerDest.getLngLat();
+          destCoord = { lng: pos.lng, lat: pos.lat };
+          document.getElementById('coord-dest-display').textContent = `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}`;
+          if (originCoord) calculateRoute();
+        });
+      } else {
+        markerDest.setLngLat([lng, lat]);
+      }
+    }
+
+    async function calculateRoute() {
+      if (!originCoord || !destCoord) {
+        showToast('Please set both Origin (A) and Destination (B) on the map');
+        return;
+      }
+
+      const btn = document.getElementById('btn-calc-route');
+      btn.disabled = true;
+      btn.innerHTML = '<span>Calculating Route...</span>';
+
+      const payload = {
+        origin: { lng: originCoord.lng, lat: originCoord.lat },
+        destination: { lng: destCoord.lng, lat: destCoord.lat },
+        profile: selectedProfile,
+        engine_override: selectedEngine
+      };
+
+      const headers = { 'Content-Type': 'application/json' };
+      if (isAuthenticated && activeApiKey) {
+        headers['X-API-Key'] = activeApiKey;
+      }
+
+      try {
+        const res = await fetch(`${origin}/v1/routing/directions`, {
+          method: 'POST',
+          headers: headers,
+          body: JSON.stringify(payload)
+        });
+
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(json?.detail?.message || json?.detail || 'Route calculation failed');
+        }
+
+        const data = json.data || json;
+        renderRouteResults(data);
+        showToast('Route calculated successfully!');
+      } catch (err) {
+        console.error('Route error:', err);
+        showToast(`Route Error: ${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg><span>Calculate Route</span>`;
+      }
+    }
+
+    function renderRouteResults(data) {
+      document.getElementById('route-result-card').style.display = 'flex';
+
+      const distKm = (data.total_distance_meters / 1000).toFixed(1);
+      const durationMins = Math.round(data.total_duration_seconds / 60);
+
+      document.getElementById('res-distance').textContent = `${distKm} km`;
+      document.getElementById('res-duration').textContent = `${durationMins} min`;
+      document.getElementById('res-engine-badge').textContent = data.engine_used || selectedEngine;
+
+      const costElem = document.getElementById('res-cost');
+      if (data.cost_overlay) {
+        const toll = Math.round(data.cost_overlay.toll_cost_inr || 0);
+        const fuel = Math.round(data.cost_overlay.fuel_cost_inr || 0);
+        costElem.textContent = `Estimated ₹${toll + fuel} (Fuel: ₹${fuel}, FASTag Toll: ₹${toll})`;
+      } else {
+        costElem.textContent = `Standard multimodal route with ${data.engine_used || 'engine'}`;
+      }
+
+      if (data.geojson) {
+        currentRouteGeoJson = data.geojson;
+        setRouteOnMap(data.geojson);
+      }
+
+      // Render Maneuver Steps
+      const stepsList = document.getElementById('steps-container');
+      stepsList.innerHTML = '';
+      const legs = data.legs || [];
+      let stepIndex = 1;
+
+      legs.forEach(leg => {
+        (leg.steps || []).forEach(step => {
+          const item = document.createElement('div');
+          item.className = 'step-item';
+          const icon = getManeuverIcon(step.maneuver?.type, step.maneuver?.modifier);
+          const dist = step.distance_meters > 1000
+            ? `${(step.distance_meters / 1000).toFixed(1)} km`
+            : `${Math.round(step.distance_meters)} m`;
+
+          item.innerHTML = `
+            <div class="step-icon">${icon}</div>
+            <div class="step-content">
+              <div class="step-instruction">${step.instruction || 'Proceed on route'}</div>
+              <div class="step-meta">${dist} • ${step.name || 'Segment'}</div>
+            </div>
+          `;
+
+          if (step.maneuver?.location) {
+            item.onclick = () => {
+              map.flyTo({
+                center: [step.maneuver.location.lng, step.maneuver.location.lat],
+                zoom: 16,
+                essential: true
+              });
+            };
+          }
+          stepsList.appendChild(item);
+          stepIndex++;
+        });
+      });
+    }
+
+    function setRouteOnMap(geojson) {
+      const src = map.getSource('route-source');
+      if (src) {
+        src.setData({
+          type: 'Feature',
+          geometry: geojson,
+          properties: {}
+        });
+      }
+
+      // Zoom to fit route bounds
+      if (geojson.coordinates && geojson.coordinates.length > 0) {
+        const bounds = new maplibregl.LngLatBounds();
+        geojson.coordinates.forEach(c => bounds.extend(c));
+        map.fitBounds(bounds, { padding: 80, maxZoom: 16 });
+      }
+    }
+
+    function getManeuverIcon(type, modifier) {
+      if (type === 'depart') return '🟢';
+      if (type === 'arrive') return '🏁';
+      if (modifier?.includes('left')) return '↰';
+      if (modifier?.includes('right')) return '↱';
+      if (modifier?.includes('uturn')) return '↩️';
+      return '⬆️';
+    }
+
+    async function inspectRoadAtPoint(lng, lat) {
+      showToast(`Snapping road near ${lat.toFixed(4)}, ${lng.toFixed(4)}...`);
+
+      const headers = {};
+      if (isAuthenticated && activeApiKey) {
+        headers['X-API-Key'] = activeApiKey;
+      }
+
+      try {
+        const res = await fetch(`${origin}/v1/routing/nearest-road?lat=${lat}&lng=${lng}&radius=200`, {
+          headers: headers
+        });
+        const json = await res.json();
+
+        if (!res.ok) {
+          throw new Error(json?.detail?.message || json?.detail || 'No road found within radius');
+        }
+
+        const data = json.data || json;
+        renderSnapResult(data, lng, lat);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    function renderSnapResult(data, origLng, origLat) {
+      const card = document.getElementById('road-inspect-card');
+      card.style.display = 'flex';
+
+      document.getElementById('snap-road-name').textContent = data.road_name || 'Unnamed Road';
+      document.getElementById('snap-road-class').textContent = data.road_class || 'standard';
+      document.getElementById('snap-road-speed').textContent = data.speed_limit_kmh ? `${data.speed_limit_kmh} km/h` : 'Default';
+      document.getElementById('snap-road-oneway').textContent = data.oneway || 'no';
+      document.getElementById('snap-road-surface').textContent = data.surface || 'paved';
+      document.getElementById('snap-dist-badge').textContent = `${Math.round(data.distance_meters)}m snapped`;
+
+      const snapCoord = data.snapped_coordinate;
+      if (snapCoord) {
+        if (!markerSnap) {
+          const el = document.createElement('div');
+          el.className = 'custom-marker marker-snap';
+          el.textContent = '📍';
+          markerSnap = new maplibregl.Marker({ element: el })
+            .setLngLat([snapCoord.lng, snapCoord.lat])
+            .addTo(map);
+        } else {
+          markerSnap.setLngLat([snapCoord.lng, snapCoord.lat]);
+        }
+        map.flyTo({ center: [snapCoord.lng, snapCoord.lat], zoom: 15 });
+      }
+    }
+
+    function clearRoutingState() {
+      originCoord = null;
+      destCoord = null;
+      if (markerOrigin) { markerOrigin.remove(); markerOrigin = null; }
+      if (markerDest) { markerDest.remove(); markerDest = null; }
+      if (markerSnap) { markerSnap.remove(); markerSnap = null; }
+
+      document.getElementById('coord-origin-display').textContent = 'Click map to set';
+      document.getElementById('coord-dest-display').textContent = 'Click map to set';
+      document.getElementById('route-result-card').style.display = 'none';
+      document.getElementById('road-inspect-card').style.display = 'none';
+
+      const src = map.getSource('route-source');
+      if (src) {
+        src.setData({ type: 'FeatureCollection', features: [] });
+      }
+      currentRouteGeoJson = null;
+      setInteractionMode('origin');
+      showToast('Routing state cleared');
+    }
+
+    function setProfile(profile) {
+      selectedProfile = profile;
+      document.querySelectorAll('#profile-selector button').forEach(b => {
+        b.classList.remove('active');
+        if (b.textContent.toLowerCase().includes(profile.replace('pedestrian', 'walk'))) {
+          b.classList.add('active');
+        }
+      });
+      if (originCoord && destCoord) {
+        calculateRoute();
+      }
+    }
+
+    function loadRoutePreset(preset) {
+      clearRoutingState();
+      if (preset === 'vadodara') {
+        setOriginPoint(73.1812, 22.3072);
+        setDestPoint(73.2050, 22.3250);
+        map.flyTo({ center: [73.1931, 22.3161], zoom: 13 });
+      } else if (preset === 'mumbai') {
+        setOriginPoint(72.8777, 19.0760);
+        setDestPoint(73.0180, 19.0330);
+        map.flyTo({ center: [72.9478, 19.0545], zoom: 11 });
+      } else if (preset === 'delhi') {
+        setOriginPoint(77.2090, 28.6139);
+        setDestPoint(77.2410, 28.5355);
+        map.flyTo({ center: [77.2250, 28.5747], zoom: 11 });
+      }
+      calculateRoute();
+    }
+
+    function toggleLayerGroup(group, visible) {
+      const visibility = visible ? 'visible' : 'none';
+      let layerIds = [];
+
+      if (group === 'roads') {
+        layerIds = ['roads-expressway-casing', 'roads-expressway-core', 'roads-secondary', 'roads-local', 'roads-label'];
+      } else if (group === 'railways') {
+        layerIds = ['railways'];
+      } else if (group === 'water') {
+        layerIds = ['waterbodies', 'waterways'];
+      } else if (group === 'admin') {
+        layerIds = ['states-fill', 'states-border', 'districts-border', 'states-label', 'districts-label'];
+      } else if (group === 'lulc') {
+        layerIds = ['lulc'];
+      } else if (group === 'transport') {
+        layerIds = ['transport_areas'];
+      }
+
+      layerIds.forEach(id => {
+        if (map.getLayer(id)) {
+          map.setLayoutProperty(id, 'visibility', visibility);
+        }
+      });
+      showToast(`${group} layer set to ${visibility}`);
+    }
 
     function updateHUD() {
       const center = map.getCenter();
@@ -1017,7 +1814,7 @@ def render_map_preview_html() -> str:
       isAuthenticated = checked;
       document.getElementById('auth-toggle').checked = checked;
       document.getElementById('key-section').style.display = checked ? 'flex' : 'none';
-      document.getElementById('auth-sublabel').textContent = checked ? 'Authenticated (Clean Tiles)' : 'Unauthenticated (Watermarked)';
+      document.getElementById('auth-sublabel').textContent = checked ? 'Authenticated (Clean Tiles & Routes)' : 'Unauthenticated (Watermarked)';
       refreshMapSource();
     }
 
@@ -1041,17 +1838,10 @@ def render_map_preview_html() -> str:
     function bustCacheAndReload() {
       sessionNonce = Date.now();
       refreshMapSource();
-      showToast('Cache busted & reloaded!');
+      showToast('Cache busted & tiles reloaded!');
     }
 
     function updateStatusBadges() {
-      // Format pill
-      const modeText = document.getElementById('badge-mode-text');
-      if (modeText) {
-        modeText.textContent = 'VECTOR MVT';
-      }
-
-      // Auth pill
       const authPill = document.getElementById('badge-auth');
       const authText = document.getElementById('badge-auth-text');
       const telemCache = document.getElementById('telemetry-cache');
@@ -1086,13 +1876,25 @@ def render_map_preview_html() -> str:
     }
 
     function toggleTheme() {
-      currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
+      currentTheme = currentTheme === 'light' ? 'dark' : 'light';
       document.documentElement.setAttribute('data-theme', currentTheme);
-      document.getElementById('theme-icon').textContent = currentTheme === 'dark' ? '☀️' : '🌙';
+      document.getElementById('theme-icon').textContent = currentTheme === 'light' ? '🌙' : '☀️';
     }
 
     function updateSnippets() {
+      const keyHeader = isAuthenticated && activeApiKey ? `-H "X-API-Key: ${activeApiKey}" ` : '';
       const keyParam = isAuthenticated && activeApiKey ? `?api_key=${activeApiKey}` : '';
+
+      // Route directions cURL
+      document.getElementById('snippet-curl-route').textContent =
+`curl -X POST "${origin}/v1/routing/directions" \\
+  -H "Content-Type: application/json" \\
+  ${keyHeader}\\
+  -d '{
+    "origin": {"lat": 22.3072, "lng": 73.1812},
+    "destination": {"lat": 22.3250, "lng": 73.2050},
+    "profile": "car"
+  }'`;
 
       // MapLibre
       document.getElementById('snippet-maplibre').textContent =
@@ -1103,9 +1905,13 @@ def render_map_preview_html() -> str:
   zoom: 12
 });`;
 
-      // QGIS
-      document.getElementById('snippet-qgis').textContent =
-`${origin}/v1/tiles/{z}/{x}/{y}.pbf${keyParam}`;
+      // Nearest Road
+      document.getElementById('snippet-nearest-road').textContent =
+`const res = await fetch("${origin}/v1/routing/nearest-road?lat=22.3072&lng=73.1812&radius=100", {
+  headers: { "X-API-Key": "${activeApiKey}" }
+});
+const { data } = await res.json();
+console.log("Snapped to:", data.road_name, data.road_class);`;
     }
 
     function copySnippet(id) {
@@ -1122,7 +1928,7 @@ def render_map_preview_html() -> str:
       const toast = document.getElementById('toast');
       document.getElementById('toast-text').textContent = msg;
       toast.classList.add('show');
-      setTimeout(() => toast.classList.remove('show'), 2200);
+      setTimeout(() => toast.classList.remove('show'), 2400);
     }
 
     function flyToCity(lng, lat, zoom) {
