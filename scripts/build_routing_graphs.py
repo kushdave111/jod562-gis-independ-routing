@@ -35,9 +35,15 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 try:
-    from scripts.export_db_to_osm import export_postgis_to_osm
+    from scripts.export_db_to_osm import (
+        convert_osm_xml_to_pbf,
+        export_postgis_to_osm,
+    )
 except ModuleNotFoundError:
-    from export_db_to_osm import export_postgis_to_osm  # type: ignore[no-redef]
+    from export_db_to_osm import (  # type: ignore[no-redef]
+        convert_osm_xml_to_pbf,
+        export_postgis_to_osm,
+    )
 
 logging.basicConfig(
     level=logging.INFO,
@@ -169,16 +175,42 @@ def get_valhalla_image() -> str:
     return "ghcr.io/gis-ops/docker-valhalla/valhalla:latest"
 
 
-def build_osrm_graph(osm_xml_path: Path) -> None:
+def get_default_threads() -> int:
+    """Auto-detect available CPU cores, leaving 1 core for OS/database responsiveness."""
+    import os
+
+    cpus = os.cpu_count() or 4
+    return max(1, cpus - 1)
+
+
+def build_osrm_graph(osm_xml_path: Path, threads: int = 4) -> None:
     """Extract and contract OSRM CH graph files using official OSRM container."""
     logger.info("==========================================")
-    logger.info("BUILDING OSRM CONTRACTION HIERARCHIES GRAPH")
+    logger.info("BUILDING OSRM CONTRACTION HIERARCHIES GRAPH (Threads: %d)", threads)
     logger.info("==========================================")
     OSRM_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Link/Copy OSM XML into OSRM directory
-    target_osm = OSRM_DATA_DIR / "network.osm.xml"
-    _link_or_copy(osm_xml_path, target_osm)
+    # Prefer high-speed binary PBF if available (4x faster parsing than text XML)
+    target_pbf = OSRM_DATA_DIR / "network.osm.pbf"
+    source_pbf = None
+    for pbf_candidate in [
+        VALHALLA_DATA_DIR / "network_sorted.osm.pbf",
+        VALHALLA_DATA_DIR / "network.osm.pbf",
+        ROUTING_DATA_DIR / "network_sorted.osm.pbf",
+        ROUTING_DATA_DIR / "network.osm.pbf",
+    ]:
+        if pbf_candidate.is_file():
+            source_pbf = pbf_candidate
+            break
+
+    if source_pbf:
+        _link_or_copy(source_pbf, target_pbf)
+        osm_input_name = target_pbf.name
+        logger.info("OSRM using high-speed binary PBF input: %s", osm_input_name)
+    else:
+        target_osm = OSRM_DATA_DIR / "network.osm.xml"
+        _link_or_copy(osm_xml_path, target_osm)
+        osm_input_name = target_osm.name
 
     osrm_mount = OSRM_DATA_DIR.resolve().as_posix()
     osrm_image = get_osrm_image()
@@ -195,9 +227,11 @@ def build_osrm_graph(osm_xml_path: Path) -> None:
             "osrm-extract",
             "-p",
             "/opt/car.lua",
-            "/data/osrm/network.osm.xml",
+            "-t",
+            str(threads),
+            f"/data/osrm/{osm_input_name}",
         ],
-        "OSRM Extract (Graph parsing with car.lua)",
+        f"OSRM Extract ({osm_input_name} with {threads} threads)",
     )
 
     # 2. osrm-contract
@@ -210,116 +244,11 @@ def build_osrm_graph(osm_xml_path: Path) -> None:
             f"{osrm_mount}:/data/osrm",
             osrm_image,
             "osrm-contract",
+            "-t",
+            str(threads),
             "/data/osrm/network.osrm",
         ],
-        "OSRM Contract (Contraction Hierarchies pre-calculation)",
-    )
-
-
-def convert_osm_xml_to_pbf(osm_xml_path: Path, osm_pbf_path: Path) -> None:
-    """Convert OSM XML to OSM PBF format for engines like Valhalla that require PBF.
-
-    Tries multiple strategies in order:
-      1. pyosmium Python library (Zero external CLI/Docker dependencies, fast native C++)
-      2. Host CLI osmium
-      3. Host CLI osmconvert
-      4. Docker osmium-tool container
-    """
-    logger.info("==========================================")
-    logger.info("CONVERTING OSM XML TO OSM PBF")
-    logger.info("==========================================")
-    osm_pbf_path.parent.mkdir(parents=True, exist_ok=True)
-
-    # 1. Try pyosmium Python library
-    try:
-        import osmium
-
-        logger.info(
-            "Converting %s -> %s using pyosmium...",
-            osm_xml_path.name,
-            osm_pbf_path.name,
-        )
-        with osmium.SimpleWriter(str(osm_pbf_path), overwrite=True) as writer:
-            for obj in osmium.FileProcessor(str(osm_xml_path)):
-                writer.add(obj)
-        logger.info("Successfully converted to OSM PBF via pyosmium: %s", osm_pbf_path)
-        return
-    except ImportError:
-        logger.debug("pyosmium not installed; trying CLI and Docker fallbacks.")
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "pyosmium conversion encountered error: %s; trying fallbacks...", exc
-        )
-
-    # 2. Try host CLI osmium
-    if shutil.which("osmium"):
-        try:
-            run_command(
-                [
-                    "osmium",
-                    "cat",
-                    str(osm_xml_path),
-                    "-o",
-                    str(osm_pbf_path),
-                    "--overwrite",
-                ],
-                "Convert OSM XML to PBF via host osmium",
-            )
-            return
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Host osmium CLI failed: %s", exc)
-
-    # 3. Try host CLI osmconvert
-    osmconvert_bin = shutil.which("osmconvert") or shutil.which("osmconvert64")
-    if osmconvert_bin:
-        try:
-            run_command(
-                [osmconvert_bin, str(osm_xml_path), f"-o={osm_pbf_path}"],
-                "Convert OSM XML to PBF via host osmconvert",
-            )
-            return
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Host osmconvert CLI failed: %s", exc)
-
-    # 4. Try Docker osmium-tool
-    routing_mount = ROUTING_DATA_DIR.resolve().as_posix()
-    xml_rel = osm_xml_path.name
-    pbf_rel = osm_pbf_path.name
-    docker_candidates = [
-        "stefda/osmium-tool:latest",
-        "stefda/osmium-tool",
-        "danieljh/osmium:latest",
-    ]
-    for img in docker_candidates:
-        try:
-            run_command(
-                [
-                    "docker",
-                    "run",
-                    "--rm",
-                    "-v",
-                    f"{routing_mount}:/data",
-                    "-w",
-                    "/data",
-                    img,
-                    "osmium",
-                    "cat",
-                    f"/data/{xml_rel}",
-                    "-o",
-                    f"/data/{pbf_rel}",
-                    "--overwrite",
-                ],
-                f"Convert OSM XML to PBF via Docker ({img})",
-            )
-            return
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Docker conversion via %s failed: %s", img, exc)
-
-    raise RuntimeError(
-        "Failed to convert OSM XML to PBF format required by Valhalla.\n"
-        "Valhalla's valhalla_build_tiles does NOT support plain XML (.osm.xml).\n"
-        "To resolve, run: uv add osmium\n"
-        "Or install 'osmium-tool' on the host, or pull 'docker pull stefda/osmium-tool'."
+        f"OSRM Contract (Contraction Hierarchies with {threads} threads)",
     )
 
 
@@ -499,43 +428,67 @@ async def main_pipeline(
     state_code: str | None = None,
     limit: int | None = None,
     skip_export: bool = False,
+    export_format: str = "pbf",
+    threads: int = 4,
+    rebuild_osrm: bool = False,
+    rebuild_valhalla: bool = False,
 ) -> None:
     """Execute complete end-to-end routing build pipeline."""
+    osm_pbf_path = ROUTING_DATA_DIR / "network.osm.pbf"
     osm_xml_path = ROUTING_DATA_DIR / "network.osm.xml"
 
     # Step 1: Export from PostGIS
-    if not skip_export or not osm_xml_path.is_file():
-        logger.info("Step 1: Exporting road networks from PostGIS database...")
+    export_needed = not skip_export and not (
+        (export_format == "pbf" and osm_pbf_path.is_file())
+        or (export_format == "xml" and osm_xml_path.is_file())
+        or (
+            export_format == "both"
+            and osm_pbf_path.is_file()
+            and osm_xml_path.is_file()
+        )
+    )
+
+    if export_needed:
+        logger.info(
+            "Step 1: Exporting road networks from PostGIS database (format: %s)...",
+            export_format,
+        )
+        target_path = osm_pbf_path if export_format == "pbf" else osm_xml_path
         ways = await export_postgis_to_osm(
-            output_path=osm_xml_path,
+            output_path=target_path,
             state_code=state_code,
             limit=limit,
+            export_format=export_format,
         )
         if ways == 0:
             logger.error("No road edges exported. Aborting routing graph build.")
             sys.exit(1)
     else:
-        logger.info("Step 1: Skipping export. Using existing OSM XML: %s", osm_xml_path)
+        logger.info(
+            "Step 1: Skipping export. Using existing OSM data in: %s",
+            ROUTING_DATA_DIR,
+        )
 
     # Step 2: Build OSRM Contraction Hierarchies graph
     osrm_ch_file = OSRM_DATA_DIR / "network.osrm.hsgr"
-    if osrm_ch_file.is_file():
+    if osrm_ch_file.is_file() and not rebuild_osrm:
         logger.info(
-            "Step 2: OSRM CH graph already completely built (%s). Skipping OSRM compile.",
+            "Step 2: OSRM CH graph already completely built (%s). Skipping OSRM compile (use --rebuild-osrm to force).",
             osrm_ch_file.name,
         )
     else:
-        build_osrm_graph(osm_xml_path)
+        input_data_path = osm_pbf_path if osm_pbf_path.is_file() else osm_xml_path
+        build_osrm_graph(input_data_path, threads=threads)
 
     # Step 3: Build Valhalla multi-modal tiles
     valhalla_tar_file = VALHALLA_DATA_DIR / "valhalla_tiles.tar"
-    if valhalla_tar_file.is_file():
+    if valhalla_tar_file.is_file() and not rebuild_valhalla:
         logger.info(
-            "Step 3: Valhalla tiles archive already completely built (%s). Skipping Valhalla compile.",
+            "Step 3: Valhalla tiles archive already completely built (%s). Skipping Valhalla compile (use --rebuild-valhalla to force).",
             valhalla_tar_file.name,
         )
     else:
-        build_valhalla_tiles(osm_xml_path)
+        build_valhalla_tiles(osm_xml_path, osm_pbf_path=osm_pbf_path)
 
     # Step 4: Launch routing containers
     start_routing_containers()
@@ -583,7 +536,30 @@ def main() -> None:
     parser.add_argument(
         "--skip-export",
         action="store_true",
-        help="Skip database export and build graphs using existing docker/routing/data/network.osm.xml",
+        help="Skip database export and build graphs using existing data in docker/routing/data",
+    )
+    parser.add_argument(
+        "--format",
+        type=str,
+        choices=["pbf", "xml", "both"],
+        default="pbf",
+        help="Database export format: 'pbf' (fast binary), 'xml', or 'both' (default: pbf)",
+    )
+    parser.add_argument(
+        "--threads",
+        type=int,
+        default=get_default_threads(),
+        help="Thread count for graph extraction and compilation (default: auto-detected cores - 1)",
+    )
+    parser.add_argument(
+        "--rebuild-osrm",
+        action="store_true",
+        help="Force rebuild OSRM CH graph even if network.osrm.hsgr already exists",
+    )
+    parser.add_argument(
+        "--rebuild-valhalla",
+        action="store_true",
+        help="Force rebuild Valhalla tiles even if valhalla_tiles.tar already exists",
     )
 
     args = parser.parse_args()
@@ -600,6 +576,10 @@ def main() -> None:
             state_code=args.state,
             limit=args.limit,
             skip_export=args.skip_export,
+            export_format=args.format,
+            threads=args.threads,
+            rebuild_osrm=args.rebuild_osrm,
+            rebuild_valhalla=args.rebuild_valhalla,
         )
     )
 
