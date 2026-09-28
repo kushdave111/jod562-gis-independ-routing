@@ -22,10 +22,4 @@ api_v1_router.include_router(
     tags=["Transportation & Route Engine"],
 )
 
-api_v1_router.include_router(
-    routing.router,
-    prefix="/routing",
-    include_in_schema=False,
-)
-
 __all__ = ["api_v1_router"]

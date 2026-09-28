@@ -617,11 +617,6 @@ async def test_api_directions_endpoint_osrm_car():
         assert res_direct.status_code == 200
         assert res_direct.json()["success"] is True
 
-        # 3. Test legacy backwards compatibility: POST /v1/routing/directions
-        res_legacy = await client.post("/v1/routing/directions", json=payload)
-        assert res_legacy.status_code == 200
-        assert res_legacy.json()["success"] is True
-
 
 @pytest.mark.asyncio
 async def test_api_matrix_endpoint():
@@ -652,7 +647,7 @@ async def test_api_matrix_endpoint():
             "destinations": [{"lat": 28.6239, "lng": 77.2190}],
             "profile": "car",
         }
-        res = await client.post("/v1/routing/matrix", json=payload)
+        res = await client.post("/v1/route/matrix", json=payload)
         assert res.status_code == 200
         body = res.json()
         assert body["success"] is True
@@ -686,7 +681,7 @@ async def test_api_isochrones_endpoint():
             "contours_minutes": [10],
             "profile": "car",
         }
-        res = await client.post("/v1/routing/isochrones", json=payload)
+        res = await client.post("/v1/route/isochrones", json=payload)
         assert res.status_code == 200
         body = res.json()
         assert body["success"] is True
@@ -722,7 +717,7 @@ async def test_api_match_endpoint():
             ],
             "profile": "car",
         }
-        res = await client.post("/v1/routing/match", json=payload)
+        res = await client.post("/v1/route/match", json=payload)
         assert res.status_code == 200
         body = res.json()
         assert body["success"] is True
@@ -749,7 +744,7 @@ async def test_api_nearest_road_endpoint_found():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         res = await client.get(
-            "/v1/routing/nearest-road?lat=28.6139&lng=77.2090&radius=50.0"
+            "/v1/route/nearest-road?lat=28.6139&lng=77.2090&radius=50.0"
         )
         assert res.status_code == 200
         body = res.json()
@@ -768,7 +763,7 @@ async def test_api_nearest_road_endpoint_not_found():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         res = await client.get(
-            "/v1/routing/nearest-road?lat=28.6139&lng=77.2090&radius=50.0"
+            "/v1/route/nearest-road?lat=28.6139&lng=77.2090&radius=50.0"
         )
         assert res.status_code == 404
         body = res.json()
