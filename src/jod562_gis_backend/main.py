@@ -28,7 +28,7 @@ from jod562_gis_backend.services.preview import render_map_preview_html
 
 LoggingManager.configure(
     level=settings.LOG_LEVEL,
-    log_format=settings.LOG_FORMAT,
+    log_format=settings.LOG_FORMAT or "text",
 )
 
 

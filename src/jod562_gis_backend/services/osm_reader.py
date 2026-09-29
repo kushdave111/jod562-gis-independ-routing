@@ -10,7 +10,7 @@ import logging
 import sqlite3
 from collections.abc import Generator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import shapely
 from shapely.geometry import LineString, MultiLineString, MultiPolygon, Polygon
@@ -98,7 +98,7 @@ def decode_gpkg_geom(
                     flat_polys.extend(item.geoms)
             geom = MultiPolygon(flat_polys)
 
-    return shapely.to_wkb(geom)
+    return cast(bytes, shapely.to_wkb(geom))
 
 
 class OSMGeoPackageReader:

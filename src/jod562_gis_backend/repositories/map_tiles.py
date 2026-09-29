@@ -110,7 +110,7 @@ LAYER_MAPPINGS: dict[str, dict[str, Any]] = {
         "table": "lulc",
         "name": "lulc",
         "description": "Land use and land cover classification zones",
-        "minzoom": 9,
+        "minzoom": 6,
         "maxzoom": 20,
         "geom_type": "MULTIPOLYGON",
         "properties": ["id", "name", "lulc_class", "lulc_type", "state_code"],
@@ -122,6 +122,34 @@ LAYER_MAPPINGS: dict[str, dict[str, Any]] = {
             "state_code": "String",
         },
     },
+    "roads": {
+        "table": "road_networks",
+        "name": "road_networks",
+        "description": "Road network edges with classification and routing attributes",
+        "minzoom": 7,
+        "maxzoom": 22,
+        "geom_type": "MULTILINESTRING",
+        "properties": [
+            "id",
+            "road_id",
+            "road_class",
+            "road_name",
+            "oneway",
+            "max_speed_kmh",
+            "ref",
+            "surface",
+        ],
+        "fields": {
+            "id": "Number",
+            "road_id": "String",
+            "road_class": "String",
+            "road_name": "String",
+            "oneway": "String",
+            "max_speed_kmh": "Number",
+            "ref": "String",
+            "surface": "String",
+        },
+    },
 }
 
 # Register aliases for table names
@@ -130,6 +158,7 @@ LAYER_MAPPINGS["district_boundary"] = LAYER_MAPPINGS["districts"]
 LAYER_MAPPINGS["rail_networks"] = LAYER_MAPPINGS["railways"]
 LAYER_MAPPINGS["waterbody_line"] = LAYER_MAPPINGS["waterways"]
 LAYER_MAPPINGS["waterbody_polygon"] = LAYER_MAPPINGS["waterbodies"]
+LAYER_MAPPINGS["road_networks"] = LAYER_MAPPINGS["roads"]
 
 
 def get_simplification_tolerance(z: int) -> float:
@@ -157,6 +186,18 @@ def _build_geom_expression(layer_key: str, tol: float) -> str:
     return "t.geom"
 
 
+def _build_filter_clause(layer_key: str, z: int) -> str:
+    """Apply zoom-level spatial and attribute optimizations for high-density layers."""
+    if layer_key == "waterbodies" and z <= 8:
+        return "AND ST_Area(t.geom) > 0.00005"
+    if layer_key in ("roads", "road_networks"):
+        if z < 10:
+            return "AND t.road_class IN ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'expressway', 'national_highway')"
+        if z < 12:
+            return "AND (t.road_class IS NULL OR t.road_class NOT IN ('service', 'track', 'path', 'footway', 'cycleway', 'pedestrian', 'steps'))"
+    return ""
+
+
 class MapTileRepository:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -170,11 +211,7 @@ class MapTileRepository:
         props_str = ", ".join(f't."{p}"' for p in cfg["properties"])
         tol = get_simplification_tolerance(z)
         geom_expr = _build_geom_expression(layer_key, tol)
-        filter_clause = (
-            "AND ST_Area(t.geom) > 0.00005"
-            if (layer_key == "waterbodies" and z <= 8)
-            else ""
-        )
+        filter_clause = _build_filter_clause(layer_key, z)
 
         query = text(
             f"""
@@ -231,11 +268,7 @@ class MapTileRepository:
             table = cfg["table"]
             props_str = ", ".join(f't."{p}"' for p in cfg["properties"])
             geom_expr = _build_geom_expression(k, tol)
-            filter_clause = (
-                "AND ST_Area(t.geom) > 0.00005"
-                if (k == "waterbodies" and z <= 8)
-                else ""
-            )
+            filter_clause = _build_filter_clause(k, z)
 
             cte_defs.append(
                 f"""

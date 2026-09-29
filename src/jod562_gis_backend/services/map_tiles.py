@@ -70,15 +70,20 @@ class MapTileService(BaseGISService):
 
         if cached is not None and self.redis:
             try:
-                if cached.startswith("martin:"):
+                cached_str = (
+                    cached.decode("utf-8", errors="replace")
+                    if isinstance(cached, bytes)
+                    else cached
+                )
+                if cached_str.startswith("martin:"):
                     origin_engine = "martin"
-                    raw_b64 = cached[7:]
-                elif cached.startswith("postgis:"):
+                    raw_b64 = cached_str[7:]
+                elif cached_str.startswith("postgis:"):
                     origin_engine = "postgis"
-                    raw_b64 = cached[8:]
+                    raw_b64 = cached_str[8:]
                 else:
                     origin_engine = "martin" if self.settings.MARTIN_URL else "postgis"
-                    raw_b64 = cached
+                    raw_b64 = cached_str
 
                 raw_bytes = base64.b64decode(raw_b64) if raw_b64 else b""
                 logger.info(
@@ -130,11 +135,16 @@ class MapTileService(BaseGISService):
                     ):
                         tile_bytes = b""
                         if self.redis:
-                            await self.redis.set(
-                                cache_key,
-                                "martin:",
-                                ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
-                            )
+                            try:
+                                await self.redis.set(
+                                    cache_key,
+                                    "martin:",
+                                    ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
+                                )
+                            except Exception as e:  # noqa: BLE001
+                                logger.warning(
+                                    f"Failed to cache empty Martin tile in Redis: {e}"
+                                )
                         logger.info(
                             "Tile served from Martin",
                             extra={
@@ -161,12 +171,17 @@ class MapTileService(BaseGISService):
                                 )
 
                         if self.redis and tile_bytes:
-                            b64_str = base64.b64encode(tile_bytes).decode("ascii")
-                            await self.redis.set(
-                                cache_key,
-                                f"martin:{b64_str}",
-                                ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
-                            )
+                            try:
+                                b64_str = base64.b64encode(tile_bytes).decode("ascii")
+                                await self.redis.set(
+                                    cache_key,
+                                    f"martin:{b64_str}",
+                                    ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
+                                )
+                            except Exception as e:  # noqa: BLE001
+                                logger.warning(
+                                    f"Failed to cache Martin tile in Redis: {e}"
+                                )
                         logger.info(
                             "Tile served from Martin",
                             extra={
@@ -219,12 +234,17 @@ class MapTileService(BaseGISService):
                 tile_bytes = b"".join([tile_bytes, wm_bytes])
 
         if self.redis:
-            b64_str = base64.b64encode(tile_bytes).decode("ascii") if tile_bytes else ""
-            await self.redis.set(
-                cache_key,
-                f"postgis:{b64_str}",
-                ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
-            )
+            try:
+                b64_str = (
+                    base64.b64encode(tile_bytes).decode("ascii") if tile_bytes else ""
+                )
+                await self.redis.set(
+                    cache_key,
+                    f"postgis:{b64_str}",
+                    ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
+                )
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"Failed to cache PostGIS tile in Redis: {e}")
 
         logger.info(
             "Tile served from PostGIS",
@@ -341,7 +361,7 @@ class MapTileService(BaseGISService):
                     "type": "fill",
                     "source": "jod562",
                     "source-layer": "lulc",
-                    "minzoom": 9,
+                    "minzoom": 6,
                     "maxzoom": 20,
                     "paint": {
                         "fill-color": "#d8f3dc",
@@ -431,8 +451,117 @@ class MapTileService(BaseGISService):
                     "minzoom": 6,
                     "maxzoom": 20,
                     "paint": {
-                        "line-color": "#343a40",
+                        "line-color": "#475569",
                         "line-width": 1.2,
+                    },
+                },
+                {
+                    "id": "roads-local",
+                    "type": "line",
+                    "source": "jod562",
+                    "source-layer": "road_networks",
+                    "minzoom": 12,
+                    "maxzoom": 22,
+                    "paint": {
+                        "line-color": "#cbd5e1",
+                        "line-width": [
+                            "interpolate",
+                            ["linear"],
+                            ["zoom"],
+                            12,
+                            0.8,
+                            16,
+                            2.5,
+                        ],
+                        "line-opacity": 0.85,
+                    },
+                },
+                {
+                    "id": "roads-secondary",
+                    "type": "line",
+                    "source": "jod562",
+                    "source-layer": "road_networks",
+                    "minzoom": 10,
+                    "maxzoom": 22,
+                    "paint": {
+                        "line-color": "#94a3b8",
+                        "line-width": [
+                            "interpolate",
+                            ["linear"],
+                            ["zoom"],
+                            10,
+                            1.2,
+                            16,
+                            4.0,
+                        ],
+                    },
+                },
+                {
+                    "id": "roads-expressway-casing",
+                    "type": "line",
+                    "source": "jod562",
+                    "source-layer": "road_networks",
+                    "minzoom": 7,
+                    "maxzoom": 22,
+                    "paint": {
+                        "line-color": "#ea580c",
+                        "line-width": [
+                            "interpolate",
+                            ["linear"],
+                            ["zoom"],
+                            7,
+                            1.8,
+                            12,
+                            4.2,
+                            16,
+                            6.5,
+                        ],
+                    },
+                },
+                {
+                    "id": "roads-expressway-core",
+                    "type": "line",
+                    "source": "jod562",
+                    "source-layer": "road_networks",
+                    "minzoom": 7,
+                    "maxzoom": 22,
+                    "paint": {
+                        "line-color": "#f97316",
+                        "line-width": [
+                            "interpolate",
+                            ["linear"],
+                            ["zoom"],
+                            7,
+                            1.0,
+                            12,
+                            2.8,
+                            16,
+                            4.8,
+                        ],
+                    },
+                },
+                {
+                    "id": "roads-label",
+                    "type": "symbol",
+                    "source": "jod562",
+                    "source-layer": "road_networks",
+                    "minzoom": 12,
+                    "maxzoom": 22,
+                    "layout": {
+                        "symbol-placement": "line",
+                        "text-field": [
+                            "coalesce",
+                            ["get", "road_name"],
+                            ["get", "ref"],
+                            "",
+                        ],
+                        "text-font": ["Open Sans Regular"],
+                        "text-size": 10,
+                    },
+                    "paint": {
+                        "text-color": "#334155",
+                        "text-halo-color": "#ffffff",
+                        "text-halo-width": 1.5,
                     },
                 },
                 {

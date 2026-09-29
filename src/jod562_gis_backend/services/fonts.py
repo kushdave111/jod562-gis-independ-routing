@@ -41,23 +41,23 @@ def _encode_glyph(
     bbox = font.getbbox(char)
     if not bbox:
         return b""
-    left, top, right, bottom = bbox
-    w = right - left
-    h = bottom - top
+    left, top, right, bottom = (round(v) for v in bbox)
+    w = int(right - left)
+    h = int(bottom - top)
     if w <= 0 or h <= 0:
         return b""
 
-    img_w = w + 2 * padding
-    img_h = h + 2 * padding
+    img_w = int(w + 2 * padding)
+    img_h = int(h + 2 * padding)
     img = Image.new("L", (img_w, img_h), 0)
     draw = ImageDraw.Draw(img)
     draw.text((padding - left, padding - top), char, font=font, fill=255)
 
     bitmap = img.tobytes()
     try:
-        advance = int(font.getlength(char))
+        advance = round(font.getlength(char))
     except Exception:  # noqa: BLE001
-        advance = w + 2
+        advance = int(w + 2)
 
     # Mapbox glyph proto field serialization
     # Note: MapLibre GL JS expects unpadded glyph metrics (w, h) in fields 3 & 4.
@@ -100,8 +100,11 @@ class FontGlyphService:
             try:
                 cached = await self.redis.get(cache_key)
                 if cached:
-                    _IN_MEMORY_FONT_CACHE[cache_key] = cached
-                    return cached
+                    cached_bytes = (
+                        cached.encode("utf-8") if isinstance(cached, str) else cached
+                    )
+                    _IN_MEMORY_FONT_CACHE[cache_key] = cached_bytes
+                    return cached_bytes
             except Exception:  # noqa: BLE001, S110
                 pass
 
