@@ -7,6 +7,7 @@ from httpx import ASGITransport, AsyncClient
 
 from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.logging import (
+    ConsoleFormatter,
     JsonFormatter,
     LoggingManager,
     correlation_id_ctx,
@@ -106,10 +107,46 @@ def test_logging_manager_configure_json_and_text():
 
     LoggingManager.configure(level=logging.INFO, log_format="text")
     assert len(root.handlers) == 1
-    assert not isinstance(root.handlers[0].formatter, JsonFormatter)
+    assert isinstance(root.handlers[0].formatter, ConsoleFormatter)
+    assert logging.getLogger("httpx").level == logging.WARNING
+    assert logging.getLogger("httpcore").level == logging.WARNING
 
-    # Restore default json
+    # Test ConsoleFormatter formatting output
+    record = logging.LogRecord(
+        name="jod562_gis_backend.services.map_tiles",
+        level=logging.INFO,
+        pathname="map_tiles.py",
+        lineno=100,
+        msg="Tile served from Martin",
+        args=(),
+        exc_info=None,
+    )
+    record.layer = "all"
+    record.z = 8
+    formatter = ConsoleFormatter()
+    formatted = formatter.format(record)
+    assert "INFO " in formatted
+    assert "[map_tiles]" in formatted
+    assert "Tile served from Martin" in formatted
+    assert "layer=all" in formatted
+    assert "z=8" in formatted
+
+    # Restore default
     LoggingManager.configure(level=settings.LOG_LEVEL, log_format=settings.LOG_FORMAT)
+
+
+def test_settings_environment_aware_log_format():
+    from jod562_gis_backend.core.config import Settings
+
+    dev_settings = Settings(ENVIRONMENT="local", LOG_FORMAT=None)
+    assert dev_settings.LOG_FORMAT == "text"
+
+    prod_settings = Settings(ENVIRONMENT="production", LOG_FORMAT=None)
+    assert prod_settings.LOG_FORMAT == "json"
+
+    # Explicit override honored
+    custom_settings = Settings(ENVIRONMENT="production", LOG_FORMAT="text")
+    assert custom_settings.LOG_FORMAT == "text"
 
 
 def test_database_engine_pool_settings():
@@ -166,3 +203,38 @@ def test_settings_cors_origins_parsing():
     # Native list
     s4 = Settings(CORS_ORIGINS=["http://localhost:3000", "https://example.com"])
     assert s4.CORS_ORIGINS == ["http://localhost:3000", "https://example.com"]
+
+
+def test_sensitive_credential_redaction():
+    from jod562_gis_backend.core.logging import ConsoleFormatter, JsonFormatter
+
+    record = logging.LogRecord(
+        name="test_logger",
+        level=logging.INFO,
+        pathname="test.py",
+        lineno=10,
+        msg="User authenticated",
+        args=(),
+        exc_info=None,
+    )
+    record.api_key = "jod_live_secret_123456"
+    record.password = "MySuperSecret123"
+    record.short_token = "abc"
+    record.normal_field = "safe_value"
+
+    # Test JsonFormatter redaction
+    json_formatter = JsonFormatter()
+    raw_json = json_formatter.format(record)
+    parsed = json.loads(raw_json)
+    assert parsed["normal_field"] == "safe_value"
+    assert parsed["api_key"] == "jod...456"
+    assert parsed["password"] == "MyS...123"
+    assert parsed["short_token"] == "***REDACTED***"
+
+    # Test ConsoleFormatter redaction
+    console_formatter = ConsoleFormatter()
+    raw_console = console_formatter.format(record)
+    assert "normal_field=safe_value" in raw_console
+    assert "api_key=jod...456" in raw_console
+    assert "password=MyS...123" in raw_console
+    assert "short_token=***REDACTED***" in raw_console

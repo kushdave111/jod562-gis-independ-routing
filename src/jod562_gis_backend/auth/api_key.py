@@ -8,6 +8,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exceptions import InvalidAPIKeyError, QuotaExceededError
 from jod562_gis_backend.models.api_key import ApiKey
 
@@ -28,13 +29,14 @@ class ApiKeyContext(BaseModel):
 
 
 def hash_api_key(raw_key: str) -> str:
-    return hashlib.sha256(raw_key.encode()).hexdigest()
+    return hashlib.sha256(raw_key.strip().encode()).hexdigest()
 
 
 async def verify_api_key(
     redis: Redis, raw_key: str, db: AsyncSession | None = None
 ) -> ApiKeyContext:
-    key_hash = hash_api_key(raw_key)
+    stripped_key = raw_key.strip()
+    key_hash = hash_api_key(stripped_key)
 
     # 1. Try fetching from Redis cache
     cached: str | bytes | None = None
@@ -45,13 +47,16 @@ async def verify_api_key(
     except RedisError as e:
         logger.warning("Redis cache error during API key verification: %s", e)
 
-    if cached is not None:
-        ctx = ApiKeyContext.model_validate(orjson.loads(cached))
-        if ctx.is_revoked:
-            raise InvalidAPIKeyError("API key is revoked.")
-        if ctx.quota_exceeded:
-            raise QuotaExceededError()
-        return ctx
+    if cached is not None and isinstance(cached, (str, bytes, bytearray)):
+        try:
+            ctx = ApiKeyContext.model_validate(orjson.loads(cached))
+            if ctx.is_revoked:
+                raise InvalidAPIKeyError("API key is revoked.")
+            if ctx.quota_exceeded:
+                raise QuotaExceededError()
+            return ctx
+        except orjson.JSONDecodeError, ValueError:
+            pass
 
     # 2. Fall back to PostgreSQL database if cache missed or Redis is unavailable
     if db is not None:
@@ -84,5 +89,16 @@ async def verify_api_key(
                 logger.warning("Failed to populate Redis cache for API key: %s", e)
 
             return ctx
+
+    # 3. Fall back to configured dev API keys in non-production environments
+    if settings.ENVIRONMENT != "production" and stripped_key in settings.DEV_API_KEYS:
+        return ApiKeyContext(
+            key_id="dev_api_key",
+            org_id="org_dev",
+            tenant_id="tenant_dev",
+            is_revoked=False,
+            monthly_quota=1_000_000_000,
+            monthly_usage=0,
+        )
 
     raise InvalidAPIKeyError()

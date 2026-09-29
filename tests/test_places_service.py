@@ -138,7 +138,7 @@ async def test_api_v1_places_endpoints():
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             # 1. Test search endpoint
             resp = await client.get(
-                "/api/v1/places/pois/search",
+                "/v1/places/pois/search",
                 params={"q": "City", "category_group": "tourism", "limit": 10},
             )
             assert resp.status_code == 200
@@ -154,7 +154,7 @@ async def test_api_v1_places_endpoints():
             mock_db.execute.side_effect = None
             mock_db.execute.return_value = single_result
 
-            resp_id = await client.get("/api/v1/places/pois/101")
+            resp_id = await client.get("/v1/places/pois/101")
             assert resp_id.status_code == 200
             body_id = resp_id.json()
             assert body_id["success"] is True
@@ -165,7 +165,7 @@ async def test_api_v1_places_endpoints():
             not_found_result.scalar_one_or_none.return_value = None
             mock_db.execute.return_value = not_found_result
 
-            resp_404 = await client.get("/api/v1/places/pois/999")
+            resp_404 = await client.get("/v1/places/pois/999")
             assert resp_404.status_code == 404
             body_404 = resp_404.json()
             assert body_404["success"] is False

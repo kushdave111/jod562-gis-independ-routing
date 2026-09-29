@@ -2,9 +2,9 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -23,6 +23,8 @@ from jod562_gis_backend.core.middleware import RequestContextMiddleware
 from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.db.redis import close_redis
 from jod562_gis_backend.db.session import engine
+from jod562_gis_backend.services.map_tiles import close_martin_http_client
+from jod562_gis_backend.services.preview import render_map_preview_html
 
 LoggingManager.configure(
     level=settings.LOG_LEVEL,
@@ -33,6 +35,7 @@ LoggingManager.configure(
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     yield
+    await close_martin_http_client()
     await close_redis()
     await engine.dispose()
 
@@ -135,6 +138,14 @@ def create_app() -> FastAPI:
             content=metrics_collector.generate_prometheus_exposition(),
             media_type="text/plain; version=0.0.4; charset=utf-8",
         )
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon() -> Response:
+        return Response(status_code=204)
+
+    @app.get("/preview", response_class=HTMLResponse, include_in_schema=False)
+    async def preview_root() -> HTMLResponse:
+        return HTMLResponse(content=render_map_preview_html(), status_code=200)
 
     app.include_router(api_v1_router, prefix=settings.API_V1_PREFIX)
 

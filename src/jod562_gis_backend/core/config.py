@@ -2,7 +2,7 @@ import socket
 from functools import lru_cache
 from urllib.parse import urlparse, urlunparse
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "JOD562 GIS Platform"
     ENVIRONMENT: str = Field(default="local")
     LOG_LEVEL: str = "INFO"
-    API_V1_PREFIX: str = "/api/v1"
+    API_V1_PREFIX: str = "/v1"
 
     DATABASE_URL: str = Field(default="")
     REDIS_URL: str = Field(default="")
@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "RS256"
     JWT_AUDIENCE: str | None = None
     JWT_ISSUER: str | None = None
+    DEV_API_KEYS: list[str] = Field(
+        default=["jod_test_key_1", "jod_live_test_key_12345"]
+    )
 
     # CORS Configuration
     CORS_ORIGINS: list[str] | str = Field(default=["*"])
@@ -87,12 +90,27 @@ class Settings(BaseSettings):
     DB_POOL_RECYCLE: int = 1800
 
     # Logging Configuration
-    LOG_FORMAT: str = "json"
+    LOG_FORMAT: str | None = None
+
+    @model_validator(mode="after")
+    def set_default_log_format(self) -> Settings:
+        if not self.LOG_FORMAT:
+            self.LOG_FORMAT = (
+                "text"
+                if self.ENVIRONMENT in ("local", "development", "test")
+                else "json"
+            )
+        return self
 
     # Rate Limiting (Requests Per Minute)
     RATE_LIMIT_CONSUMER_RPM: int = 60
     RATE_LIMIT_DRIVER_RPM: int = 120
     RATE_LIMIT_DEFAULT_RPM: int = 60
+
+    # Martin Server Configuration
+    MARTIN_URL: str | None = "http://gisserver:3001"
+    MARTIN_TIMEOUT_SECONDS: float = 10.0
+    MAP_TILE_CACHE_TTL_SECONDS: int = 86400  # 1 day
 
 
 @lru_cache

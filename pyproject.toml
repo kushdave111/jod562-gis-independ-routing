@@ -22,6 +22,7 @@ dependencies = [
     "uvicorn[standard]>=0.52.4",
     "geojson-pydantic>=2.1.2",
     "shapely>=2.1.2",
+    "pillow>=12.3.0",
 ]
 
 [project.scripts]
