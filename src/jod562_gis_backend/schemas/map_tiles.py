@@ -1,9 +1,9 @@
-from enum import Enum
+from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class LayerKey(str, Enum):
+class LayerKey(StrEnum):
     STATES = "states"
     DISTRICTS = "districts"
     RAILWAYS = "railways"

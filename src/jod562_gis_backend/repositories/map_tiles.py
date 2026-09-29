@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Any, cast
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,15 +9,38 @@ from jod562_gis_backend.schemas.map_tiles import LayerMetadata
 
 logger = logging.getLogger(__name__)
 
-LAYER_MAPPINGS: dict[str, dict[str, Any]] = {
+LAYER_ALIASES: dict[str, str] = {
+    "state_boundary": "states",
+    "district_boundary": "districts",
+    "rail_networks": "railways",
+    "waterbody_line": "waterways",
+    "waterbody_polygon": "waterbodies",
+    "road_networks": "roads",
+}
+
+
+class LayerMappingsDict(dict):
+    """Dictionary supporting transparent alias lookup while iterating only canonical layers."""
+
+    def __getitem__(self, key: str) -> dict[str, Any]:
+        return super().__getitem__(LAYER_ALIASES.get(key, key))
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return super().get(LAYER_ALIASES.get(key, key), default)
+
+    def __contains__(self, key: object) -> bool:
+        return super().__contains__(key) or (
+            isinstance(key, str) and key in LAYER_ALIASES
+        )
+
+
+_CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
     "states": {
         "table": "state_boundary",
-        "name": "state_boundary",
         "description": "State and Union Territory boundaries of India",
         "minzoom": 0,
         "maxzoom": 14,
         "geom_type": "MULTIPOLYGON",
-        "properties": ["id", "state", "country", "shape_area", "shape_length"],
         "fields": {
             "id": "Number",
             "state": "String",
@@ -28,12 +51,10 @@ LAYER_MAPPINGS: dict[str, dict[str, Any]] = {
     },
     "districts": {
         "table": "district_boundary",
-        "name": "district_boundary",
         "description": "District administrative boundaries",
         "minzoom": 4,
         "maxzoom": 16,
         "geom_type": "MULTIPOLYGON",
-        "properties": ["id", "district", "state_ut", "shape_area", "shape_length"],
         "fields": {
             "id": "Number",
             "district": "String",
@@ -44,12 +65,10 @@ LAYER_MAPPINGS: dict[str, dict[str, Any]] = {
     },
     "railways": {
         "table": "rail_networks",
-        "name": "rail_networks",
         "description": "Railway tracks and lines",
         "minzoom": 6,
         "maxzoom": 20,
         "geom_type": "MULTILINESTRING",
-        "properties": ["id", "rail_id", "name", "class", "bridge", "tunnel"],
         "fields": {
             "id": "Number",
             "rail_id": "String",
@@ -61,12 +80,10 @@ LAYER_MAPPINGS: dict[str, dict[str, Any]] = {
     },
     "waterways": {
         "table": "waterbody_line",
-        "name": "waterbody_line",
         "description": "Linear waterways, rivers, and streams",
         "minzoom": 7,
         "maxzoom": 20,
         "geom_type": "MULTILINESTRING",
-        "properties": ["id", "osm_id", "name", "fclass", "width"],
         "fields": {
             "id": "Number",
             "osm_id": "String",
@@ -77,12 +94,10 @@ LAYER_MAPPINGS: dict[str, dict[str, Any]] = {
     },
     "waterbodies": {
         "table": "waterbody_polygon",
-        "name": "waterbody_polygon",
         "description": "Areal waterbodies, lakes, and reservoirs",
         "minzoom": 6,
         "maxzoom": 20,
         "geom_type": "MULTIPOLYGON",
-        "properties": ["id", "osm_id", "name", "fclass"],
         "fields": {
             "id": "Number",
             "osm_id": "String",
@@ -92,12 +107,10 @@ LAYER_MAPPINGS: dict[str, dict[str, Any]] = {
     },
     "transport_areas": {
         "table": "transport_areas",
-        "name": "transport_areas",
         "description": "Transportation hubs, depots, and terminals",
         "minzoom": 8,
         "maxzoom": 20,
         "geom_type": "MULTIPOLYGON",
-        "properties": ["id", "source_object_id", "name", "fclass", "area_sq_m"],
         "fields": {
             "id": "Number",
             "source_object_id": "Number",
@@ -108,12 +121,10 @@ LAYER_MAPPINGS: dict[str, dict[str, Any]] = {
     },
     "lulc": {
         "table": "lulc",
-        "name": "lulc",
         "description": "Land use and land cover classification zones",
         "minzoom": 6,
         "maxzoom": 20,
         "geom_type": "MULTIPOLYGON",
-        "properties": ["id", "name", "lulc_class", "lulc_type", "state_code"],
         "fields": {
             "id": "Number",
             "name": "String",
@@ -124,21 +135,10 @@ LAYER_MAPPINGS: dict[str, dict[str, Any]] = {
     },
     "roads": {
         "table": "road_networks",
-        "name": "road_networks",
         "description": "Road network edges with classification and routing attributes",
         "minzoom": 7,
         "maxzoom": 22,
         "geom_type": "MULTILINESTRING",
-        "properties": [
-            "id",
-            "road_id",
-            "road_class",
-            "road_name",
-            "oneway",
-            "max_speed_kmh",
-            "ref",
-            "surface",
-        ],
         "fields": {
             "id": "Number",
             "road_id": "String",
@@ -152,25 +152,18 @@ LAYER_MAPPINGS: dict[str, dict[str, Any]] = {
     },
 }
 
-# Register aliases for table names
-LAYER_MAPPINGS["state_boundary"] = LAYER_MAPPINGS["states"]
-LAYER_MAPPINGS["district_boundary"] = LAYER_MAPPINGS["districts"]
-LAYER_MAPPINGS["rail_networks"] = LAYER_MAPPINGS["railways"]
-LAYER_MAPPINGS["waterbody_line"] = LAYER_MAPPINGS["waterways"]
-LAYER_MAPPINGS["waterbody_polygon"] = LAYER_MAPPINGS["waterbodies"]
-LAYER_MAPPINGS["road_networks"] = LAYER_MAPPINGS["roads"]
+for _cfg in _CANONICAL_LAYERS.values():
+    _cfg["name"] = _cfg["table"]
+    _cfg["properties"] = list(_cfg["fields"].keys())
+
+LAYER_MAPPINGS = LayerMappingsDict(_CANONICAL_LAYERS)
 
 
 def get_simplification_tolerance(z: int) -> float:
     """Return Douglas-Peucker simplification tolerance in degrees for EPSG:4326."""
-    if z <= 4:
-        return 0.02
-    elif z <= 6:
-        return 0.008
-    elif z <= 8:
-        return 0.002
-    elif z <= 10:
-        return 0.0005
+    for max_z, tol in ((4, 0.02), (6, 0.008), (8, 0.002), (10, 0.0005)):
+        if z <= max_z:
+            return tol
     return 0.0
 
 
@@ -198,6 +191,22 @@ def _build_filter_clause(layer_key: str, z: int) -> str:
     return ""
 
 
+def _build_mvt_geom_sql(
+    geom_expr: str, props_str: str, table: str, filter_clause: str
+) -> str:
+    return f"""
+        SELECT ST_AsMVTGeom(
+            ST_Transform({geom_expr}, 3857),
+            bounds.tile_geom_3857,
+            4096, 64, true
+        ) AS geom, {props_str}
+        FROM "{table}" t, bounds
+        WHERE t.geom && bounds.query_geom_4326
+          AND ST_Intersects(t.geom, bounds.query_geom_4326)
+          {filter_clause}
+    """
+
+
 class MapTileRepository:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -220,19 +229,7 @@ class MapTileRepository:
                        ST_Transform(ST_TileEnvelope(:z, :x, :y, margin => 0.015625), 4326) AS query_geom_4326
             ),
             mvtgeom AS (
-                SELECT
-                    ST_AsMVTGeom(
-                        ST_Transform({geom_expr}, 3857),
-                        bounds.tile_geom_3857,
-                        4096,
-                        64,
-                        true
-                    ) AS geom,
-                    {props_str}
-                FROM "{table}" t, bounds
-                WHERE t.geom && bounds.query_geom_4326
-                  AND ST_Intersects(t.geom, bounds.query_geom_4326)
-                  {filter_clause}
+                {_build_mvt_geom_sql(geom_expr, props_str, table, filter_clause)}
             )
             SELECT COALESCE(ST_AsMVT(mvtgeom.*, :layer_name, 4096, 'geom'), ''::bytea)
             FROM mvtgeom;
@@ -273,18 +270,7 @@ class MapTileRepository:
             cte_defs.append(
                 f"""
                 layer_{k} AS (
-                    SELECT ST_AsMVTGeom(
-                        ST_Transform({geom_expr}, 3857),
-                        bounds.tile_geom_3857,
-                        4096,
-                        64,
-                        true
-                    ) AS geom,
-                    {props_str}
-                    FROM "{table}" t, bounds
-                    WHERE t.geom && bounds.query_geom_4326
-                      AND ST_Intersects(t.geom, bounds.query_geom_4326)
-                      {filter_clause}
+                    {_build_mvt_geom_sql(geom_expr, props_str, table, filter_clause)}
                 ),
                 mvt_{k} AS (
                     SELECT COALESCE(ST_AsMVT(layer_{k}.*, '{cfg["name"]}', 4096, 'geom'), ''::bytea) AS tile
@@ -456,10 +442,12 @@ class MapTileRepository:
         result = await self.db.execute(query, params)
         data = result.scalar()
         if isinstance(data, str):
-            return cast(dict[str, Any], json.loads(data))
-        if isinstance(data, dict):
-            return cast(dict[str, Any], data)
-        return {"type": "FeatureCollection", "features": []}
+            return json.loads(data)
+        return (
+            data
+            if isinstance(data, dict)
+            else {"type": "FeatureCollection", "features": []}
+        )
 
     async def get_layers_catalog(self) -> list[LayerMetadata]:
         """Return catalog of all supported layers with live row counts."""

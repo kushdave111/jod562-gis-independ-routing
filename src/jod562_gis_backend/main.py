@@ -14,9 +14,10 @@ from jod562_gis_backend.api.v1.router import api_v1_router
 from jod562_gis_backend.auth.dependencies import (
     CurrentPrincipal,
     CurrentUser,
+    DualAuthPrincipal,
 )
 from jod562_gis_backend.core.config import settings
-from jod562_gis_backend.core.exception_handlers import GlobalExceptionHandler
+from jod562_gis_backend.core.exception_handlers import register_exception_handlers
 from jod562_gis_backend.core.logging import LoggingManager
 from jod562_gis_backend.core.metrics import MetricsMiddleware, metrics_collector
 from jod562_gis_backend.core.middleware import RequestContextMiddleware
@@ -58,7 +59,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    GlobalExceptionHandler.register(app)
+    register_exception_handlers(app)
 
     @app.get("/health")
     async def health(request: Request) -> dict:
@@ -85,7 +86,7 @@ def create_app() -> FastAPI:
         request_id = getattr(request.state, "request_id", None)
         try:
             pong = await redis.ping()
-            is_ok = bool(pong)
+            is_ok = pong
         except RedisError, OSError:
             is_ok = False
         return success_response(
@@ -96,7 +97,7 @@ def create_app() -> FastAPI:
     async def health_auth(request: Request, principal: CurrentPrincipal) -> dict:
         request_id = getattr(request.state, "request_id", None)
         data: dict[str, Any]
-        if principal.is_user and principal.user:
+        if principal.user:
             data = {
                 "caller_type": "user",
                 "user_id": principal.user.user_id,
@@ -117,6 +118,22 @@ def create_app() -> FastAPI:
             data = {"caller_type": "unknown"}
 
         return success_response(data, request_id=request_id).model_dump()
+
+    @app.get("/health/dual-auth")
+    async def health_dual_auth(request: Request, principal: DualAuthPrincipal) -> dict:
+        request_id = getattr(request.state, "request_id", None)
+        return success_response(
+            {
+                "caller_type": principal.caller_type,
+                "user_id": principal.user.user_id if principal.user else None,
+                "token_type": principal.user.token_type if principal.user else None,
+                "org_id": principal.org_id,
+                "tenant_id": principal.tenant_id,
+                "role": principal.user.role if principal.user else None,
+                "key_id": principal.api_key.key_id if principal.api_key else None,
+            },
+            request_id=request_id,
+        ).model_dump()
 
     @app.get("/health/user")
     async def health_user(request: Request, user: CurrentUser) -> dict:

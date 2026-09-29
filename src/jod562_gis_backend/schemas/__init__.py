@@ -64,6 +64,14 @@ from jod562_gis_backend.schemas.geojson import (
     TProps,
     to_geojson_geometry,
 )
+from jod562_gis_backend.schemas.map_tiles import (
+    GeoJSONLayerQuery,
+    LayerKey,
+    LayerMetadata,
+    TileCoord,
+    TileJSON,
+    VectorLayerSchema,
+)
 from jod562_gis_backend.schemas.places import (
     MultilingualNameResponse,
     PincodeLookupResponse,
@@ -128,6 +136,7 @@ __all__ = [
     "GeoJSONFeature",
     "GeoJSONFeatureCollection",
     "GeoJSONGeometry",
+    "GeoJSONLayerQuery",
     "GeofenceBase",
     "GeofenceCreate",
     "GeofenceResponse",
@@ -137,6 +146,8 @@ __all__ = [
     "IsochroneRequest",
     "IsochroneResponse",
     "LaneGuidance",
+    "LayerKey",
+    "LayerMetadata",
     "LineString",
     "Maneuver",
     "MatchedPoint",
@@ -169,6 +180,8 @@ __all__ = [
     "TaskResponse",
     "TaskTransitionRequest",
     "TaskUpdate",
+    "TileCoord",
+    "TileJSON",
     "TelemetryBatchCreate",
     "TelemetryPoint",
     "TenantProvisionRequest",
@@ -189,6 +202,7 @@ __all__ = [
     "VehicleProfileType",
     "VehicleResponse",
     "VehicleUpdate",
+    "VectorLayerSchema",
     "WebhookCreate",
     "WebhookResponse",
     "to_geojson_geometry",

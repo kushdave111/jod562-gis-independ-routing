@@ -49,8 +49,7 @@ class PlacesService(BaseGISService):
             limit=params.limit,
             offset=params.offset,
         )
-        pois = [POIResponse.model_validate(rec) for rec in records]
-        return pois, total
+        return [POIResponse.model_validate(rec) for rec in records], total
 
     async def get_poi_by_id(self, poi_id: int) -> POIResponse:
         """Retrieve a single POI or raise NotFoundError."""
@@ -74,10 +73,12 @@ class PlacesService(BaseGISService):
         limit: int = 10,
     ) -> GeocodeForwardResponse:
         """Forward geocode query text to matching candidates with proximity boost."""
-        candidates = await self.repo.forward_geocode_and_autocomplete(
-            query=query, location=location, limit=limit
+        return GeocodeForwardResponse(
+            query=query,
+            candidates=await self.repo.forward_geocode_and_autocomplete(
+                query=query, location=location, limit=limit
+            ),
         )
-        return GeocodeForwardResponse(query=query, candidates=candidates)
 
     async def autocomplete(
         self,
@@ -86,10 +87,12 @@ class PlacesService(BaseGISService):
         limit: int = 10,
     ) -> AutocompleteResponse:
         """Autocomplete suggestions for typeahead search with proximity bias."""
-        suggestions = await self.repo.forward_geocode_and_autocomplete(
-            query=query, location=location, limit=limit
+        return AutocompleteResponse(
+            query=query,
+            suggestions=await self.repo.forward_geocode_and_autocomplete(
+                query=query, location=location, limit=limit
+            ),
         )
-        return AutocompleteResponse(query=query, suggestions=suggestions)
 
 
 PlacesServiceDep = Annotated[PlacesService, Depends(PlacesService)]

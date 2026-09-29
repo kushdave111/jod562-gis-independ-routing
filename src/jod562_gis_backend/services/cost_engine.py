@@ -270,6 +270,4 @@ class CostOverlayEngine:
         return toll_distance_m, booth_count
 
 
-cost_engine = CostOverlayEngine()
-
-__all__ = ["CostOverlayEngine", "cost_engine"]
+__all__ = ["CostOverlayEngine"]

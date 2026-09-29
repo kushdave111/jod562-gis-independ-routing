@@ -65,6 +65,7 @@ from jod562_gis_backend.services.fleet.webhooks import (
     dispatch_webhook_event,
     generate_webhook_signature,
 )
+from tests.conftest import InMemoryFakeRedis
 
 
 # ==========================================
@@ -593,52 +594,6 @@ async def test_dispatch_matching_general_and_vertical():
 # ==========================================
 # 7. FastAPI Endpoint Integration Tests
 # ==========================================
-class InMemoryFakeRedis:
-    def __init__(self) -> None:
-        self.data: dict[str, Any] = {}
-        self.hashes: dict[str, dict[str, str]] = {}
-        self.published: list[tuple[str, str]] = []
-
-    async def get(self, key: str) -> Any:
-        return self.data.get(key)
-
-    async def set(self, key: str, val: Any, ex: int | None = None) -> bool:
-        self.data[key] = val
-        return True
-
-    async def exists(self, key: str) -> int:
-        return 1 if key in self.data else 0
-
-    async def ping(self) -> bool:
-        return True
-
-    async def hget(self, name: str, key: str) -> str | None:
-        return self.hashes.get(name, {}).get(key)
-
-    async def hgetall(self, name: str) -> dict[str, str]:
-        return self.hashes.get(name, {})
-
-    async def hset(
-        self, name: str, mapping: dict[str, str] | None = None, **kwargs: Any
-    ) -> int:
-        h = self.hashes.setdefault(name, {})
-        if mapping:
-            h.update(mapping)
-        if kwargs:
-            h.update({k: str(v) for k, v in kwargs.items()})
-        return len(h)
-
-    async def zrange(self, name: str, start: int, end: int) -> list[Any]:
-        return self.data.get(name, [])
-
-    async def geoadd(self, name: str, values: tuple) -> int:
-        lst = self.data.setdefault(name, [])
-        lst.append(values[2].encode() if isinstance(values[2], str) else values[2])
-        return 1
-
-    async def publish(self, channel: str, message: str) -> int:
-        self.published.append((channel, message))
-        return 1
 
 
 @pytest.mark.asyncio

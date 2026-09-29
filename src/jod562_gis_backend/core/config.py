@@ -1,31 +1,7 @@
-import socket
 from functools import lru_cache
-from urllib.parse import urlparse, urlunparse
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-
-def _resolve_host_fallback(url_str: str) -> str:
-    if not url_str:
-        return url_str
-    try:
-        parsed = urlparse(url_str)
-        if (
-            parsed.hostname
-            and "." not in parsed.hostname
-            and parsed.hostname != "localhost"
-        ):
-            mdns_host = f"{parsed.hostname}.local"
-            try:
-                socket.getaddrinfo(mdns_host, parsed.port or 80)
-                netloc = parsed.netloc.replace(f"@{parsed.hostname}", f"@{mdns_host}")
-                return urlunparse(parsed._replace(netloc=netloc))
-            except socket.gaierror:
-                return url_str
-    except ValueError, socket.gaierror:
-        return url_str
-    return url_str
 
 
 class Settings(BaseSettings):
@@ -44,30 +20,33 @@ class Settings(BaseSettings):
     DATABASE_URL: str = Field(default="")
     REDIS_URL: str = Field(default="")
 
-    @field_validator(
-        "DATABASE_URL",
-        "REDIS_URL",
-        "MARTIN_URL",
-        "VALHALLA_URL",
-        "OSRM_URL",
-        "VROOM_URL",
-        mode="after",
-    )
-    @classmethod
-    def resolve_lan_host(cls, v: str | None) -> str | None:
-        if v is None:
-            return None
-        return _resolve_host_fallback(v)
-
     # Auth & JWT Configuration
     AUTH_JWKS_URL: str | None = None
+    AUTH_JWKS_CACHE_TTL_SECONDS: int = 86400
+    AUTH_JWKS_MAX_CACHED_KEYS: int = 32
     AUTH_PUBLIC_KEY: str | None = None
+    AUTH_PUBLIC_KEYS: dict[str, str] = Field(default_factory=dict)
+    INTERNAL_SERVICE_SECRET: str = "jod_internal_secret_change_in_prod"
     JWT_ALGORITHM: str = "RS256"
     JWT_AUDIENCE: str | None = None
     JWT_ISSUER: str | None = None
     DEV_API_KEYS: list[str] = Field(
         default=["jod_test_key_1", "jod_live_test_key_12345"]
     )
+
+    @field_validator("AUTH_PUBLIC_KEYS", mode="before")
+    @classmethod
+    def parse_auth_public_keys(cls, v: object) -> dict[str, str]:
+        if isinstance(v, str) and v.strip():
+            import json
+
+            try:
+                v = json.loads(v)
+            except ValueError, TypeError:
+                return {}
+        if isinstance(v, dict):
+            return {str(k): str(val).replace("\\n", "\n") for k, val in v.items()}
+        return {}
 
     # CORS Configuration
     CORS_ORIGINS: list[str] | str = Field(default=["*"])
@@ -115,6 +94,7 @@ class Settings(BaseSettings):
     # Rate Limiting (Requests Per Minute)
     RATE_LIMIT_CONSUMER_RPM: int = 60
     RATE_LIMIT_DRIVER_RPM: int = 120
+    RATE_LIMIT_ORG_RPM: int = 600
     RATE_LIMIT_DEFAULT_RPM: int = 60
 
     # Martin Server Configuration

@@ -50,29 +50,22 @@ async def search_pois(
 
     pois, total = await service.search_pois(search_params)
     pagination = PaginationMeta(
-        total=total,
-        limit=limit,
-        offset=offset,
-        has_more=(offset + len(pois) < total),
+        total=total, limit=limit, offset=offset, has_more=(offset + len(pois) < total)
     )
-    request_id = getattr(request.state, "request_id", None)
     return success_response(
-        [poi.model_dump() for poi in pois],
-        request_id=request_id,
+        pois,
+        request_id=getattr(request.state, "request_id", None),
         pagination=pagination,
     ).model_dump()
 
 
 @router.get("/pois/{poi_id}")
-async def get_poi(
-    request: Request,
-    poi_id: int,
-    service: PlacesServiceDep,
-) -> dict:
+async def get_poi(request: Request, poi_id: int, service: PlacesServiceDep) -> dict:
     """Retrieve a single point of interest by its primary key ID."""
     poi = await service.get_poi_by_id(poi_id)
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(poi.model_dump(), request_id=request_id).model_dump()
+    return success_response(
+        poi, request_id=getattr(request.state, "request_id", None)
+    ).model_dump()
 
 
 @router.post("/reverse-geocode")
@@ -85,8 +78,9 @@ async def reverse_geocode_post(
     result = await service.reverse_geocode(
         location=payload.location, radius_meters=payload.radius_meters
     )
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(result.model_dump(), request_id=request_id).model_dump()
+    return success_response(
+        result, request_id=getattr(request.state, "request_id", None)
+    ).model_dump()
 
 
 @router.get("/reverse-geocode")
@@ -101,8 +95,9 @@ async def reverse_geocode_get(
     result = await service.reverse_geocode(
         location=Coordinate(lat=lat, lng=lng), radius_meters=radius
     )
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(result.model_dump(), request_id=request_id).model_dump()
+    return success_response(
+        result, request_id=getattr(request.state, "request_id", None)
+    ).model_dump()
 
 
 @router.get("/geocode/forward")
@@ -121,8 +116,9 @@ async def forward_geocode(
     """Forward geocode query text with optional proximity distance bias."""
     loc = Coordinate(lat=lat, lng=lng) if lat is not None and lng is not None else None
     result = await service.forward_geocode(query=q, location=loc, limit=limit)
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(result.model_dump(), request_id=request_id).model_dump()
+    return success_response(
+        result, request_id=getattr(request.state, "request_id", None)
+    ).model_dump()
 
 
 @router.get("/autocomplete")
@@ -141,5 +137,6 @@ async def autocomplete(
     """Typeahead autocomplete suggestions with proximity distance ranking."""
     loc = Coordinate(lat=lat, lng=lng) if lat is not None and lng is not None else None
     result = await service.autocomplete(query=q, location=loc, limit=limit)
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(result.model_dump(), request_id=request_id).model_dump()
+    return success_response(
+        result, request_id=getattr(request.state, "request_id", None)
+    ).model_dump()

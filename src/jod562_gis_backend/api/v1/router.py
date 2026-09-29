@@ -1,6 +1,12 @@
 from fastapi import APIRouter
 
-from jod562_gis_backend.api.v1.endpoints import fleet, map, places, routing
+from jod562_gis_backend.api.v1.endpoints import (
+    fleet,
+    internal,
+    map,
+    places,
+    routing,
+)
 
 api_v1_router = APIRouter()
 
@@ -26,6 +32,12 @@ api_v1_router.include_router(
     fleet.router,
     prefix="/fleet",
     tags=["Fleet Engine"],
+)
+
+api_v1_router.include_router(
+    internal.router,
+    prefix="/internal",
+    tags=["Internal Operations & Replication"],
 )
 
 __all__ = ["api_v1_router"]

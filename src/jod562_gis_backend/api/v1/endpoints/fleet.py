@@ -13,9 +13,12 @@ from fastapi import (
 )
 
 from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
-from jod562_gis_backend.api.deps_fleet import OrgDbSessionDep, OrgPrincipalDep
 from jod562_gis_backend.auth.api_key import verify_api_key
-from jod562_gis_backend.auth.dependencies import CurrentPrincipal
+from jod562_gis_backend.auth.dependencies import (
+    CurrentPrincipal,
+    OrgDbSessionDep,
+    OrgPrincipalDep,
+)
 from jod562_gis_backend.auth.jwt import verify_user_token
 from jod562_gis_backend.core.exceptions import BadRequestError
 from jod562_gis_backend.core.responses import success_response

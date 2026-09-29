@@ -15,4 +15,9 @@ def get_redis() -> Redis:
 RedisDep = Annotated[Redis, Depends(get_redis)]
 DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]
 
-__all__ = ["DbSessionDep", "RedisDep", "get_redis"]
+__all__ = [
+    "DbSessionDep",
+    "RedisDep",
+    "get_db_session",
+    "get_redis",
+]

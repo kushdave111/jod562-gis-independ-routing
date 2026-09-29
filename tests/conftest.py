@@ -1,3 +1,5 @@
+from typing import Any, Self
+
 import pytest
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
@@ -31,3 +33,147 @@ def rsa_keypair() -> tuple[str, str]:
     # Configure the test settings with this public key
     settings.AUTH_PUBLIC_KEY = public_pem
     return private_pem, public_pem
+
+
+class FakePipeline:
+    def __init__(self, fake_redis: InMemoryFakeRedis) -> None:
+        self.fake_redis = fake_redis
+        self.commands: list[tuple[str, tuple]] = []
+
+    def zremrangebyscore(
+        self, key: str, min_score: float, max_score: float
+    ) -> FakePipeline:
+        self.commands.append(("zremrangebyscore", (key, min_score, max_score)))
+        return self
+
+    def zcard(self, key: str) -> FakePipeline:
+        self.commands.append(("zcard", (key,)))
+        return self
+
+    def zrange(
+        self, key: str, start: int, stop: int, withscores: bool = False
+    ) -> FakePipeline:
+        self.commands.append(("zrange", (key, start, stop, withscores)))
+        return self
+
+    def zadd(self, key: str, mapping: dict[str, float]) -> FakePipeline:
+        self.commands.append(("zadd", (key, mapping)))
+        return self
+
+    def expire(self, key: str, seconds: int) -> FakePipeline:
+        self.commands.append(("expire", (key, seconds)))
+        return self
+
+    async def execute(self) -> list[Any]:
+        results: list[Any] = []
+        for cmd, args in self.commands:
+            if cmd == "zremrangebyscore":
+                key, min_s, max_s = args
+                zset = self.fake_redis.zsets.get(key, {})
+                to_del = [m for m, s in zset.items() if min_s <= s <= max_s]
+                for m in to_del:
+                    del zset[m]
+                results.append(len(to_del))
+            elif cmd == "zcard":
+                key = args[0]
+                results.append(len(self.fake_redis.zsets.get(key, {})))
+            elif cmd == "zrange":
+                key, start, stop, withscores = args
+                zset = self.fake_redis.zsets.get(key, {})
+                sorted_items = sorted(zset.items(), key=lambda x: x[1])
+                if not sorted_items:
+                    results.append([])
+                else:
+                    end_idx = None if stop == -1 else stop + 1
+                    slice_items = sorted_items[start:end_idx]
+                    results.append(
+                        slice_items if withscores else [x[0] for x in slice_items]
+                    )
+            elif cmd == "zadd":
+                key, mapping = args
+                zset = self.fake_redis.zsets.setdefault(key, {})
+                zset.update(mapping)
+                results.append(len(mapping))
+            elif cmd == "expire":
+                results.append(True)
+        return results
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        pass
+
+
+class InMemoryFakeRedis:
+    """Shared in-memory Redis mock supporting strings, hashes, zsets, and GEO commands."""
+
+    def __init__(self) -> None:
+        self.data: dict[str, Any] = {}
+        self.hashes: dict[str, dict[str, str]] = {}
+        self.zsets: dict[str, dict[str, float]] = {}
+        self.published: list[tuple[str, str]] = []
+
+    async def get(self, key: str) -> Any:
+        return self.data.get(key)
+
+    async def set(self, key: str, val: Any, ex: int | None = None) -> bool:
+        self.data[key] = val
+        return True
+
+    async def delete(self, *keys: str) -> int:
+        return sum(
+            1
+            for k in keys
+            for store in (self.data, self.zsets, self.hashes)
+            if store.pop(k, None) is not None
+        )
+
+    async def exists(self, *keys: str) -> int:
+        return sum(
+            1 for k in keys if (k in self.data or k in self.zsets or k in self.hashes)
+        )
+
+    async def ping(self) -> bool:
+        return True
+
+    def pipeline(self, transaction: bool = True) -> FakePipeline:
+        return FakePipeline(self)
+
+    async def hget(self, name: str, key: str) -> str | None:
+        return self.hashes.get(name, {}).get(key)
+
+    async def hgetall(self, name: str) -> dict[str, str]:
+        return self.hashes.get(name, {})
+
+    async def hset(
+        self, name: str, mapping: dict[str, str] | None = None, **kwargs: Any
+    ) -> int:
+        h = self.hashes.setdefault(name, {})
+        if mapping:
+            h.update(mapping)
+        if kwargs:
+            h.update({k: str(v) for k, v in kwargs.items()})
+        return len(h)
+
+    async def zrange(self, name: str, start: int, end: int) -> list[Any]:
+        if name in self.zsets:
+            zset = self.zsets[name]
+            sorted_items = sorted(zset.items(), key=lambda x: x[1])
+            end_idx = None if end == -1 else end + 1
+            return [x[0] for x in sorted_items[start:end_idx]]
+        return self.data.get(name, [])
+
+    async def geoadd(self, name: str, values: tuple) -> int:
+        lst = self.data.setdefault(name, [])
+        lst.append(values[2].encode() if isinstance(values[2], str) else values[2])
+        return 1
+
+    async def publish(self, channel: str, message: str) -> int:
+        self.published.append((channel, message))
+        return 1
+
+
+@pytest.fixture
+def fake_redis() -> InMemoryFakeRedis:
+    return InMemoryFakeRedis()

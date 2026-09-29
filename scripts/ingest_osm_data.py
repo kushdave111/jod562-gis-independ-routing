@@ -337,12 +337,14 @@ async def run_pipeline(args: argparse.Namespace) -> None:
     # Determine enabled layers
     include_roads = getattr(args, "include_roads", False)
     if args.layers:
-        requested = [l.strip() for l in args.layers.split(",") if l.strip()]
-        enabled_layers = [l for l in requested if l in LAYER_CONFIGS]
+        requested = [lyr.strip() for lyr in args.layers.split(",") if lyr.strip()]
+        enabled_layers = [lyr for lyr in requested if lyr in LAYER_CONFIGS]
     else:
         # Default: all 6 non-road layers (+ roads if explicitly enabled)
         enabled_layers = [
-            l for l, cfg in LAYER_CONFIGS.items() if not cfg["is_road"] or include_roads
+            lyr
+            for lyr, cfg in LAYER_CONFIGS.items()
+            if not cfg["is_road"] or include_roads
         ]
 
     logger.info("Enabled layers: %s", enabled_layers)

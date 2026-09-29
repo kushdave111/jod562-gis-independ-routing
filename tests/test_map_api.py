@@ -233,10 +233,10 @@ def test_map_tile_service_tilejson_logic():
         style["sources"]["jod562"]["tiles"][0]
         == "http://localhost:8000/v1/tiles/{z}/{x}/{y}.pbf?api_key=secret_key"
     )
-    assert any(l["id"] == "watermark-lines" for l in style["layers"])
-    assert any(l["id"] == "watermark-labels" for l in style["layers"])
-    assert any(l["id"] == "states-label" for l in style["layers"])
-    assert any(l["id"] == "waterbodies-label" for l in style["layers"])
+    assert any(lyr["id"] == "watermark-lines" for lyr in style["layers"])
+    assert any(lyr["id"] == "watermark-labels" for lyr in style["layers"])
+    assert any(lyr["id"] == "states-label" for lyr in style["layers"])
+    assert any(lyr["id"] == "waterbodies-label" for lyr in style["layers"])
     assert "glyphs" in style
     assert (
         style["glyphs"]

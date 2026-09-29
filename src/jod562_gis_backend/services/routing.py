@@ -62,7 +62,6 @@ class RoutingService(BaseGISService):
         self.road_repo = RoadNetworkRepository(db)
         self.valhalla = valhalla_client or ValhallaClient()
         self.osrm = osrm_client or OSRMClient()
-        self.cost_engine = CostOverlayEngine
 
     def classify_engine(
         self,
@@ -253,7 +252,7 @@ class RoutingService(BaseGISService):
         combined_coords: list[list[float]] = []
         parsed_legs: list[RouteLeg] = []
 
-        toll_dist_m, toll_booths = self.cost_engine.extract_toll_metrics_from_valhalla(
+        toll_dist_m, toll_booths = CostOverlayEngine.extract_toll_metrics_from_valhalla(
             trip
         )
 
@@ -329,7 +328,7 @@ class RoutingService(BaseGISService):
         gvw_class = (
             request.truck_attributes.gvw_class if request.truck_attributes else None
         )
-        cost_overlay = self.cost_engine.calculate_overlays(
+        cost_overlay = CostOverlayEngine.calculate_overlays(
             distance_meters=total_dist_m,
             profile=request.profile,
             fuel_type=request.fuel_type,
@@ -391,7 +390,7 @@ class RoutingService(BaseGISService):
             coords_list = [[c.lng, c.lat] for c in coordinates]
 
         overview_polyline = encode_polyline6(coords_list)
-        toll_dist_m, toll_booths = self.cost_engine.extract_toll_metrics_from_osrm(
+        toll_dist_m, toll_booths = CostOverlayEngine.extract_toll_metrics_from_osrm(
             route_data
         )
 
@@ -433,7 +432,7 @@ class RoutingService(BaseGISService):
                 )
             )
 
-        cost_overlay = self.cost_engine.calculate_overlays(
+        cost_overlay = CostOverlayEngine.calculate_overlays(
             distance_meters=total_dist_m,
             profile=request.profile,
             fuel_type=request.fuel_type,
@@ -513,7 +512,7 @@ class RoutingService(BaseGISService):
         all_legs = leg1_response.legs + leg2_response.legs
 
         # Recalculate cost overlay across total combined distance
-        cost_overlay = self.cost_engine.calculate_overlays(
+        cost_overlay = CostOverlayEngine.calculate_overlays(
             distance_meters=combined_distance,
             profile=request.profile,
             fuel_type=request.fuel_type,

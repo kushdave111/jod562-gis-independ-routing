@@ -23,7 +23,6 @@ dependencies = [
     "geojson-pydantic>=2.1.2",
     "shapely>=2.1.2",
     "pillow>=12.3.0",
-    "osmium>=4.3.1",
 ]
 
 [project.scripts]
@@ -49,5 +48,22 @@ warn_return_any = true
 warn_unused_configs = true
 
 [[tool.mypy.overrides]]
-module = ["asyncpg.*", "shapely.*", "osmium.*"]
+module = ["asyncpg.*", "shapely.*"]
 ignore_missing_imports = true
+
+[tool.ruff]
+target-version = "py314"
+line-length = 88
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes (unused imports, variables, undefined names)
+    "I",   # isort (import sorting)
+    "UP",  # pyupgrade (modern python syntax)
+]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["E402"]
