@@ -5,7 +5,14 @@ from fastapi import Depends
 from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
 from jod562_gis_backend.core.exceptions import NotFoundError
 from jod562_gis_backend.repositories.places import PlacesRepository
-from jod562_gis_backend.schemas.places import POIResponse, POISearchRequest
+from jod562_gis_backend.schemas.common import Coordinate
+from jod562_gis_backend.schemas.places import (
+    AutocompleteResponse,
+    GeocodeForwardResponse,
+    POIResponse,
+    POISearchRequest,
+    ReverseGeocodeResponse,
+)
 from jod562_gis_backend.services.base import BaseGISService
 
 
@@ -51,6 +58,38 @@ class PlacesService(BaseGISService):
         if record is None:
             raise NotFoundError(f"Point of interest with id {poi_id} not found")
         return POIResponse.model_validate(record)
+
+    async def reverse_geocode(
+        self, location: Coordinate, radius_meters: float = 1000.0
+    ) -> ReverseGeocodeResponse:
+        """Reverse geocode coordinate to nearest POI, road, and locality."""
+        return await self.repo.reverse_geocode(
+            location=location, radius_meters=radius_meters
+        )
+
+    async def forward_geocode(
+        self,
+        query: str,
+        location: Coordinate | None = None,
+        limit: int = 10,
+    ) -> GeocodeForwardResponse:
+        """Forward geocode query text to matching candidates with proximity boost."""
+        candidates = await self.repo.forward_geocode_and_autocomplete(
+            query=query, location=location, limit=limit
+        )
+        return GeocodeForwardResponse(query=query, candidates=candidates)
+
+    async def autocomplete(
+        self,
+        query: str,
+        location: Coordinate | None = None,
+        limit: int = 10,
+    ) -> AutocompleteResponse:
+        """Autocomplete suggestions for typeahead search with proximity bias."""
+        suggestions = await self.repo.forward_geocode_and_autocomplete(
+            query=query, location=location, limit=limit
+        )
+        return AutocompleteResponse(query=query, suggestions=suggestions)
 
 
 PlacesServiceDep = Annotated[PlacesService, Depends(PlacesService)]

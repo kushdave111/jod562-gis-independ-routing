@@ -11,7 +11,11 @@ from jod562_gis_backend.core.exceptions import NotFoundError
 from jod562_gis_backend.main import app
 from jod562_gis_backend.repositories.places import PlacesRepository
 from jod562_gis_backend.schemas.common import Coordinate
-from jod562_gis_backend.schemas.places import POISearchRequest
+from jod562_gis_backend.schemas.places import (
+    GeocodeCandidate,
+    POISearchRequest,
+    ReverseGeocodeResponse,
+)
 from jod562_gis_backend.services.base import BaseGISService
 from jod562_gis_backend.services.places import PlacesService
 
@@ -200,3 +204,92 @@ async def test_prometheus_metrics_endpoint():
         assert (
             'http_requests_total{method="GET",path="/health",status="200"}' in content
         )
+
+
+@pytest.mark.asyncio
+async def test_places_geocoding_and_autocomplete_endpoints():
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_repo = AsyncMock(spec=PlacesRepository)
+
+    dummy_reverse = ReverseGeocodeResponse(
+        location=Coordinate(lat=26.9239, lng=75.8267),
+        street="Hawa Mahal Road",
+        locality="Badi Choupad",
+        sub_district="Jaipur",
+        district="Jaipur",
+        state="Rajasthan",
+        pincode="302002",
+        country="India",
+        formatted_address="Hawa Mahal, Hawa Mahal Road, Badi Choupad, Jaipur, India",
+    )
+    mock_repo.reverse_geocode.return_value = dummy_reverse
+
+    dummy_candidate = GeocodeCandidate(
+        id="poi_1",
+        name="Hawa Mahal",
+        formatted_address="Hawa Mahal, Jaipur, Rajasthan",
+        category="tourism",
+        place_type="monument",
+        location=Coordinate(lat=26.9239, lng=75.8267),
+        confidence_score=0.95,
+        distance_meters=150.0,
+    )
+    mock_repo.forward_geocode_and_autocomplete.return_value = [dummy_candidate]
+
+    from jod562_gis_backend.services.places import get_places_repository
+
+    app.dependency_overrides[get_db_session] = lambda: mock_db
+    app.dependency_overrides[get_redis] = lambda: mock_redis
+    app.dependency_overrides[get_places_repository] = lambda: mock_repo
+
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            # 1. POST /v1/places/reverse-geocode
+            resp_post = await client.post(
+                "/v1/places/reverse-geocode",
+                json={
+                    "location": {"lat": 26.9239, "lng": 75.8267},
+                    "radius_meters": 1500.0,
+                },
+            )
+            assert resp_post.status_code == 200
+            data_post = resp_post.json()
+            assert data_post["success"] is True
+            assert data_post["data"]["street"] == "Hawa Mahal Road"
+            assert data_post["data"]["pincode"] == "302002"
+
+            # 2. GET /v1/places/reverse-geocode
+            resp_get = await client.get(
+                "/v1/places/reverse-geocode",
+                params={"lat": 26.9239, "lng": 75.8267, "radius": 1000.0},
+            )
+            assert resp_get.status_code == 200
+            data_get = resp_get.json()
+            assert data_get["success"] is True
+            assert data_get["data"]["locality"] == "Badi Choupad"
+
+            # 3. GET /v1/places/geocode/forward
+            resp_fwd = await client.get(
+                "/v1/places/geocode/forward",
+                params={"q": "Hawa Mahal", "lat": 26.9, "lng": 75.8, "limit": 5},
+            )
+            assert resp_fwd.status_code == 200
+            data_fwd = resp_fwd.json()
+            assert data_fwd["success"] is True
+            assert len(data_fwd["data"]["candidates"]) == 1
+            assert data_fwd["data"]["candidates"][0]["name"] == "Hawa Mahal"
+
+            # 4. GET /v1/places/autocomplete
+            resp_auto = await client.get(
+                "/v1/places/autocomplete",
+                params={"q": "Hawa", "lat": 26.9, "lng": 75.8, "limit": 5},
+            )
+            assert resp_auto.status_code == 200
+            data_auto = resp_auto.json()
+            assert data_auto["success"] is True
+            assert len(data_auto["data"]["suggestions"]) == 1
+            assert data_auto["data"]["suggestions"][0]["id"] == "poi_1"
+    finally:
+        app.dependency_overrides.clear()
