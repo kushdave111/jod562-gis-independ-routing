@@ -4,6 +4,7 @@ from typing import Any
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jod562_gis_backend.core.exceptions import NotFoundError
 from jod562_gis_backend.models.fleet import AuditLog
 
 logger = logging.getLogger(__name__)
@@ -54,3 +55,13 @@ async def list_audit_logs(
 
     result = await session.execute(stmt)
     return list(result.scalars().all())
+
+
+async def get_audit_log(session: AsyncSession, log_id: int) -> AuditLog:
+    """Fetch an audit log entry by ID."""
+    stmt = select(AuditLog).where(AuditLog.id == log_id)
+    res = await session.execute(stmt)
+    log = res.scalar_one_or_none()
+    if not log:
+        raise NotFoundError(f"Audit log entry {log_id} not found")
+    return log

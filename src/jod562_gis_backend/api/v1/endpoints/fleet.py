@@ -26,12 +26,16 @@ from jod562_gis_backend.db.tenant import ensure_org_schema, get_fleet_tables
 from jod562_gis_backend.schemas.common import PaginationMeta
 from jod562_gis_backend.schemas.fleet import (
     AuditLogResponse,
+    DeliveryVehicleCreate,
+    DeliveryVehicleResponse,
+    DeliveryVehicleUpdate,
     DispatchMatchRequest,
     DriverBatchCreate,
     DriverCreate,
     DriverPairVehicleRequest,
     DriverResponse,
     DriverUpdate,
+    FleetEventResponse,
     GeofenceCreate,
     GeofenceResponse,
     RouteOptimizeRequest,
@@ -39,58 +43,106 @@ from jod562_gis_backend.schemas.fleet import (
     TaskBatchCreate,
     TaskCreate,
     TaskResponse,
+    TaskSuggestVehiclesResponse,
     TaskTransitionRequest,
+    TaskUpdate,
     TelemetryBatchCreate,
     TenantProvisionRequest,
     TenantProvisionResponse,
     TripBreadcrumbResponse,
+    TripCreate,
     TripResponse,
+    TripUpdate,
     TripWaypointResponse,
     TripWaypointUpdateRequest,
+    VehicleAssignTasksRequest,
     VehicleBatchCreate,
     VehicleCreate,
+    VehicleLocationUpdateRequest,
     VehicleResponse,
+    VehicleSearchRequest,
+    VehicleTelemetryBatch,
+    VehicleUnassignTasksRequest,
     VehicleUpdate,
     WebhookCreate,
     WebhookResponse,
+    WebhookUpdate,
 )
 from jod562_gis_backend.services.fleet import (
     RouteOptimizerService,
+    assign_vehicle_tasks,
+    auto_assign_task,
+    create_delivery_vehicle,
     create_driver,
     create_drivers_batch,
     create_geofence,
     create_task,
     create_tasks_batch,
+    create_trip_manual,
     create_vehicle,
     create_vehicles_batch,
     create_webhook,
+    delete_delivery_vehicle,
+    delete_driver,
     delete_geofence,
+    delete_task,
+    delete_trip,
+    delete_vehicle,
     delete_webhook,
+    get_audit_log,
+    get_delivery_vehicle,
     get_driver,
     get_driver_live_location,
+    get_driver_performance,
     get_fleet_analytics_summary,
     get_fleet_coverage_heatmap,
+    get_fleet_metrics,
     get_geofence,
     get_org_live_locations,
     get_task,
+    get_task_location_history,
+    get_task_logs,
+    get_tracking_info,
     get_trip,
     get_trip_breadcrumbs,
     get_trip_replay,
     get_vehicle,
+    get_vehicle_history,
+    get_webhook,
     ingest_telemetry_batch,
+    ingest_vehicle_telemetry,
     list_audit_logs,
+    list_delivery_vehicles,
     list_drivers,
     list_geofences,
     list_tasks,
+    list_trips,
     list_vehicles,
     list_webhooks,
+    mark_task_arrived,
+    mark_task_completed,
     match_dispatch_drivers,
     pair_driver_vehicle,
+    replace_delivery_vehicle,
+    replace_driver,
+    replace_task,
+    replace_trip,
+    replace_vehicle,
+    replace_webhook,
+    search_nearby_vehicles,
+    suggest_vehicles_for_task,
     transition_task_status,
     trigger_sos_alert,
+    unassign_delivery_vehicle,
+    unassign_vehicle_tasks,
+    update_delivery_vehicle,
     update_driver,
+    update_task_fields,
+    update_trip,
     update_trip_waypoint,
     update_vehicle,
+    update_vehicle_location,
+    update_webhook,
 )
 
 logger = logging.getLogger(__name__)
@@ -115,7 +167,7 @@ async def api_provision_tenant(
             "org_id must be provided in request body or authentication credentials"
         )
 
-    schema_name = await ensure_org_schema(session, target_org_id)
+    schema_name = await ensure_org_schema(session, target_org_id, force_sync=True)
     table_names = [tbl.name for tbl in get_fleet_tables()]
 
     result = TenantProvisionResponse(
@@ -196,33 +248,33 @@ async def api_list_drivers(
     ).model_dump()
 
 
-@router.get("/drivers/{driver_id}")
+@router.get("/drivers/{id}")
 async def api_get_driver(
     request: Request,
-    driver_id: uuid.UUID,
+    id: uuid.UUID,
     session: OrgDbSessionDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Get driver details by ID."""
-    driver = await get_driver(session, driver_id)
+    driver = await get_driver(session, id)
     request_id = getattr(request.state, "request_id", None)
     return success_response(
         DriverResponse.model_validate(driver).model_dump(), request_id=request_id
     ).model_dump()
 
 
-@router.patch("/drivers/{driver_id}")
-async def api_update_driver(
+@router.put("/drivers/{id}")
+async def api_replace_driver(
     request: Request,
-    driver_id: uuid.UUID,
-    data: DriverUpdate,
+    id: uuid.UUID,
+    data: DriverCreate,
     session: OrgDbSessionDep,
     principal: OrgPrincipalDep,
 ) -> dict:
-    """Update driver attributes or operational status."""
-    driver = await update_driver(
+    """Full update of driver specifications."""
+    driver = await replace_driver(
         session=session,
-        driver_id=driver_id,
+        driver_id=id,
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
@@ -233,10 +285,53 @@ async def api_update_driver(
     ).model_dump()
 
 
-@router.post("/drivers/{driver_id}/pair-vehicle")
+@router.patch("/drivers/{id}")
+async def api_update_driver(
+    request: Request,
+    id: uuid.UUID,
+    data: DriverUpdate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Update driver attributes or operational status."""
+    driver = await update_driver(
+        session=session,
+        driver_id=id,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        DriverResponse.model_validate(driver).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.delete("/drivers/{id}")
+async def api_delete_driver(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Deactivate / delete a driver from the organization fleet."""
+    driver = await delete_driver(
+        session=session,
+        driver_id=id,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        {"deleted": True, "driver_id": str(id), "status": driver.status},
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.post("/drivers/{id}/pair-vehicle")
 async def api_pair_driver_vehicle(
     request: Request,
-    driver_id: uuid.UUID,
+    id: uuid.UUID,
     data: DriverPairVehicleRequest,
     session: OrgDbSessionDep,
     principal: OrgPrincipalDep,
@@ -244,7 +339,7 @@ async def api_pair_driver_vehicle(
     """Assign a vehicle to a driver for a shift."""
     driver = await pair_driver_vehicle(
         session=session,
-        driver_id=driver_id,
+        driver_id=id,
         vehicle_id=data.vehicle_id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
@@ -349,6 +444,28 @@ async def api_get_vehicle(
     ).model_dump()
 
 
+@router.put("/vehicles/{vehicle_id}")
+async def api_replace_vehicle(
+    request: Request,
+    vehicle_id: uuid.UUID,
+    data: VehicleCreate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Full update of vehicle specifications."""
+    vehicle = await replace_vehicle(
+        session=session,
+        vehicle_id=vehicle_id,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        VehicleResponse.model_validate(vehicle).model_dump(), request_id=request_id
+    ).model_dump()
+
+
 @router.patch("/vehicles/{vehicle_id}")
 async def api_update_vehicle(
     request: Request,
@@ -368,6 +485,173 @@ async def api_update_vehicle(
     request_id = getattr(request.state, "request_id", None)
     return success_response(
         VehicleResponse.model_validate(vehicle).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.delete("/vehicles/{vehicle_id}")
+async def api_delete_vehicle(
+    request: Request,
+    vehicle_id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Deactivate / delete a vehicle from the organization fleet."""
+    vehicle = await delete_vehicle(
+        session=session,
+        vehicle_id=vehicle_id,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        {
+            "deleted": True,
+            "vehicle_id": str(vehicle_id),
+            "is_active": vehicle.is_active,
+        },
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.get("/vehicles/{id}/history")
+async def api_get_vehicle_history(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Retrieve operational trip history and metrics for a vehicle."""
+    history = await get_vehicle_history(session, id)
+    res_data = {
+        "vehicle_id": str(history["vehicle_id"]),
+        "total_trips": history["total_trips"],
+        "total_distance_meters": history["total_distance_meters"],
+        "total_duration_seconds": history["total_duration_seconds"],
+        "trips": [
+            TripResponse.model_validate(t).model_dump() for t in history["trips"]
+        ],
+    }
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(res_data, request_id=request_id).model_dump()
+
+
+@router.post("/vehicles/{vehicle_id}/assign")
+async def api_assign_vehicle_tasks(
+    request: Request,
+    vehicle_id: uuid.UUID,
+    data: VehicleAssignTasksRequest,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Assign dispatch tasks to this vehicle."""
+    tasks = await assign_vehicle_tasks(
+        session=session,
+        vehicle_id=vehicle_id,
+        task_ids=data.task_ids,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        [TaskResponse.model_validate(t).model_dump() for t in tasks],
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.post("/vehicles/{vehicle_id}/unassign")
+async def api_unassign_vehicle_tasks(
+    request: Request,
+    vehicle_id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+    data: VehicleUnassignTasksRequest | None = None,
+) -> dict:
+    """Unassign tasks from this vehicle."""
+    task_ids = data.task_ids if data else None
+    tasks = await unassign_vehicle_tasks(
+        session=session,
+        vehicle_id=vehicle_id,
+        task_ids=task_ids,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        [TaskResponse.model_validate(t).model_dump() for t in tasks],
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.post("/vehicles/{vehicle_id}/location")
+async def api_update_vehicle_location(
+    request: Request,
+    vehicle_id: uuid.UUID,
+    data: VehicleLocationUpdateRequest,
+    redis: RedisDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Update real-time live location coordinates for a vehicle."""
+    assert principal.org_id is not None
+    loc = await update_vehicle_location(
+        redis=redis,
+        org_id=principal.org_id,
+        vehicle_id=vehicle_id,
+        latitude=data.latitude,
+        longitude=data.longitude,
+        speed_mps=data.speed_mps,
+        heading_deg=data.heading_deg,
+        accuracy_meters=data.accuracy_meters,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(loc, request_id=request_id).model_dump()
+
+
+@router.post("/vehicles/{vehicle_id}/telemetry")
+async def api_vehicle_telemetry(
+    request: Request,
+    vehicle_id: uuid.UUID,
+    data: VehicleTelemetryBatch,
+    session: OrgDbSessionDep,
+    redis: RedisDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Ingest batched GPS telemetry directly for a vehicle."""
+    assert principal.org_id is not None
+    result = await ingest_vehicle_telemetry(
+        session=session,
+        redis=redis,
+        org_id=principal.org_id,
+        vehicle_id=vehicle_id,
+        points=data.points,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(result, request_id=request_id).model_dump()
+
+
+@router.post("/vehicles/search")
+async def api_search_vehicles(
+    request: Request,
+    data: VehicleSearchRequest,
+    session: OrgDbSessionDep,
+    redis: RedisDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Search for nearby active vehicles matching criteria."""
+    assert principal.org_id is not None
+    vehicles = await search_nearby_vehicles(
+        session=session,
+        redis=redis,
+        org_id=principal.org_id,
+        latitude=data.latitude,
+        longitude=data.longitude,
+        radius_meters=data.radius_meters,
+        vehicle_class=data.vehicle_class,
+        limit=data.limit,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        {"count": len(vehicles), "vehicles": vehicles},
+        request_id=request_id,
     ).model_dump()
 
 
@@ -394,7 +678,7 @@ async def api_create_task(
     ).model_dump()
 
 
-@router.post("/tasks/batch", status_code=status.HTTP_201_CREATED)
+@router.post("/tasks/batch-create", status_code=status.HTTP_201_CREATED)
 async def api_create_tasks_batch(
     request: Request,
     data: TaskBatchCreate,
@@ -449,18 +733,207 @@ async def api_list_tasks(
     ).model_dump()
 
 
-@router.get("/tasks/{task_id}")
+@router.get("/tasks/{id}")
 async def api_get_task(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Retrieve full task details."""
+    task = await get_task(session, id)
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        TaskResponse.model_validate(task).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.put("/tasks/{id}")
+async def api_replace_task(
+    request: Request,
+    id: uuid.UUID,
+    data: TaskCreate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Full update of task parameters."""
+    task = await replace_task(
+        session=session,
+        task_id=id,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        TaskResponse.model_validate(task).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.patch("/tasks/{id}")
+async def api_update_task_fields(
+    request: Request,
+    id: uuid.UUID,
+    data: TaskUpdate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Partial update of task fields."""
+    task = await update_task_fields(
+        session=session,
+        task_id=id,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        TaskResponse.model_validate(task).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.delete("/tasks/{id}")
+async def api_delete_task(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Cancel / soft-delete a task."""
+    task = await delete_task(
+        session=session,
+        task_id=id,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        {"deleted": True, "task_id": str(id), "status": task.status},
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.post("/tasks/{id}/arrive")
+async def api_task_arrive(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Mark task as arrived at waypoint."""
+    task = await mark_task_arrived(
+        session=session,
+        task_id=id,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        TaskResponse.model_validate(task).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.post("/tasks/{id}/complete")
+async def api_task_complete(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Mark task as completed."""
+    task = await mark_task_completed(
+        session=session,
+        task_id=id,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        TaskResponse.model_validate(task).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.post("/tasks/{id}/auto-assign")
+async def api_auto_assign_task(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    redis: RedisDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Auto-assign task to the best available driver."""
+    assert principal.org_id is not None
+    task = await auto_assign_task(
+        session=session,
+        redis=redis,
+        org_id=principal.org_id,
+        task_id=id,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        TaskResponse.model_validate(task).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.get("/tasks/{id}/suggest-vehicles")
+async def api_suggest_vehicles(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    redis: RedisDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Suggest ranked vehicles / drivers for a task."""
+    assert principal.org_id is not None
+    candidates = await suggest_vehicles_for_task(
+        session=session,
+        redis=redis,
+        org_id=principal.org_id,
+        task_id=id,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        TaskSuggestVehiclesResponse(task_id=id, candidates=candidates).model_dump(),
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.get("/tasks/{id}/logs")
+async def api_get_task_logs(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    """Query operational audit logs for a specific task."""
+    logs = await get_task_logs(session, id, limit=limit, offset=offset)
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        [AuditLogResponse.model_validate(log).model_dump() for log in logs],
+        request_id=request_id,
+        pagination=PaginationMeta(
+            total=len(logs), limit=limit, offset=offset, has_more=len(logs) == limit
+        ),
+    ).model_dump()
+
+
+@router.get("/tasks/{task_id}/location-history")
+async def api_get_task_location_history(
     request: Request,
     task_id: uuid.UUID,
     session: OrgDbSessionDep,
     principal: OrgPrincipalDep,
 ) -> dict:
-    """Retrieve full task details."""
-    task = await get_task(session, task_id)
+    """Get chronological GPS breadcrumb history recorded for this task."""
+    breadcrumbs = await get_task_location_history(session, task_id)
     request_id = getattr(request.state, "request_id", None)
     return success_response(
-        TaskResponse.model_validate(task).model_dump(), request_id=request_id
+        [TripBreadcrumbResponse.model_validate(b).model_dump() for b in breadcrumbs],
+        request_id=request_id,
     ).model_dump()
 
 
@@ -486,18 +959,139 @@ async def api_transition_task(
     ).model_dump()
 
 
-@router.get("/trips/{trip_id}")
+@router.get("/trips")
+async def api_list_trips(
+    request: Request,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+    status: Annotated[str | None, Query(description="Filter by trip status")] = None,
+    driver_id: Annotated[
+        uuid.UUID | None, Query(description="Filter by driver ID")
+    ] = None,
+    vehicle_id: Annotated[
+        uuid.UUID | None, Query(description="Filter by vehicle ID")
+    ] = None,
+    task_id: Annotated[uuid.UUID | None, Query(description="Filter by task ID")] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    """List trips matching filter criteria."""
+    trips = await list_trips(
+        session=session,
+        status=status,
+        driver_id=driver_id,
+        vehicle_id=vehicle_id,
+        task_id=task_id,
+        limit=limit,
+        offset=offset,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        [TripResponse.model_validate(t).model_dump() for t in trips],
+        request_id=request_id,
+        pagination=PaginationMeta(
+            total=len(trips), limit=limit, offset=offset, has_more=len(trips) == limit
+        ),
+    ).model_dump()
+
+
+@router.post("/trips", status_code=status.HTTP_201_CREATED)
+async def api_create_trip(
+    request: Request,
+    data: TripCreate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Manually register an initiated trip."""
+    trip = await create_trip_manual(
+        session=session,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        TripResponse.model_validate(trip).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.get("/trips/{id}")
 async def api_get_trip(
     request: Request,
-    trip_id: uuid.UUID,
+    id: uuid.UUID,
     session: OrgDbSessionDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Get trip details and ordered waypoints."""
-    trip = await get_trip(session, trip_id)
+    trip = await get_trip(session, id)
     request_id = getattr(request.state, "request_id", None)
     return success_response(
         TripResponse.model_validate(trip).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.put("/trips/{id}")
+async def api_replace_trip(
+    request: Request,
+    id: uuid.UUID,
+    data: TripCreate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Full update of trip details."""
+    trip = await replace_trip(
+        session=session,
+        trip_id=id,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        TripResponse.model_validate(trip).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.patch("/trips/{id}")
+async def api_update_trip(
+    request: Request,
+    id: uuid.UUID,
+    data: TripUpdate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Partial update of trip status or metrics."""
+    trip = await update_trip(
+        session=session,
+        trip_id=id,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        TripResponse.model_validate(trip).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.delete("/trips/{id}")
+async def api_delete_trip(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Cancel / delete a trip."""
+    trip = await delete_trip(
+        session=session,
+        trip_id=id,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        {"deleted": True, "trip_id": str(id), "status": trip.status},
+        request_id=request_id,
     ).model_dump()
 
 
@@ -859,23 +1453,82 @@ async def api_list_webhooks(
     ).model_dump()
 
 
-@router.delete("/webhooks/{webhook_id}")
+@router.get("/webhooks/{id}")
+async def api_get_webhook(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Get webhook subscription details by ID."""
+    webhook = await get_webhook(session, id)
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        WebhookResponse.model_validate(webhook).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.put("/webhooks/{id}")
+async def api_replace_webhook(
+    request: Request,
+    id: uuid.UUID,
+    data: WebhookCreate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Full update / replace a webhook subscription."""
+    sub = await replace_webhook(
+        session=session,
+        webhook_id=id,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        WebhookResponse.model_validate(sub).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.patch("/webhooks/{id}")
+async def api_update_webhook(
+    request: Request,
+    id: uuid.UUID,
+    data: WebhookUpdate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Partial update of a webhook subscription."""
+    sub = await update_webhook(
+        session=session,
+        webhook_id=id,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        WebhookResponse.model_validate(sub).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.delete("/webhooks/{id}")
 async def api_delete_webhook(
     request: Request,
-    webhook_id: uuid.UUID,
+    id: uuid.UUID,
     session: OrgDbSessionDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Delete a webhook subscription."""
     await delete_webhook(
         session=session,
-        webhook_id=webhook_id,
+        webhook_id=id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
-        {"deleted": True, "webhook_id": str(webhook_id)}, request_id=request_id
+        {"deleted": True, "webhook_id": str(id)}, request_id=request_id
     ).model_dump()
 
 
@@ -938,7 +1591,7 @@ async def api_get_analytics_summary(
 # ==========================================
 # 13. Multi-Stop Route Optimizer
 # ==========================================
-@router.post("/dispatch/optimize")
+@router.post("/optimize-routes")
 async def api_optimize_routes(
     request: Request,
     data: RouteOptimizeRequest,
@@ -970,3 +1623,289 @@ async def api_get_fleet_heatmap(
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(heatmap.model_dump(), request_id=request_id).model_dump()
+
+
+# ==========================================
+# 15. Fleet Operational Events
+# ==========================================
+@router.get("/events")
+async def api_list_events(
+    request: Request,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+    entity_type: Annotated[
+        str | None,
+        Query(
+            description="Filter by entity type (driver, vehicle, task, trip, webhook)"
+        ),
+    ] = None,
+    entity_id: Annotated[
+        str | None,
+        Query(description="Filter by specific entity UUID / identifier"),
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    """Retrieve chronological operational fleet events for the organization."""
+    logs = await list_audit_logs(
+        session=session,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        limit=limit,
+        offset=offset,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    items = [FleetEventResponse.model_validate(log).model_dump() for log in logs]
+    return success_response(
+        items,
+        request_id=request_id,
+        pagination=PaginationMeta(
+            total=len(items),
+            limit=limit,
+            offset=offset,
+            has_more=len(items) == limit,
+        ),
+    ).model_dump()
+
+
+@router.get("/events/{id}")
+async def api_get_event(
+    request: Request,
+    id: int,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Get single operational fleet event by integer ID."""
+    log = await get_audit_log(session=session, log_id=id)
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        FleetEventResponse.model_validate(log).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+# ==========================================
+# 16. Customer Tracking Info
+# ==========================================
+@router.get("/tracking-info/{tracking_id}")
+async def api_get_tracking_info(
+    request: Request,
+    tracking_id: str,
+    session: OrgDbSessionDep,
+    redis: RedisDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Retrieve live customer tracking details, ETA, and real-time GPS telemetry."""
+    assert principal.org_id is not None
+    info = await get_tracking_info(
+        session=session,
+        redis=redis,
+        org_id=principal.org_id,
+        tracking_id=tracking_id,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(info.model_dump(), request_id=request_id).model_dump()
+
+
+# ==========================================
+# 17. Driver Performance Analytics
+# ==========================================
+@router.get("/analytics/driver-performance")
+async def api_get_driver_performance(
+    request: Request,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+    driver_id: Annotated[
+        uuid.UUID | None, Query(description="Filter by specific driver UUID")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    """Retrieve driver KPI performance breakdown (trips, completion rate, distance, duration)."""
+    perf = await get_driver_performance(
+        session=session, driver_id=driver_id, limit=limit, offset=offset
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(perf.model_dump(), request_id=request_id).model_dump()
+
+
+# ==========================================
+# 18. Fleet Overview Metrics
+# ==========================================
+@router.get("/metrics")
+async def api_get_fleet_metrics(
+    request: Request,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Retrieve aggregate fleet overview metrics (vehicles, drivers, active trips, tasks)."""
+    metrics = await get_fleet_metrics(session=session)
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(metrics.model_dump(), request_id=request_id).model_dump()
+
+
+# ==========================================
+# 19. Dedicated Delivery Vehicles (Google LMFS)
+# ==========================================
+@router.get("/delivery-vehicles")
+async def api_list_delivery_vehicles(
+    request: Request,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+    is_active: Annotated[
+        bool | None, Query(description="Filter by active status")
+    ] = None,
+    vehicle_class: Annotated[
+        str | None,
+        Query(description="Filter by vehicle class (Cargo Van, Box Truck, 2W, etc.)"),
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    """List delivery vehicles for scheduled multi-stop manifests."""
+    vehicles = await list_delivery_vehicles(
+        session=session,
+        is_active=is_active,
+        vehicle_class=vehicle_class,
+        limit=limit,
+        offset=offset,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    items = [DeliveryVehicleResponse.model_validate(v).model_dump() for v in vehicles]
+    return success_response(
+        items,
+        request_id=request_id,
+        pagination=PaginationMeta(
+            total=len(items),
+            limit=limit,
+            offset=offset,
+            has_more=len(items) == limit,
+        ),
+    ).model_dump()
+
+
+@router.post("/delivery-vehicles", status_code=status.HTTP_201_CREATED)
+async def api_create_delivery_vehicle(
+    request: Request,
+    data: DeliveryVehicleCreate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Register a new delivery vehicle for scheduled last-mile operations."""
+    vehicle = await create_delivery_vehicle(
+        session=session,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        DeliveryVehicleResponse.model_validate(vehicle).model_dump(),
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.get("/delivery-vehicles/{id}")
+async def api_get_delivery_vehicle(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Get delivery vehicle details by UUID."""
+    vehicle = await get_delivery_vehicle(session=session, delivery_vehicle_id=id)
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        DeliveryVehicleResponse.model_validate(vehicle).model_dump(),
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.put("/delivery-vehicles/{id}")
+async def api_replace_delivery_vehicle(
+    request: Request,
+    id: uuid.UUID,
+    data: DeliveryVehicleCreate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Full update / replacement of delivery vehicle specifications."""
+    vehicle = await replace_delivery_vehicle(
+        session=session,
+        delivery_vehicle_id=id,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        DeliveryVehicleResponse.model_validate(vehicle).model_dump(),
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.patch("/delivery-vehicles/{id}")
+async def api_update_delivery_vehicle(
+    request: Request,
+    id: uuid.UUID,
+    data: DeliveryVehicleUpdate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Partial update of delivery vehicle specifications."""
+    vehicle = await update_delivery_vehicle(
+        session=session,
+        delivery_vehicle_id=id,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        DeliveryVehicleResponse.model_validate(vehicle).model_dump(),
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.delete("/delivery-vehicles/{id}")
+async def api_delete_delivery_vehicle(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Deactivate / soft-delete a delivery vehicle."""
+    vehicle = await delete_delivery_vehicle(
+        session=session,
+        delivery_vehicle_id=id,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        {"deleted": True, "id": str(vehicle.id), "is_active": vehicle.is_active},
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.post("/delivery-vehicles/{id}/unassign")
+async def api_unassign_delivery_vehicle(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+    data: VehicleUnassignTasksRequest | None = None,
+) -> dict:
+    """Unassign tasks from delivery vehicle, returning them to the dispatch pool."""
+    task_ids = data.task_ids if data else None
+    vehicle = await unassign_delivery_vehicle(
+        session=session,
+        delivery_vehicle_id=id,
+        task_ids=task_ids,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        DeliveryVehicleResponse.model_validate(vehicle).model_dump(),
+        request_id=request_id,
+    ).model_dump()

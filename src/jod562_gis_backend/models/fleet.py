@@ -307,3 +307,33 @@ class WebhookSubscription(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         Boolean, default=True, nullable=False, index=True
     )
     description: Mapped[str | None] = mapped_column(String(256), nullable=True)
+
+
+class DeliveryVehicle(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Dedicated delivery vehicle for scheduled multi-stop manifests (Google LMFS)."""
+
+    __tablename__ = "delivery_vehicles"
+
+    plate_number: Mapped[str] = mapped_column(
+        String(32), nullable=False, unique=True, index=True
+    )
+    vehicle_class: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="Cargo Van", index=True
+    )
+    make: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_volume_m3: Mapped[float | None] = mapped_column(Float, nullable=True)
+    has_cold_storage: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
+    remaining_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    remaining_volume_m3: Mapped[float | None] = mapped_column(Float, nullable=True)
+    assigned_task_ids: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    metadata_json: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True, default=dict
+    )

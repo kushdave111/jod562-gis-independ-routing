@@ -1,22 +1,28 @@
 import logging
 import uuid
+from datetime import UTC, datetime
+from typing import Any
 
+import orjson
+from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from jod562_gis_backend.core.exceptions import ConflictError, NotFoundError
-from jod562_gis_backend.models.fleet import Driver, Vehicle
+from jod562_gis_backend.models.fleet import Driver, Task, Trip, Vehicle
 from jod562_gis_backend.schemas.fleet import (
     DriverBatchCreate,
     DriverCreate,
     DriverUpdate,
+    TelemetryPoint,
     VehicleBatchCreate,
     VehicleCreate,
     VehicleUpdate,
 )
 from jod562_gis_backend.services.fleet.audit import record_audit_log
+from jod562_gis_backend.services.fleet.dispatch import haversine_distance_meters
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +181,64 @@ async def update_driver(
         actor_role=actor_role,
         old_state=old_state,
         new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
+    )
+    return driver
+
+
+async def replace_driver(
+    session: AsyncSession,
+    driver_id: uuid.UUID,
+    data: DriverCreate,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Driver:
+    """Full replacement update of driver specifications."""
+    driver = await get_driver(session, driver_id)
+    old_state = {"status": driver.status, "name": driver.name, "phone": driver.phone}
+
+    driver.name = data.name
+    driver.phone = data.phone
+    driver.license_number = data.license_number
+    driver.status = data.status
+    driver.metadata_json = data.metadata_json or {}
+
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="driver",
+        entity_id=str(driver.id),
+        action="replace",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        old_state=old_state,
+        new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
+    )
+    return driver
+
+
+async def delete_driver(
+    session: AsyncSession,
+    driver_id: uuid.UUID,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Driver:
+    """Deactivate/delete driver and unpair from current vehicle."""
+    driver = await get_driver(session, driver_id)
+    old_status = driver.status
+
+    driver.status = "inactive"
+    driver.current_vehicle_id = None
+    await session.flush()
+
+    await record_audit_log(
+        session,
+        entity_type="driver",
+        entity_id=str(driver.id),
+        action="delete",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        old_state={"status": old_status},
+        new_state={"status": "inactive"},
     )
     return driver
 
@@ -425,3 +489,290 @@ async def update_vehicle(
         new_state={"is_active": vehicle.is_active, "odometer_km": vehicle.odometer_km},
     )
     return vehicle
+
+
+async def replace_vehicle(
+    session: AsyncSession,
+    vehicle_id: uuid.UUID,
+    data: VehicleCreate,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Vehicle:
+    """Full replacement update of vehicle specifications."""
+    vehicle = await get_vehicle(session, vehicle_id)
+    old_state = {
+        "plate_number": vehicle.plate_number,
+        "vehicle_class": vehicle.vehicle_class,
+    }
+
+    vehicle.plate_number = data.plate_number.strip().upper()
+    vehicle.vehicle_class = data.vehicle_class
+    vehicle.make = data.make
+    vehicle.model = data.model
+    vehicle.year = data.year
+    vehicle.fuel_type = data.fuel_type
+    vehicle.odometer_km = data.odometer_km
+    vehicle.max_weight_kg = data.max_weight_kg
+    vehicle.max_volume_m3 = data.max_volume_m3
+    vehicle.maintenance_flags = data.maintenance_flags or {}
+
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="vehicle",
+        entity_id=str(vehicle.id),
+        action="replace",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        old_state=old_state,
+        new_state={
+            "plate_number": vehicle.plate_number,
+            "vehicle_class": vehicle.vehicle_class,
+        },
+    )
+    return vehicle
+
+
+async def delete_vehicle(
+    session: AsyncSession,
+    vehicle_id: uuid.UUID,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Vehicle:
+    """Deactivate vehicle and unpair any drivers."""
+    vehicle = await get_vehicle(session, vehicle_id)
+    vehicle.is_active = False
+
+    # Unpair any driver currently assigned to this vehicle
+    stmt = select(Driver).where(Driver.current_vehicle_id == vehicle_id)
+    res = await session.execute(stmt)
+    drivers = list(res.scalars().all())
+    for d in drivers:
+        d.current_vehicle_id = None
+
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="vehicle",
+        entity_id=str(vehicle.id),
+        action="delete",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        old_state={"is_active": True},
+        new_state={"is_active": False},
+    )
+    return vehicle
+
+
+async def get_vehicle_history(
+    session: AsyncSession,
+    vehicle_id: uuid.UUID,
+) -> dict[str, Any]:
+    """Retrieve operational trip history and cumulative statistics for a vehicle."""
+    await get_vehicle(session, vehicle_id)
+    stmt = (
+        select(Trip)
+        .where(Trip.vehicle_id == vehicle_id)
+        .order_by(Trip.created_at.desc())
+    )
+    res = await session.execute(stmt)
+    trips = list(res.scalars().all())
+
+    total_distance = sum(t.distance_meters for t in trips)
+    total_duration = sum(t.duration_seconds for t in trips)
+
+    return {
+        "vehicle_id": vehicle_id,
+        "total_trips": len(trips),
+        "total_distance_meters": total_distance,
+        "total_duration_seconds": total_duration,
+        "trips": trips,
+    }
+
+
+async def assign_vehicle_tasks(
+    session: AsyncSession,
+    vehicle_id: uuid.UUID,
+    task_ids: list[uuid.UUID],
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> list[Task]:
+    """Assign dispatch tasks to a vehicle and its currently paired driver."""
+    vehicle = await get_vehicle(session, vehicle_id)
+    if not vehicle.is_active:
+        raise ConflictError(f"Vehicle {vehicle.plate_number} is inactive")
+
+    stmt = select(Driver).where(Driver.current_vehicle_id == vehicle_id)
+    res = await session.execute(stmt)
+    paired_driver = res.scalar_one_or_none()
+
+    task_stmt = select(Task).where(Task.id.in_(task_ids))
+    t_res = await session.execute(task_stmt)
+    tasks = list(t_res.scalars().all())
+    if not tasks:
+        raise NotFoundError("No matching tasks found to assign")
+
+    for task in tasks:
+        task.assigned_vehicle_id = vehicle.id
+        if paired_driver:
+            task.assigned_driver_id = paired_driver.id
+        if task.status == "created":
+            task.status = "assigned"
+
+        await record_audit_log(
+            session,
+            entity_type="task",
+            entity_id=str(task.id),
+            action="assign_vehicle",
+            actor_id=actor_id,
+            actor_role=actor_role,
+            details={
+                "vehicle_id": str(vehicle_id),
+                "driver_id": str(paired_driver.id) if paired_driver else None,
+            },
+        )
+    await session.flush()
+    return tasks
+
+
+async def unassign_vehicle_tasks(
+    session: AsyncSession,
+    vehicle_id: uuid.UUID,
+    task_ids: list[uuid.UUID] | None = None,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> list[Task]:
+    """Unassign tasks from a vehicle."""
+    await get_vehicle(session, vehicle_id)
+
+    task_stmt = select(Task).where(Task.assigned_vehicle_id == vehicle_id)
+    if task_ids:
+        task_stmt = task_stmt.where(Task.id.in_(task_ids))
+
+    t_res = await session.execute(task_stmt)
+    tasks = list(t_res.scalars().all())
+
+    for task in tasks:
+        task.assigned_vehicle_id = None
+        if task.status == "assigned":
+            task.status = "created"
+
+        await record_audit_log(
+            session,
+            entity_type="task",
+            entity_id=str(task.id),
+            action="unassign_vehicle",
+            actor_id=actor_id,
+            actor_role=actor_role,
+            details={"vehicle_id": str(vehicle_id)},
+        )
+    await session.flush()
+    return tasks
+
+
+async def update_vehicle_location(
+    redis: Redis,
+    org_id: str,
+    vehicle_id: uuid.UUID,
+    latitude: float,
+    longitude: float,
+    speed_mps: float | None = None,
+    heading_deg: float | None = None,
+    accuracy_meters: float | None = None,
+) -> dict[str, Any]:
+    """Record live location coordinates for a vehicle in Redis with geo-index support."""
+    loc_data = {
+        "vehicle_id": str(vehicle_id),
+        "latitude": latitude,
+        "longitude": longitude,
+        "speed_mps": speed_mps,
+        "heading_deg": heading_deg,
+        "accuracy_meters": accuracy_meters,
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+    key = f"fleet:{org_id}:vehicle:{vehicle_id}:live"
+    await redis.set(key, orjson.dumps(loc_data).decode("utf-8"), ex=3600)
+    try:
+        await redis.geoadd(
+            f"fleet:{org_id}:vehicles:geo",
+            (longitude, latitude, str(vehicle_id)),
+        )
+    except Exception as e:
+        logger.debug("Vehicle geoadd failed or not supported: %s", e)
+    return loc_data
+
+
+async def ingest_vehicle_telemetry(
+    session: AsyncSession,
+    redis: Redis,
+    org_id: str,
+    vehicle_id: uuid.UUID,
+    points: list[TelemetryPoint],
+) -> dict[str, Any]:
+    """Ingest GPS telemetry batch for a vehicle."""
+    await get_vehicle(session, vehicle_id)
+    if not points:
+        return {"vehicle_id": str(vehicle_id), "points_ingested": 0}
+
+    last_pt = points[-1]
+    loc_data = await update_vehicle_location(
+        redis=redis,
+        org_id=org_id,
+        vehicle_id=vehicle_id,
+        latitude=last_pt.latitude,
+        longitude=last_pt.longitude,
+        speed_mps=last_pt.speed_mps,
+        heading_deg=last_pt.heading_deg,
+        accuracy_meters=last_pt.accuracy_meters,
+    )
+    return {
+        "vehicle_id": str(vehicle_id),
+        "points_ingested": len(points),
+        "latest_location": loc_data,
+    }
+
+
+async def search_nearby_vehicles(
+    session: AsyncSession,
+    redis: Redis,
+    org_id: str,
+    latitude: float,
+    longitude: float,
+    radius_meters: float = 5000.0,
+    vehicle_class: str | None = None,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Search for nearby active vehicles matching criteria."""
+    nearby: list[dict[str, Any]] = []
+    stmt = select(Vehicle).where(Vehicle.is_active == True)  # noqa: E712
+    if vehicle_class:
+        stmt = stmt.where(Vehicle.vehicle_class == vehicle_class)
+
+    db_res = await session.execute(stmt)
+    active_vehs = list(db_res.scalars().all())
+
+    for v in active_vehs:
+        v_key = f"fleet:{org_id}:vehicle:{v.id}:live"
+        loc_raw = await redis.get(v_key)
+        if loc_raw:
+            loc = orjson.loads(loc_raw)
+            dist = haversine_distance_meters(
+                latitude, longitude, loc["latitude"], loc["longitude"]
+            )
+            if dist <= radius_meters:
+                nearby.append(
+                    {
+                        "vehicle_id": v.id,
+                        "plate_number": v.plate_number,
+                        "vehicle_class": v.vehicle_class,
+                        "is_active": v.is_active,
+                        "distance_meters": round(dist, 1),
+                        "current_location": {
+                            "lat": loc["latitude"],
+                            "lng": loc["longitude"],
+                        },
+                    }
+                )
+
+    nearby.sort(key=lambda x: x["distance_meters"])
+    return nearby[:limit]
