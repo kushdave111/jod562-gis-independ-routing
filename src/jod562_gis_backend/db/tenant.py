@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import logging
 import re
 from typing import Any
@@ -7,18 +8,7 @@ from sqlalchemy import Table, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from jod562_gis_backend.db.base import Base
-from jod562_gis_backend.models.fleet import (
-    AuditLog,
-    DeliveryVehicle,
-    Driver,
-    Geofence,
-    Task,
-    Trip,
-    TripBreadcrumb,
-    TripWaypoint,
-    Vehicle,
-    WebhookSubscription,
-)
+from jod562_gis_backend.models import fleet as fleet_models
 
 logger = logging.getLogger(__name__)
 
@@ -26,18 +16,29 @@ logger = logging.getLogger(__name__)
 _PROVISIONED_SCHEMAS: set[str] = set()
 _PROVISION_LOCK = asyncio.Lock()
 
-FLEET_TABLE_CLASSES = [
-    Vehicle,
-    DeliveryVehicle,
-    Driver,
-    Task,
-    Trip,
-    TripWaypoint,
-    TripBreadcrumb,
-    AuditLog,
-    Geofence,
-    WebhookSubscription,
-]
+
+def get_fleet_table_classes() -> list[type[Base]]:
+    """Automatically discover all SQLAlchemy model classes defined in fleet models."""
+    return [
+        obj
+        for _, obj in inspect.getmembers(fleet_models, inspect.isclass)
+        if (
+            issubclass(obj, Base)
+            and obj is not Base
+            and hasattr(obj, "__table__")
+            and obj.__module__ == fleet_models.__name__
+        )
+    ]
+
+
+def get_fleet_tables() -> list[Table]:
+    """Return SQLAlchemy Table instances for all fleet tables in dependency order."""
+    fleet_table_names = {c.__table__.name for c in get_fleet_table_classes()}
+    return [t for t in Base.metadata.sorted_tables if t.name in fleet_table_names]
+
+
+# Alias for backward compatibility
+FLEET_TABLE_CLASSES = get_fleet_table_classes()
 
 
 def sanitize_schema_name(org_id: str) -> str:
@@ -57,11 +58,6 @@ def sanitize_schema_name(org_id: str) -> str:
     schema_name = clean if clean.startswith("org_") else f"org_{clean}"
     # PostgreSQL identifiers must not exceed 63 characters
     return schema_name[:63]
-
-
-def get_fleet_tables() -> list[Table]:
-    """Return SQLAlchemy Table instances for all fleet tables."""
-    return [cls.__table__ for cls in FLEET_TABLE_CLASSES]
 
 
 async def ensure_org_schema(
@@ -119,13 +115,55 @@ async def _create_schema_and_tables(conn: AsyncConnection, schema_name: str) -> 
         Base.metadata.create_all(sync_conn, tables=get_fleet_tables(), checkfirst=True)
 
     await conn.run_sync(_sync_create_tables)
+    fleet_tables = get_fleet_tables()
     logger.info(
         "Successfully provisioned schema %s with %d fleet tables.",
         schema_name,
-        len(FLEET_TABLE_CLASSES),
+        len(fleet_tables),
     )
 
 
 async def set_tenant_search_path(session: AsyncSession, schema_name: str) -> None:
     """Set the session's active search_path to the org's schema and public."""
     await session.execute(text(f'SET search_path TO "{schema_name}", public;'))
+
+
+async def list_org_schemas(
+    bind: AsyncEngine | AsyncConnection | AsyncSession,
+) -> list[str]:
+    """Query and return all tenant schema names (starting with 'org_') currently present in PostgreSQL."""
+    stmt = text(
+        "SELECT schema_name FROM information_schema.schemata "
+        "WHERE schema_name LIKE 'org_%' AND schema_name NOT IN ('information_schema', 'pg_catalog') "
+        "ORDER BY schema_name;"
+    )
+    try:
+        if isinstance(bind, AsyncEngine):
+            async with bind.connect() as conn:
+                res = await conn.execute(stmt)
+                return [row[0] for row in res.fetchall()]
+        elif isinstance(bind, AsyncSession):
+            res = await bind.execute(stmt)
+            return [row[0] for row in res.fetchall()]
+        elif isinstance(bind, AsyncConnection):
+            res = await bind.execute(stmt)
+            return [row[0] for row in res.fetchall()]
+        return []
+    except Exception as exc:
+        logger.warning("Could not list org schemas from database: %s", exc)
+        return []
+
+
+async def sync_all_org_schemas(
+    bind: AsyncEngine | AsyncConnection | AsyncSession,
+) -> list[str]:
+    """Ensure all fleet tables exist across all existing tenant schemas in PostgreSQL."""
+    schemas = await list_org_schemas(bind)
+    synced: list[str] = []
+    for schema_name in schemas:
+        try:
+            await ensure_org_schema(bind, schema_name, force_sync=True)
+            synced.append(schema_name)
+        except Exception as exc:
+            logger.error("Failed to sync schema '%s': %s", schema_name, exc)
+    return synced

@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -28,8 +29,11 @@ from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.core.scheduler import start_scheduler, stop_scheduler
 from jod562_gis_backend.db.redis import close_redis, get_redis_client
 from jod562_gis_backend.db.session import AsyncSessionLocal, engine
+from jod562_gis_backend.db.tenant import sync_all_org_schemas
 from jod562_gis_backend.services.map_tiles import close_martin_http_client
 from jod562_gis_backend.services.preview import render_map_preview_html
+
+logger = logging.getLogger(__name__)
 
 LoggingManager.configure(
     level=settings.LOG_LEVEL,
@@ -41,6 +45,16 @@ LoggingManager.configure(
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     redis = get_redis_client()
     start_scheduler(redis, AsyncSessionLocal)
+    try:
+        synced = await sync_all_org_schemas(engine)
+        if synced:
+            logger.info(
+                "Auto-synchronized fleet tables across %d tenant schema(s): %s",
+                len(synced),
+                synced,
+            )
+    except Exception as exc:
+        logger.warning("Startup tenant schema auto-sync encountered an issue: %s", exc)
     yield
     stop_scheduler()
     await close_martin_http_client()

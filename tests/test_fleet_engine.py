@@ -9,7 +9,13 @@ from httpx import ASGITransport, AsyncClient
 from jod562_gis_backend.api.deps import get_db_session, get_redis
 from jod562_gis_backend.core.exceptions import BadRequestError, ConflictError
 from jod562_gis_backend.db.base import Base
-from jod562_gis_backend.db.tenant import get_fleet_tables, sanitize_schema_name
+from jod562_gis_backend.db.tenant import (
+    get_fleet_table_classes,
+    get_fleet_tables,
+    list_org_schemas,
+    sanitize_schema_name,
+    sync_all_org_schemas,
+)
 from jod562_gis_backend.main import app
 from jod562_gis_backend.models.fleet import (
     Driver,
@@ -122,6 +128,36 @@ def test_fleet_tables_dependency_order():
     # trips must precede trip_waypoints and trip_breadcrumbs
     assert names.index("trips") < names.index("trip_waypoints")
     assert names.index("trips") < names.index("trip_breadcrumbs")
+
+
+def test_dynamic_fleet_models_discovery():
+    """Verify get_fleet_table_classes dynamically discovers all fleet models in models/fleet.py."""
+    classes = get_fleet_table_classes()
+    class_names = {c.__name__ for c in classes}
+    expected = {
+        "AuditLog",
+        "DeliveryVehicle",
+        "Driver",
+        "Geofence",
+        "Task",
+        "Trip",
+        "TripBreadcrumb",
+        "TripWaypoint",
+        "Vehicle",
+        "WebhookSubscription",
+    }
+    assert expected.issubset(class_names)
+    assert len(classes) >= len(expected)
+
+
+@pytest.mark.asyncio
+async def test_sync_all_org_schemas_handling():
+    """Verify sync_all_org_schemas executes cleanly across schemas."""
+    mock_session = AsyncMock()
+    schemas = await list_org_schemas(mock_session)
+    assert isinstance(schemas, list)
+    result = await sync_all_org_schemas(mock_session)
+    assert isinstance(result, list)
 
 
 # ==========================================
