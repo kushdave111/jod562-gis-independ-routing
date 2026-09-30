@@ -8,8 +8,7 @@ from jod562_gis_backend.services.timezone import TimezoneServiceDep
 router = APIRouter()
 
 
-@router.get("")
-@router.get("/")
+@router.get("", summary="Get timezone for location")
 async def get_timezone_for_location(
     request: Request,
     service: TimezoneServiceDep,
