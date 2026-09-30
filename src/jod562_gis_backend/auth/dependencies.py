@@ -1,7 +1,7 @@
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
-from fastapi import Depends, Header, Query, Response
+from fastapi import Depends, Header, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
@@ -28,13 +28,16 @@ def _set_rate_limit_headers(response: Response, rate_info: RateLimitInfo) -> Non
 
 
 async def get_current_api_key(
+    request: Request,
     redis: RedisDep,
     db: DbSessionDep,
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
 ) -> ApiKeyContext:
     if not x_api_key:
         raise InvalidAPIKeyError("X-API-Key header is missing")
-    return await verify_api_key(redis, x_api_key, db=db)
+    ctx = await verify_api_key(redis, x_api_key, db=db)
+    request.state.api_key_ctx = ctx
+    return ctx
 
 
 async def get_current_user(
@@ -56,6 +59,7 @@ async def get_current_user(
 
 
 async def get_current_principal(
+    request: Request,
     redis: RedisDep,
     db: DbSessionDep,
     response: Response,
@@ -74,6 +78,7 @@ async def get_current_principal(
     resolved_api_key = x_api_key or api_key
     if resolved_api_key:
         api_key_ctx = await verify_api_key(redis, resolved_api_key.strip(), db=db)
+        request.state.api_key_ctx = api_key_ctx
         return AuthPrincipal(api_key=api_key_ctx)
 
     raise MissingAuthError(
@@ -114,6 +119,7 @@ OptionalPrincipal = Annotated[AuthPrincipal | None, Depends(get_optional_princip
 
 
 async def get_dual_auth_principal(
+    request: Request,
     redis: RedisDep,
     db: DbSessionDep,
     response: Response,
@@ -138,6 +144,7 @@ async def get_dual_auth_principal(
         )
 
     api_key_ctx = await verify_api_key(redis, resolved_api_key.strip(), db=db)
+    request.state.api_key_ctx = api_key_ctx
 
     # 2. Validate Bearer Token
     if not authorization or not authorization.startswith("Bearer "):

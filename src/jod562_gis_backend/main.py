@@ -20,10 +20,14 @@ from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exception_handlers import register_exception_handlers
 from jod562_gis_backend.core.logging import LoggingManager
 from jod562_gis_backend.core.metrics import MetricsMiddleware, metrics_collector
-from jod562_gis_backend.core.middleware import RequestContextMiddleware
+from jod562_gis_backend.core.middleware import (
+    RequestContextMiddleware,
+    UsageTrackingMiddleware,
+)
 from jod562_gis_backend.core.responses import success_response
-from jod562_gis_backend.db.redis import close_redis
-from jod562_gis_backend.db.session import engine
+from jod562_gis_backend.core.scheduler import start_scheduler, stop_scheduler
+from jod562_gis_backend.db.redis import close_redis, get_redis_client
+from jod562_gis_backend.db.session import AsyncSessionLocal, engine
 from jod562_gis_backend.services.map_tiles import close_martin_http_client
 from jod562_gis_backend.services.preview import render_map_preview_html
 
@@ -35,7 +39,10 @@ LoggingManager.configure(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    redis = get_redis_client()
+    start_scheduler(redis, AsyncSessionLocal)
     yield
+    stop_scheduler()
     await close_martin_http_client()
     await close_redis()
     await engine.dispose()
@@ -51,6 +58,7 @@ def create_app() -> FastAPI:
 
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(MetricsMiddleware)
+    app.add_middleware(UsageTrackingMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.CORS_ORIGINS,

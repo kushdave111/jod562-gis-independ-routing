@@ -64,6 +64,20 @@ class FakePipeline:
         self.commands.append(("expire", (key, seconds)))
         return self
 
+    def hincrby(self, name: str, key: str, amount: int = 1) -> FakePipeline:
+        self.commands.append(("hincrby", (name, key, amount)))
+        return self
+
+    def hset(
+        self,
+        name: str,
+        key: str | None = None,
+        value: Any = None,
+        mapping: dict[str, Any] | None = None,
+    ) -> FakePipeline:
+        self.commands.append(("hset", (name, key, value, mapping)))
+        return self
+
     async def execute(self) -> list[Any]:
         results: list[Any] = []
         for cmd, args in self.commands:
@@ -96,6 +110,20 @@ class FakePipeline:
                 results.append(len(mapping))
             elif cmd == "expire":
                 results.append(True)
+            elif cmd == "hincrby":
+                name, field, amount = args
+                h = self.fake_redis.hashes.setdefault(name, {})
+                cur = int(h.get(field, 0))
+                h[field] = str(cur + amount)
+                results.append(cur + amount)
+            elif cmd == "hset":
+                name, field, val, mapping = args
+                h = self.fake_redis.hashes.setdefault(name, {})
+                if mapping:
+                    h.update({str(k): str(v) for k, v in mapping.items()})
+                if field is not None and val is not None:
+                    h[str(field)] = str(val)
+                results.append(1)
         return results
 
     async def __aenter__(self) -> Self:
@@ -155,6 +183,43 @@ class InMemoryFakeRedis:
         if kwargs:
             h.update({k: str(v) for k, v in kwargs.items()})
         return len(h)
+
+    async def hincrby(self, name: str, key: str, amount: int = 1) -> int:
+        h = self.hashes.setdefault(name, {})
+        current = int(h.get(key, 0))
+        h[key] = str(current + amount)
+        return current + amount
+
+    async def scan_iter(self, match: str = "*"):
+        import fnmatch
+
+        all_keys = list(self.hashes.keys()) + list(self.data.keys())
+        for k in all_keys:
+            if fnmatch.fnmatch(k, match):
+                yield k
+
+    async def lpush(self, name: str, *values: str) -> int:
+        lst = self.data.setdefault(name, [])
+        for val in reversed(values):
+            lst.insert(0, val)
+        return len(lst)
+
+    async def lrange(self, name: str, start: int, end: int) -> list[str]:
+        lst = self.data.get(name, [])
+        end_idx = None if end == -1 else end + 1
+        return lst[start:end_idx]
+
+    async def eval(self, script: str, numkeys: int, *keys_and_args: Any) -> Any:
+        # Emulate atomic hash drain script
+        if numkeys > 0 and len(keys_and_args) > 0:
+            key = keys_and_args[0]
+            val = self.hashes.pop(key, {})
+            # Return flattened list matching Redis EVAL response for HGETALL
+            res: list[str] = []
+            for k, v in val.items():
+                res.extend([k, str(v)])
+            return res
+        return []
 
     async def zrange(self, name: str, start: int, end: int) -> list[Any]:
         if name in self.zsets:

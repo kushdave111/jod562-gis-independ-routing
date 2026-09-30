@@ -112,6 +112,15 @@ class Settings(BaseSettings):
     VROOM_URL: str | None = None
     VROOM_TIMEOUT_SECONDS: float = 30.0
 
+    # Usage Tracking & Billing Sync
+    APP_TEAM_USAGE_ENDPOINT: str | None = None
+    APP_TEAM_HMAC_SECRET: str = ""
+    USAGE_BATCH_INTERVAL_SECONDS: int = 30
+    USAGE_BATCH_RETRY_DELAYS: list[int] = Field(default_factory=lambda: [5, 15, 45])
+    USAGE_RECONCILIATION_CRON: str = "0 2 * * *"
+    USAGE_REDIS_KEY_PREFIX: str = "usage"
+    USAGE_DLQ_KEY: str = "usage:dlq"
+
 
 @lru_cache
 def get_settings() -> Settings:

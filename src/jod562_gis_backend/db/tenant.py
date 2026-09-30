@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import Table, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
+from jod562_gis_backend.db.base import Base
 from jod562_gis_backend.models.fleet import (
     AuditLog,
     Driver,
@@ -25,8 +26,8 @@ _PROVISIONED_SCHEMAS: set[str] = set()
 _PROVISION_LOCK = asyncio.Lock()
 
 FLEET_TABLE_CLASSES = [
-    Driver,
     Vehicle,
+    Driver,
     Task,
     Trip,
     TripWaypoint,
@@ -102,11 +103,14 @@ async def _create_schema_and_tables(conn: AsyncConnection, schema_name: str) -> 
     def _sync_create_tables(sync_conn: Any) -> None:
         # Set search path on connection so tables without schema prefix resolve to this schema
         sync_conn.execute(text(f'SET search_path TO "{schema_name}", public;'))
-        for tbl in get_fleet_tables():
-            tbl.create(sync_conn, checkfirst=True)
+        Base.metadata.create_all(sync_conn, tables=get_fleet_tables(), checkfirst=True)
 
     await conn.run_sync(_sync_create_tables)
-    logger.info("Successfully provisioned schema %s with 7 fleet tables.", schema_name)
+    logger.info(
+        "Successfully provisioned schema %s with %d fleet tables.",
+        schema_name,
+        len(FLEET_TABLE_CLASSES),
+    )
 
 
 async def set_tenant_search_path(session: AsyncSession, schema_name: str) -> None:

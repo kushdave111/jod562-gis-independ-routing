@@ -9,7 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from jod562_gis_backend.api.deps import get_db_session, get_redis
 from jod562_gis_backend.core.exceptions import BadRequestError, ConflictError
 from jod562_gis_backend.db.base import Base
-from jod562_gis_backend.db.tenant import sanitize_schema_name
+from jod562_gis_backend.db.tenant import get_fleet_tables, sanitize_schema_name
 from jod562_gis_backend.main import app
 from jod562_gis_backend.models.fleet import (
     Driver,
@@ -103,6 +103,24 @@ def test_fleet_models_registered_in_metadata():
     ]
     for table_name in expected:
         assert table_name in tables, f"Table {table_name} missing from Base.metadata"
+
+
+def test_fleet_tables_dependency_order():
+    """Verify fleet tables list satisfies foreign key dependency constraints."""
+    fleet_tables = get_fleet_tables()
+    names = [t.name for t in fleet_tables]
+    # vehicles must precede drivers because drivers.current_vehicle_id references vehicles.id
+    assert names.index("vehicles") < names.index("drivers")
+    # drivers and vehicles must precede tasks
+    assert names.index("drivers") < names.index("tasks")
+    assert names.index("vehicles") < names.index("tasks")
+    # tasks, drivers, vehicles must precede trips
+    assert names.index("tasks") < names.index("trips")
+    assert names.index("drivers") < names.index("trips")
+    assert names.index("vehicles") < names.index("trips")
+    # trips must precede trip_waypoints and trip_breadcrumbs
+    assert names.index("trips") < names.index("trip_waypoints")
+    assert names.index("trips") < names.index("trip_breadcrumbs")
 
 
 # ==========================================
