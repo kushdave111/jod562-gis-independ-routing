@@ -75,12 +75,22 @@ from jod562_gis_backend.schemas.map_tiles import (
     VectorLayerSchema,
 )
 from jod562_gis_backend.schemas.places import (
+    AutocompleteResponse,
+    GeocodeCandidate,
+    GeocodeForwardResponse,
     MultilingualNameResponse,
     PincodeLookupResponse,
+    PlaceSearchNearbyRequest,
+    PlaceSearchTextRequest,
     POIResponse,
     POISearchRequest,
     ReverseGeocodeRequest,
     ReverseGeocodeResponse,
+)
+from jod562_gis_backend.schemas.roads import (
+    RoadSnapPoint,
+    RoadSnapResponse,
+    SpeedLimitResponse,
 )
 from jod562_gis_backend.schemas.routing import (
     CostOverlaySummary,
@@ -110,10 +120,12 @@ from jod562_gis_backend.schemas.routing import (
     TruckGVWClass,
     VehicleProfileType,
 )
+from jod562_gis_backend.schemas.timezone import TimezoneResponse
 
 __all__ = [
     "ApiResponse",
     "AuditLogResponse",
+    "AutocompleteResponse",
     "BBox",
     "Coordinate",
     "CostOverlaySummary",
@@ -139,6 +151,8 @@ __all__ = [
     "GeoJSONFeatureCollection",
     "GeoJSONGeometry",
     "GeoJSONLayerQuery",
+    "GeocodeCandidate",
+    "GeocodeForwardResponse",
     "GeofenceBase",
     "GeofenceCreate",
     "GeofenceResponse",
@@ -168,16 +182,21 @@ __all__ = [
     "POISearchRequest",
     "PaginationMeta",
     "PincodeLookupResponse",
+    "PlaceSearchNearbyRequest",
+    "PlaceSearchTextRequest",
     "Point",
     "Polygon",
     "ReverseGeocodeRequest",
     "ReverseGeocodeResponse",
+    "RoadSnapPoint",
+    "RoadSnapResponse",
     "RouteDirectionsRequest",
     "RouteDirectionsResponse",
     "RouteLeg",
     "RouteStep",
     "SOSAlertRequest",
     "SOSAlertResponse",
+    "SpeedLimitResponse",
     "TProps",
     "TaskBatchCreate",
     "TaskCreate",
@@ -186,6 +205,7 @@ __all__ = [
     "TaskUpdate",
     "TileCoord",
     "TileJSON",
+    "TimezoneResponse",
     "TelemetryBatchCreate",
     "TelemetryPoint",
     "TenantProvisionRequest",

@@ -2,10 +2,13 @@ from fastapi import APIRouter
 
 from jod562_gis_backend.api.v1.endpoints import (
     fleet,
+    geocode,
     internal,
     map,
     places,
+    roads,
     routing,
+    timezone,
 )
 
 api_v1_router = APIRouter()
@@ -14,6 +17,24 @@ api_v1_router.include_router(
     places.router,
     prefix="/places",
     tags=["Places"],
+)
+
+api_v1_router.include_router(
+    geocode.router,
+    prefix="/geocode",
+    tags=["Geocoding"],
+)
+
+api_v1_router.include_router(
+    roads.router,
+    prefix="/roads",
+    tags=["Roads & Snapping"],
+)
+
+api_v1_router.include_router(
+    timezone.router,
+    prefix="/timezone",
+    tags=["Timezone"],
 )
 
 api_v1_router.include_router(

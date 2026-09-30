@@ -612,11 +612,6 @@ async def test_api_directions_endpoint_osrm_car():
         assert data["data"]["engine_used"] == "osrm"
         assert data["data"]["cost_overlay"]["fuel_cost_inr"] == 107.0
 
-        # 2. Test direct alias: POST /v1/route
-        res_direct = await client.post("/v1/route", json=payload)
-        assert res_direct.status_code == 200
-        assert res_direct.json()["success"] is True
-
 
 @pytest.mark.asyncio
 async def test_api_matrix_endpoint():
@@ -743,9 +738,7 @@ async def test_api_nearest_road_endpoint_found():
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        res = await client.get(
-            "/v1/route/nearest-road?lat=28.6139&lng=77.2090&radius=50.0"
-        )
+        res = await client.get("/v1/roads/nearest?lat=28.6139&lng=77.2090&radius=50.0")
         assert res.status_code == 200
         body = res.json()
         assert body["success"] is True
@@ -762,9 +755,7 @@ async def test_api_nearest_road_endpoint_not_found():
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        res = await client.get(
-            "/v1/route/nearest-road?lat=28.6139&lng=77.2090&radius=50.0"
-        )
+        res = await client.get("/v1/roads/nearest?lat=28.6139&lng=77.2090&radius=50.0")
         assert res.status_code == 404
         body = res.json()
         assert body["success"] is False
