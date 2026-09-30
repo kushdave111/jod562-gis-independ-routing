@@ -537,6 +537,10 @@ class OptimizerJob(BaseModel):
 
 class OptimizerVehicle(BaseModel):
     id: int | str
+    profile: str = Field(
+        default="car",
+        description="Routing profile: car (OSRM), truck (Valhalla), bicycle, pedestrian",
+    )
     start: list[float] = Field(
         ...,
         min_length=2,

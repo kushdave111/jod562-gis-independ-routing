@@ -59,6 +59,32 @@ services:
         aliases:
           - gisserver
 
+  vroom:
+    image: ${VROOM_IMAGE:-ghcr.io/vroom-project/vroom-docker:latest}
+    container_name: jod562-vroom
+    restart: unless-stopped
+    ports:
+      - "8014:3000"
+    environment:
+      - VROOM_ROUTER=osrm
+      - VROOM_LOG=/conf
+    volumes:
+      - ./docker/routing/vroom:/conf
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -f http://localhost:3000/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      osrm:
+        condition: service_healthy
+      valhalla:
+        condition: service_healthy
+    networks:
+      - gis-network
+
+
 networks:
   gis-network:
     name: jod562-gis-net

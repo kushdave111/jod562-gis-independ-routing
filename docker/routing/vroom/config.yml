@@ -1,0 +1,23 @@
+cli:
+  timeout: 30000
+  max_locations: 1000
+  max_vehicles: 200
+  override: true
+routingServers:
+  osrm:
+    car:
+      host: 'jod562-osrm'
+      port: '5000'
+  valhalla:
+    auto:
+      host: 'jod562-valhalla'
+      port: '8002'
+    truck:
+      host: 'jod562-valhalla'
+      port: '8002'
+    bicycle:
+      host: 'jod562-valhalla'
+      port: '8002'
+    pedestrian:
+      host: 'jod562-valhalla'
+      port: '8002'

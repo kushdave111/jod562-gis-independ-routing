@@ -54,6 +54,9 @@ class RouteOptimizerService:
         self, request: RouteOptimizeRequest
     ) -> RouteOptimizeResponse | None:
         """Forward optimization request to external VROOM HTTP daemon."""
+        if not self.vroom_url:
+            return None
+
         vroom_payload: dict[str, Any] = {
             "vehicles": [],
             "jobs": [],
@@ -64,6 +67,7 @@ class RouteOptimizerService:
                 "id": v.id if isinstance(v.id, int) else hash(str(v.id)) % 100000,
                 "start": v.start,
                 "end": v.end or v.start,
+                "profile": getattr(v, "profile", "car") or "car",
             }
             if v.capacity:
                 v_dict["capacity"] = v.capacity
