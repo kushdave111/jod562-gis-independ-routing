@@ -1,21 +1,19 @@
 import logging
 from typing import Annotated
 
-import orjson
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, Field
-from redis.exceptions import RedisError
-from sqlalchemy import select
 
 from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
-from jod562_gis_backend.auth.api_key import ApiKeyContext
 from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exceptions import (
+    BadRequestError,
     InsufficientPermissionsError,
 )
 from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.db.tenant import ensure_org_schema
-from jod562_gis_backend.models.api_key import ApiKey
+from jod562_gis_backend.services.key_replicator import replicate_key_data
+from jod562_gis_backend.services.map_tiles import MapTileServiceDep
 
 logger = logging.getLogger(__name__)
 
@@ -63,79 +61,90 @@ async def sync_api_key(
 
     Called by the Application Backend upon key creation, quota adjustment, or revocation.
     """
+    result = await replicate_key_data(
+        db,
+        redis,
+        payload.model_dump(),
+        ensure_schema_fn=ensure_org_schema,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(result, request_id=request_id).model_dump()
 
-    # 1. Upsert into PostgreSQL api_keys table
-    stmt = select(ApiKey).where(ApiKey.key_hash == payload.key_hash)
-    result = await db.execute(stmt)
-    record = result.scalar_one_or_none()
 
-    attrs = payload.model_dump(exclude={"provision_schema"})
-    if record is None:
-        record = ApiKey(**attrs)
-        db.add(record)
-    else:
-        for k, v in attrs.items():
-            setattr(record, k, v)
+class TilePurgeRequest(BaseModel):
+    purge_all: bool = Field(
+        default=False, description="Flush all vector tile cache keys"
+    )
+    layer: str | None = Field(
+        default=None, description="Flush specific layer (e.g. roads, all)"
+    )
+    z: int | None = Field(default=None, ge=0, le=22, description="Tile zoom level")
+    x: int | None = Field(default=None, ge=0, description="Tile X coordinate")
+    y: int | None = Field(default=None, ge=0, description="Tile Y coordinate")
+    bbox: list[float] | None = Field(
+        default=None,
+        description="Bounding box [min_lng, min_lat, max_lng, max_lat] to purge",
+    )
+    min_zoom: int = Field(default=0, ge=0, le=22)
+    max_zoom: int = Field(default=16, ge=0, le=22)
 
-    await db.commit()
-    try:
-        await db.refresh(record)
-    except Exception as e:  # noqa: BLE001
-        logger.debug("Database refresh skipped: %s", e)
 
-    # 2. Synchronize Redis cache (zero-delay replication / instant invalidation)
-    redis_key = f"apikey:{payload.key_hash}"
-    try:
-        if payload.is_revoked:
-            await redis.delete(redis_key, f"api_key:{payload.key_hash}")
-            logger.info(
-                "Evicted revoked API key hash %s from Redis", payload.key_hash[:12]
+@router.post(
+    "/tiles/purge",
+    summary="Purge vector tile cache from Redis",
+    dependencies=[Depends(verify_internal_secret)],
+)
+async def purge_tile_cache(
+    request: Request,
+    payload: TilePurgeRequest,
+    tile_service: MapTileServiceDep,
+) -> dict:
+    """Purge cached vector tiles from Redis by layer, single tile, bounding box, or global flush."""
+    bbox_tuple: tuple[float, float, float, float] | None = None
+    if payload.bbox:
+        if len(payload.bbox) != 4:
+            raise BadRequestError(
+                "bbox must contain exactly 4 coordinates: [min_lng, min_lat, max_lng, max_lat]"
             )
-        else:
-            ctx = ApiKeyContext(
-                key_id=str(record.id),
-                org_id=record.org_id,
-                tenant_id=record.tenant_id,
-                is_revoked=record.is_revoked,
-                monthly_quota=record.monthly_quota,
-                monthly_usage=record.monthly_usage,
-            )
-            await redis.set(redis_key, orjson.dumps(ctx.model_dump()), ex=86400)
-            logger.info("Cached active API key hash %s in Redis", payload.key_hash[:12])
-    except RedisError as e:
-        logger.warning(
-            "Redis sync error for API key hash %s: %s", payload.key_hash[:12], e
+        bbox_tuple = (
+            payload.bbox[0],
+            payload.bbox[1],
+            payload.bbox[2],
+            payload.bbox[3],
         )
 
-    # 3. Best-effort proactive schema & fleet table provisioning
-    schema_name: str | None = None
-    schema_provisioned: bool = False
-    if not payload.is_revoked and payload.provision_schema and payload.org_id:
-        try:
-            schema_name = await ensure_org_schema(db, payload.org_id)
-            schema_provisioned = True
-            logger.info(
-                "Proactively provisioned schema '%s' for org %s",
-                schema_name,
-                payload.org_id,
-            )
-        except Exception as e:  # noqa: BLE001
-            logger.warning(
-                "Failed to auto-provision schema for org %s: %s", payload.org_id, e
-            )
-
+    purged_count = await tile_service.purge_tile_cache(
+        purge_all=payload.purge_all,
+        layer=payload.layer,
+        z=payload.z,
+        x=payload.x,
+        y=payload.y,
+        bbox=bbox_tuple,
+        min_zoom=payload.min_zoom,
+        max_zoom=payload.max_zoom,
+    )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
         {
-            "status": "synced",
-            "key_id": str(record.id),
-            "key_hash": record.key_hash,
-            "org_id": record.org_id,
-            "tenant_id": record.tenant_id,
-            "is_revoked": record.is_revoked,
-            "monthly_quota": record.monthly_quota,
-            "schema_name": schema_name,
-            "schema_provisioned": schema_provisioned,
+            "status": "purged",
+            "purged_keys_count": purged_count,
+            "purge_all": payload.purge_all,
+            "layer": payload.layer,
         },
         request_id=request_id,
     ).model_dump()
+
+
+@router.get(
+    "/tiles/inspect",
+    summary="Inspect vector tile cache status and memory usage",
+    dependencies=[Depends(verify_internal_secret)],
+)
+async def inspect_tile_cache(
+    request: Request,
+    tile_service: MapTileServiceDep,
+) -> dict:
+    """Retrieve diagnostic information and key counts for the Redis vector tile cache."""
+    stats = await tile_service.inspect_tile_cache()
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(stats, request_id=request_id).model_dump()

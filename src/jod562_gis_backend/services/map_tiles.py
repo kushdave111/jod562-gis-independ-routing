@@ -16,6 +16,7 @@ from jod562_gis_backend.schemas.map_tiles import (
     VectorLayerSchema,
 )
 from jod562_gis_backend.services.base import BaseGISService
+from jod562_gis_backend.services.map_styles import get_mapbox_style
 
 logger = logging.getLogger(__name__)
 
@@ -328,345 +329,219 @@ class MapTileService(BaseGISService):
         )
 
     def get_style_json(
-        self, base_url: str, api_key: str | None = None
+        self,
+        base_url: str,
+        api_key: str | None = None,
+        style_id: str = "light",
     ) -> dict[str, Any]:
         clean_base = base_url.rstrip("/")
         tile_url = f"{clean_base}/{{z}}/{{x}}/{{y}}.pbf"
         if api_key:
             tile_url = f"{tile_url}?api_key={api_key}"
 
+        return get_mapbox_style(
+            style_id=style_id,
+            clean_base=clean_base,
+            tile_url=tile_url,
+        )
+
+    async def purge_tile_cache(
+        self,
+        purge_all: bool = False,
+        layer: str | None = None,
+        z: int | None = None,
+        x: int | None = None,
+        y: int | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        min_zoom: int = 0,
+        max_zoom: int = 16,
+    ) -> int:
+        """Purge cached vector tiles from Redis by layer, coordinate, bbox, or global flush."""
+        if not self.redis:
+            return 0
+
+        keys_to_delete: set[str] = set()
+
+        if purge_all:
+            cursor = 0
+            while True:
+                cursor, keys = await self.redis.scan(
+                    cursor=cursor, match="map:tile:*", count=500
+                )
+                for k in keys:
+                    keys_to_delete.add(k.decode("utf-8") if isinstance(k, bytes) else k)
+                if cursor == 0:
+                    break
+        elif bbox is not None:
+            min_lng, min_lat, max_lng, max_lat = bbox
+            for zoom in range(max(0, min_zoom), min(23, max_zoom + 1)):
+                min_x, max_y_t = self._lng_lat_to_tile(min_lng, max_lat, zoom)
+                max_x, min_y_t = self._lng_lat_to_tile(max_lng, min_lat, zoom)
+                for tx in range(min(min_x, max_x), max(min_x, max_x) + 1):
+                    for ty in range(min(min_y_t, max_y_t), max(min_y_t, max_y_t) + 1):
+                        cursor = 0
+                        target_pattern = f"map:tile:{layer or '*'}:{zoom}:{tx}:{ty}*"
+                        while True:
+                            cursor, keys = await self.redis.scan(
+                                cursor=cursor, match=target_pattern, count=100
+                            )
+                            for k in keys:
+                                keys_to_delete.add(
+                                    k.decode("utf-8") if isinstance(k, bytes) else k
+                                )
+                            if cursor == 0:
+                                break
+        elif z is not None and x is not None and y is not None:
+            target_pattern = f"map:tile:{layer or '*'}:{z}:{x}:{y}*"
+            cursor = 0
+            while True:
+                cursor, keys = await self.redis.scan(
+                    cursor=cursor, match=target_pattern, count=100
+                )
+                for k in keys:
+                    keys_to_delete.add(k.decode("utf-8") if isinstance(k, bytes) else k)
+                if cursor == 0:
+                    break
+        elif layer:
+            cursor = 0
+            while True:
+                cursor, keys = await self.redis.scan(
+                    cursor=cursor, match=f"map:tile:{layer}:*", count=500
+                )
+                for k in keys:
+                    keys_to_delete.add(k.decode("utf-8") if isinstance(k, bytes) else k)
+                if cursor == 0:
+                    break
+
+        if keys_to_delete:
+            key_list = list(keys_to_delete)
+            for i in range(0, len(key_list), 500):
+                chunk = key_list[i : i + 500]
+                await self.redis.delete(*chunk)
+
+        return len(keys_to_delete)
+
+    async def inspect_tile_cache(self) -> dict[str, Any]:
+        """Return cache health, key count, and memory statistics for map tiles."""
+        if not self.redis:
+            return {"status": "redis_unavailable", "total_cached_tiles": 0}
+
+        total_keys = 0
+        cursor = 0
+        while True:
+            cursor, keys = await self.redis.scan(
+                cursor=cursor, match="map:tile:*", count=1000
+            )
+            total_keys += len(keys)
+            if cursor == 0:
+                break
+
+        info: dict[str, Any] = {}
+        try:
+            info = await self.redis.info(section="memory")
+        except Exception as e:
+            logger.debug("Failed to retrieve redis memory section: %s", e)
+
+        used_memory_human = info.get("used_memory_human", "unknown")
+        used_memory_bytes = info.get("used_memory", 0)
+
         return {
-            "version": 8,
-            "name": "JOD562 Basemap",
-            "metadata": {
-                "description": "Consolidated vector map style for JOD562 GIS Platform",
-            },
-            "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
-            "sources": {
-                "jod562": {
-                    "type": "vector",
-                    "tiles": [tile_url],
-                    "minzoom": 0,
-                    "maxzoom": 20,
-                }
-            },
-            "layers": [
-                {
-                    "id": "background",
-                    "type": "background",
-                    "paint": {"background-color": "#f8f9fa"},
-                },
-                {
-                    "id": "lulc",
-                    "type": "fill",
-                    "source": "jod562",
-                    "source-layer": "lulc",
-                    "minzoom": 6,
-                    "maxzoom": 20,
-                    "paint": {
-                        "fill-color": "#d8f3dc",
-                        "fill-opacity": 0.6,
-                    },
-                },
-                {
-                    "id": "transport_areas",
-                    "type": "fill",
-                    "source": "jod562",
-                    "source-layer": "transport_areas",
-                    "minzoom": 8,
-                    "maxzoom": 20,
-                    "paint": {
-                        "fill-color": "#ffe8d6",
-                        "fill-outline-color": "#cb997e",
-                        "fill-opacity": 0.7,
-                    },
-                },
-                {
-                    "id": "waterbodies",
-                    "type": "fill",
-                    "source": "jod562",
-                    "source-layer": "waterbody_polygon",
-                    "minzoom": 6,
-                    "maxzoom": 20,
-                    "paint": {
-                        "fill-color": "#bde0fe",
-                        "fill-outline-color": "#0077b6",
-                        "fill-opacity": 0.8,
-                    },
-                },
-                {
-                    "id": "waterways",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "waterbody_line",
-                    "minzoom": 7,
-                    "maxzoom": 20,
-                    "paint": {
-                        "line-color": "#0077b6",
-                        "line-width": 1.5,
-                    },
-                },
-                {
-                    "id": "states-fill",
-                    "type": "fill",
-                    "source": "jod562",
-                    "source-layer": "state_boundary",
-                    "minzoom": 0,
-                    "maxzoom": 14,
-                    "paint": {
-                        "fill-color": "#ffffff",
-                        "fill-opacity": 0.2,
-                    },
-                },
-                {
-                    "id": "districts-border",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "district_boundary",
-                    "minzoom": 4,
-                    "maxzoom": 16,
-                    "paint": {
-                        "line-color": "#6c757d",
-                        "line-width": 0.8,
-                        "line-dasharray": [3, 2],
-                    },
-                },
-                {
-                    "id": "states-border",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "state_boundary",
-                    "minzoom": 0,
-                    "maxzoom": 14,
-                    "paint": {
-                        "line-color": "#1d3557",
-                        "line-width": 1.5,
-                    },
-                },
-                {
-                    "id": "railways",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "rail_networks",
-                    "minzoom": 6,
-                    "maxzoom": 20,
-                    "paint": {
-                        "line-color": "#475569",
-                        "line-width": 1.2,
-                    },
-                },
-                {
-                    "id": "roads-local",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "road_networks",
-                    "minzoom": 12,
-                    "maxzoom": 22,
-                    "paint": {
-                        "line-color": "#cbd5e1",
-                        "line-width": [
-                            "interpolate",
-                            ["linear"],
-                            ["zoom"],
-                            12,
-                            0.8,
-                            16,
-                            2.5,
-                        ],
-                        "line-opacity": 0.85,
-                    },
-                },
-                {
-                    "id": "roads-secondary",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "road_networks",
-                    "minzoom": 10,
-                    "maxzoom": 22,
-                    "paint": {
-                        "line-color": "#94a3b8",
-                        "line-width": [
-                            "interpolate",
-                            ["linear"],
-                            ["zoom"],
-                            10,
-                            1.2,
-                            16,
-                            4.0,
-                        ],
-                    },
-                },
-                {
-                    "id": "roads-expressway-casing",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "road_networks",
-                    "minzoom": 7,
-                    "maxzoom": 22,
-                    "paint": {
-                        "line-color": "#ea580c",
-                        "line-width": [
-                            "interpolate",
-                            ["linear"],
-                            ["zoom"],
-                            7,
-                            1.8,
-                            12,
-                            4.2,
-                            16,
-                            6.5,
-                        ],
-                    },
-                },
-                {
-                    "id": "roads-expressway-core",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "road_networks",
-                    "minzoom": 7,
-                    "maxzoom": 22,
-                    "paint": {
-                        "line-color": "#f97316",
-                        "line-width": [
-                            "interpolate",
-                            ["linear"],
-                            ["zoom"],
-                            7,
-                            1.0,
-                            12,
-                            2.8,
-                            16,
-                            4.8,
-                        ],
-                    },
-                },
-                {
-                    "id": "roads-label",
-                    "type": "symbol",
-                    "source": "jod562",
-                    "source-layer": "road_networks",
-                    "minzoom": 12,
-                    "maxzoom": 22,
-                    "layout": {
-                        "symbol-placement": "line",
-                        "text-field": [
-                            "coalesce",
-                            ["get", "road_name"],
-                            ["get", "ref"],
-                            "",
-                        ],
-                        "text-font": ["Open Sans Regular"],
-                        "text-size": 10,
-                    },
-                    "paint": {
-                        "text-color": "#334155",
-                        "text-halo-color": "#ffffff",
-                        "text-halo-width": 1.5,
-                    },
-                },
-                {
-                    "id": "states-label",
-                    "type": "symbol",
-                    "source": "jod562",
-                    "source-layer": "state_boundary",
-                    "minzoom": 3,
-                    "maxzoom": 7,
-                    "layout": {
-                        "text-field": [
-                            "coalesce",
-                            ["get", "state"],
-                            ["get", "state_name"],
-                            "",
-                        ],
-                        "text-font": ["Open Sans Bold"],
-                        "text-size": 12,
-                        "text-transform": "uppercase",
-                        "text-letter-spacing": 0.1,
-                    },
-                    "paint": {
-                        "text-color": "#1d3557",
-                        "text-halo-color": "#ffffff",
-                        "text-halo-width": 1.5,
-                    },
-                },
-                {
-                    "id": "districts-label",
-                    "type": "symbol",
-                    "source": "jod562",
-                    "source-layer": "district_boundary",
-                    "minzoom": 7,
-                    "maxzoom": 12,
-                    "layout": {
-                        "text-field": [
-                            "coalesce",
-                            ["get", "district"],
-                            ["get", "district_name"],
-                            "",
-                        ],
-                        "text-font": ["Open Sans Regular"],
-                        "text-size": 11,
-                    },
-                    "paint": {
-                        "text-color": "#495057",
-                        "text-halo-color": "#ffffff",
-                        "text-halo-width": 1.2,
-                    },
-                },
-                {
-                    "id": "waterbodies-label",
-                    "type": "symbol",
-                    "source": "jod562",
-                    "source-layer": "waterbody_polygon",
-                    "minzoom": 8,
-                    "maxzoom": 20,
-                    "layout": {
-                        "text-field": "{name}",
-                        "text-font": ["Open Sans Italic"],
-                        "text-size": 11,
-                    },
-                    "paint": {
-                        "text-color": "#0077b6",
-                        "text-halo-color": "#ffffff",
-                        "text-halo-width": 1.2,
-                    },
-                },
-                {
-                    "id": "watermark-lines",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "watermark",
-                    "minzoom": 0,
-                    "maxzoom": 22,
-                    "paint": {
-                        "line-color": "#dc2626",
-                        "line-width": 1.5,
-                        "line-dasharray": [4, 4],
-                        "line-opacity": 0.4,
-                    },
-                },
-                {
-                    "id": "watermark-labels",
-                    "type": "symbol",
-                    "source": "jod562",
-                    "source-layer": "watermark",
-                    "minzoom": 0,
-                    "maxzoom": 22,
-                    "layout": {
-                        "text-field": "{text}",
-                        "text-font": ["Open Sans Bold"],
-                        "text-size": 14,
-                        "text-transform": "uppercase",
-                        "text-rotate": -35,
-                        "text-keep-upright": False,
-                    },
-                    "paint": {
-                        "text-color": "#dc2626",
-                        "text-opacity": 0.65,
-                        "text-halo-color": "#ffffff",
-                        "text-halo-width": 1.0,
-                    },
-                },
-            ],
+            "status": "online",
+            "cache_prefix": "map:tile:*",
+            "total_cached_tiles": total_keys,
+            "redis_used_memory": used_memory_human,
+            "redis_used_memory_bytes": used_memory_bytes,
+        }
+
+    @staticmethod
+    def _lng_lat_to_tile(lng: float, lat: float, zoom: int) -> tuple[int, int]:
+        import math
+
+        lat_rad = math.radians(lat)
+        n = 1 << zoom
+        x = int((lng + 180.0) / 360.0 * n)
+        # Clamp latitude within standard Mercator limits (-85.0511 to 85.0511)
+        lat_rad = max(-1.4844, min(1.4844, lat_rad))
+        y = int((1.0 - math.asinh(math.tan(lat_rad)) / math.pi) / 2.0 * n)
+        return max(0, min(n - 1, x)), max(0, min(n - 1, y))
+
+    def estimate_offline_pack(
+        self,
+        base_url: str,
+        bbox: tuple[float, float, float, float],
+        min_zoom: int = 0,
+        max_zoom: int = 14,
+        style_id: str = "light",
+        name: str = "offline_pack",
+        include_tile_list: bool = False,
+    ) -> dict[str, Any]:
+        """Calculate tile count, estimated pack size in MB, and URLs for offline caching.
+
+        Enforces the TIL-4 platform limit of 500 MB per pack.
+        """
+        min_lng, min_lat, max_lng, max_lat = bbox
+        if min_lng > max_lng or min_lat > max_lat:
+            raise ValueError(
+                "Invalid bounding box: min coordinates must not exceed max coordinates"
+            )
+
+        if min_zoom > max_zoom:
+            raise ValueError(
+                f"min_zoom ({min_zoom}) cannot be greater than max_zoom ({max_zoom})"
+            )
+
+        total_tiles = 0
+        zoom_breakdown: dict[int, int] = {}
+        tile_list: list[dict[str, Any]] = []
+
+        clean_base = base_url.rstrip("/")
+
+        for z in range(min_zoom, max_zoom + 1):
+            x1, y1 = self._lng_lat_to_tile(min_lng, max_lat, z)
+            x2, y2 = self._lng_lat_to_tile(max_lng, min_lat, z)
+
+            x_min, x_max = min(x1, x2), max(x1, x2)
+            y_min, y_max = min(y1, y2), max(y1, y2)
+
+            count_z = (x_max - x_min + 1) * (y_max - y_min + 1)
+            zoom_breakdown[z] = count_z
+            total_tiles += count_z
+
+            if include_tile_list and total_tiles <= 2500:
+                for x in range(x_min, x_max + 1):
+                    for y in range(y_min, y_max + 1):
+                        tile_list.append(
+                            {
+                                "z": z,
+                                "x": x,
+                                "y": y,
+                                "url": f"{clean_base}/{z}/{x}/{y}.pbf",
+                            }
+                        )
+
+        # Average MVT tile size ~25 KB
+        estimated_bytes = total_tiles * 25600
+        estimated_mb = round(estimated_bytes / (1024 * 1024), 2)
+        max_size_mb = 500.0
+        exceeds_limit = estimated_mb > max_size_mb
+
+        return {
+            "name": name,
+            "bbox": [min_lng, min_lat, max_lng, max_lat],
+            "min_zoom": min_zoom,
+            "max_zoom": max_zoom,
+            "style_id": style_id,
+            "total_tile_count": total_tiles,
+            "zoom_breakdown": zoom_breakdown,
+            "estimated_size_mb": estimated_mb,
+            "max_pack_size_mb": max_size_mb,
+            "exceeds_limit": exceeds_limit,
+            "style_url": f"{clean_base}/styles/{style_id}.json",
+            "tile_url_template": f"{clean_base}/{{z}}/{{x}}/{{y}}.pbf",
+            "glyphs_url_template": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
+            "tile_list": tile_list
+            if (include_tile_list and total_tiles <= 2500)
+            else None,
         }
 
 

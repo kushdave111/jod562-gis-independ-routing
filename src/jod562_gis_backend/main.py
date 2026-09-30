@@ -30,6 +30,10 @@ from jod562_gis_backend.core.scheduler import start_scheduler, stop_scheduler
 from jod562_gis_backend.db.redis import close_redis, get_redis_client
 from jod562_gis_backend.db.session import AsyncSessionLocal, engine
 from jod562_gis_backend.db.tenant import sync_all_org_schemas
+from jod562_gis_backend.services.key_replicator import (
+    start_key_replication_worker,
+    stop_key_replication_worker,
+)
 from jod562_gis_backend.services.map_tiles import close_martin_http_client
 from jod562_gis_backend.services.preview import render_map_preview_html
 
@@ -45,6 +49,7 @@ LoggingManager.configure(
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     redis = get_redis_client()
     start_scheduler(redis, AsyncSessionLocal)
+    start_key_replication_worker(redis, AsyncSessionLocal)
     try:
         synced = await sync_all_org_schemas(engine)
         if synced:
@@ -56,6 +61,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     except Exception as exc:
         logger.warning("Startup tenant schema auto-sync encountered an issue: %s", exc)
     yield
+    await stop_key_replication_worker()
     stop_scheduler()
     await close_martin_http_client()
     await close_redis()

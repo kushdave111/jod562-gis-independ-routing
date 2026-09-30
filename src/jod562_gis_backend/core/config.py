@@ -121,6 +121,14 @@ class Settings(BaseSettings):
     USAGE_REDIS_KEY_PREFIX: str = "usage"
     USAGE_DLQ_KEY: str = "usage:dlq"
 
+    # Redis Stream Key Replication Worker
+    KEY_REPLICATION_STREAM_ENABLED: bool = True
+    KEY_REPLICATION_STREAM_NAME: str = "events:api_keys"
+    KEY_REPLICATION_CONSUMER_GROUP: str = "gis-key-replicator"
+    KEY_REPLICATION_CONSUMER_NAME: str = "gis-worker-1"
+    KEY_REPLICATION_BATCH_SIZE: int = 50
+    KEY_REPLICATION_BLOCK_MS: int = 2000
+
 
 @lru_cache
 def get_settings() -> Settings:
