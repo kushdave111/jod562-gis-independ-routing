@@ -8,6 +8,7 @@ from jod562_gis_backend.api.v1.endpoints import (
     places,
     roads,
     routing,
+    static_map,
     timezone,
 )
 
@@ -41,6 +42,12 @@ api_v1_router.include_router(
     map.router,
     prefix="/tiles",
     tags=["Tiles & Vector Maps"],
+)
+
+api_v1_router.include_router(
+    static_map.router,
+    prefix="/static-map",
+    tags=["Static Maps"],
 )
 
 api_v1_router.include_router(

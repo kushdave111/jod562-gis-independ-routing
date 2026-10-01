@@ -18,21 +18,26 @@ This document tracks endpoints and capabilities from the Google Maps Platform & 
 
 ---
 
-## 2. Static Map API
+## 2. Static Map API (✅ Implemented)
 
-- **Proposed Endpoint**: `GET /v1/static-map`
-- **Description**: Server-side raster image generation returning PNG/JPEG map snapshots.
+- **Endpoint**: `GET /v1/static-map`
+- **Description**: Server-side raster image generation returning PNG/JPEG/WEBP map snapshots with markers, polylines, auto-framing, and Redis buffer caching.
 - **Query Parameters**:
-  - `center`: `lat,lng` center coordinate.
-  - `zoom`: Zoom level (0–20).
+  - `center`: `lat,lng` center coordinate (optional; auto-frames if omitted with markers/path).
+  - `zoom`: Zoom level (0–20; auto-calculated if omitted).
   - `size`: Image dimensions, e.g. `600x400` (max 2048x2048).
-  - `scale`: Resolution scale (1x, 2x for Retina).
-  - `format`: `png`, `jpg`, `webp`.
-  - `markers`: Pinned marker locations and custom icons.
-  - `path`: Encoded polyline or coordinate series overlaid on the map.
-- **Dependencies & Prerequisites**:
-  - Headless MapLibre GL Native renderer, Puppeteer/Playwright headless snapshotting, or Python Cairo/Pillow vector tile rasterizer.
-  - Redis image buffer caching with ETags.
+  - `scale`: Resolution scale (1x standard, 2x for Retina).
+  - `format`: `png`, `jpg`, `jpeg`, `webp`.
+  - `style`: `light`, `dark`, `satellite-hybrid`, `topo`.
+  - `markers`: Pinned marker locations with color, size, and label support (`color:red|label:A|lat,lng`).
+  - `path`: Polyline or coordinate series overlaid on the map with custom weight, color, and fill (`color:blue|weight:5|lat,lng|lat,lng` or `enc:...`).
+- **Features Implemented**:
+  - Web Mercator EPSG:3857 projection calculations.
+  - Pillow rasterizer with 4 cartographic themes and subtle background grid.
+  - PostGIS road network and spatial feature overlays within viewport bounding box.
+  - Antialiased route polylines and teardrop marker pins with drop shadows.
+  - Redis image buffer caching with ETags and HTTP 304 Not Modified support.
+  - Attribution watermark: "© JOD562 / Easy-Cater GIS".
 
 ---
 
