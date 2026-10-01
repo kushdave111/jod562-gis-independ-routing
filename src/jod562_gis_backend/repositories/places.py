@@ -156,10 +156,10 @@ class PlacesRepository(BaseRepository):
             location=location,
             street=road_name,
             locality=place.text if place else None,
-            sub_district=poi.sub_district if poi else None,
-            district=poi.district if poi else None,
-            state=poi.state if poi else (place.state_code if place else None),
-            pincode=poi.pincode if poi else None,
+            sub_district=None,
+            district=None,
+            state=place.state_code if place else None,
+            pincode=None,
             country="India",
             formatted_address=formatted_address,
         )
@@ -195,9 +195,8 @@ class PlacesRepository(BaseRepository):
         candidates = [
             GeocodeCandidate(
                 id=f"poi_{p.id}",
-                name=p.place_name,
-                formatted_address=p.formatted_address
-                or f"{p.place_name}, {p.district or ''}, India",
+                name=p.place_name or "",
+                formatted_address=p.full_address or f"{p.place_name or ''}, India",
                 category=p.category_group,
                 place_type=p.place_type,
                 location=Coordinate(lat=p.latitude or 0.0, lng=p.longitude or 0.0),

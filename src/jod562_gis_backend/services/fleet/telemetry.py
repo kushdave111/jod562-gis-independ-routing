@@ -2,7 +2,7 @@ import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import orjson
 from redis.asyncio import Redis
@@ -235,7 +235,7 @@ async def ingest_telemetry_batch(
         await redis.geoadd(geo_key, (latest.longitude, latest.latitude, str(driver_id)))
 
         # 2. Update Position Hash
-        await redis.hset(pos_key, mapping=pos_data)
+        await redis.hset(pos_key, mapping=cast(dict[Any, Any], pos_data))
 
         # 3. Publish to Pub/Sub for WebSocket fan-out
         event_payload = {
@@ -328,9 +328,9 @@ async def ingest_telemetry_batch(
                         action="waypoint.arrived",
                         entity_type="trip_waypoint",
                         entity_id=str(next_wp.id),
-                        actor_id=driver_id,
+                        actor_id=str(driver_id),
                         actor_role="driver",
-                        changes_json={
+                        details={
                             "trip_id": str(active_trip.id),
                             "sequence_order": next_wp.sequence_order,
                             "waypoint_type": next_wp.waypoint_type,

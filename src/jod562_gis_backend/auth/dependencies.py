@@ -92,6 +92,7 @@ CurrentPrincipal = Annotated[AuthPrincipal, Depends(get_current_principal)]
 
 
 async def get_optional_principal(
+    request: Request,
     redis: RedisDep,
     db: DbSessionDep,
     response: Response,
@@ -104,6 +105,7 @@ async def get_optional_principal(
         return None
     try:
         return await get_current_principal(
+            request=request,
             redis=redis,
             db=db,
             response=response,

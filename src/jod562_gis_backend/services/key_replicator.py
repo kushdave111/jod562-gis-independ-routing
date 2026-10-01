@@ -56,9 +56,7 @@ async def replicate_key_data(
             monthly_usage=monthly_usage,
             is_revoked=is_revoked,
         )
-        add_ret = db.add(record)
-        if asyncio.iscoroutine(add_ret):
-            await add_ret
+        db.add(record)
     else:
         record.org_id = org_id
         record.org_name = org_name
@@ -162,13 +160,25 @@ async def _key_replication_worker_loop(
                 block=settings.KEY_REPLICATION_BLOCK_MS,
             )
 
-            if not response:
+            if not response or not isinstance(response, list):
                 await asyncio.sleep(0.1)
                 continue
 
             for stream_entry in response:
-                _, messages = stream_entry
-                for msg_id, fields in messages:
+                if (
+                    not isinstance(stream_entry, (list, tuple))
+                    or len(stream_entry) != 2
+                ):
+                    continue
+                _stream_key, messages = stream_entry
+                if not isinstance(messages, list):
+                    continue
+                for msg in messages:
+                    if not isinstance(msg, (list, tuple)) or len(msg) != 2:
+                        continue
+                    msg_id, fields = msg
+                    if not isinstance(fields, dict):
+                        continue
                     # Normalize fields from bytes to str
                     msg_data: dict[str, Any] = {}
                     for k, v in fields.items():

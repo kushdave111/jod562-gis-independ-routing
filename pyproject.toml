@@ -47,9 +47,10 @@ python_version = "3.14"
 strict = false
 warn_return_any = true
 warn_unused_configs = true
+plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["asyncpg.*", "shapely.*"]
+module = ["asyncpg.*", "shapely.*", "apscheduler.*", "geoalchemy2.*"]
 ignore_missing_imports = true
 
 [tool.ruff]

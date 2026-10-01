@@ -298,6 +298,40 @@ async def test_vector_mvt_tile_authenticated_mvt_extension():
 
 
 @pytest.mark.asyncio
+async def test_get_optional_principal_direct():
+    from starlette.requests import Request
+    from starlette.responses import Response
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/v1/tiles/4/11/7.pbf",
+        "headers": [],
+        "query_string": b"api_key=jod_test_key_1",
+    }
+    req = Request(scope)
+    resp = Response()
+    fake_redis = AsyncMock()
+    fake_redis.get.return_value = None
+    mock_db = AsyncMock()
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = None
+    mock_db.execute.return_value = mock_result
+
+    principal = await get_optional_principal(
+        request=req,
+        redis=fake_redis,
+        db=mock_db,
+        response=resp,
+        api_key="jod_test_key_1",
+    )
+    assert principal is not None
+    assert principal.api_key is not None
+    assert principal.api_key.key_id == "dev_api_key"
+    assert req.state.api_key_ctx == principal.api_key
+
+
+@pytest.mark.asyncio
 async def test_tiles_all_mount_prefixes():
     mock_service = AsyncMock()
     mock_service.get_tile.return_value = (

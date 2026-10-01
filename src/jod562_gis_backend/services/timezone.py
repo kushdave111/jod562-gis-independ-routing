@@ -103,10 +103,10 @@ class TimezoneService:
         )
         local_dt = target_dt.astimezone(tz)
 
-        total_offset = (
-            int(local_dt.utcoffset().total_seconds()) if local_dt.utcoffset() else 0
-        )
-        dst = int(local_dt.dst().total_seconds()) if local_dt.dst() else 0
+        offset_td = local_dt.utcoffset()
+        total_offset = int(offset_td.total_seconds()) if offset_td is not None else 0
+        dst_td = local_dt.dst()
+        dst = int(dst_td.total_seconds()) if dst_td is not None else 0
         raw_offset = total_offset - dst
         tz_name = local_dt.tzname() or tz_id
 

@@ -244,8 +244,8 @@ async def flush_usage_batch(
             return
 
     # 4. Outbound POST to App Team endpoint
-    endpoint = settings.APP_TEAM_USAGE_ENDPOINT
-    if endpoint:
+    app_team_endpoint = settings.APP_TEAM_USAGE_ENDPOINT
+    if app_team_endpoint:
         payload = {
             "batch_id": batch_id,
             "window_start": window_start.isoformat(),
@@ -264,7 +264,7 @@ async def flush_usage_batch(
         }
         await post_to_app_team(
             batch_payload=payload,
-            endpoint=endpoint,
+            endpoint=app_team_endpoint,
             secret=settings.APP_TEAM_HMAC_SECRET,
             retry_delays=settings.USAGE_BATCH_RETRY_DELAYS,
             redis=redis,

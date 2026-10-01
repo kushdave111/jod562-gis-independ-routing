@@ -927,7 +927,375 @@ def render_map_preview_html() -> str:
       70% { box-shadow: 0 0 0 14px rgba(2, 132, 199, 0); }
       100% { box-shadow: 0 0 0 0 rgba(2, 132, 199, 0); }
     }
+
+    /* ========================================================
+       Google Maps Turn-by-Turn Real-Time Navigation Styles
+       ======================================================== */
+    #nav-overlay {
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      pointer-events: none;
+      z-index: 50;
+      overflow: hidden;
+    }
+
+    #nav-top-banner {
+      pointer-events: auto;
+      position: absolute;
+      top: 62px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(92vw, 490px);
+      background: linear-gradient(135deg, #065f46 0%, #047857 100%);
+      color: #ffffff;
+      border-radius: 18px;
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.15);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .nav-banner-main {
+      padding: 12px 18px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .nav-large-icon {
+      width: 46px;
+      height: 46px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.18);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      color: #ffffff;
+    }
+
+    .nav-large-icon svg {
+      width: 28px;
+      height: 28px;
+    }
+
+    .nav-instruction-col {
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .nav-dist-text {
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .nav-road-text {
+      font-size: 14px;
+      font-weight: 600;
+      opacity: 0.95;
+      margin-top: 3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 290px;
+    }
+
+    .nav-banner-sub {
+      background: rgba(0, 0, 0, 0.24);
+      padding: 7px 18px;
+      font-size: 12px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .nav-circle-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.2);
+      border: none;
+      color: #ffffff;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      margin-left: auto;
+      transition: background 0.15s;
+    }
+
+    .nav-circle-btn:hover {
+      background: rgba(255, 255, 255, 0.35);
+    }
+
+    #nav-alert-card {
+      pointer-events: auto;
+      position: absolute;
+      top: 170px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(90vw, 440px);
+      background: #7c2d12;
+      color: #ffedd5;
+      border: 1px solid #ea580c;
+      border-radius: 14px;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+      z-index: 60;
+      animation: alert-pop 0.3s ease;
+    }
+
+    @keyframes alert-pop {
+      from { opacity: 0; transform: translate(-50%, -10px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
+    }
+
+    .nav-alert-close {
+      background: transparent;
+      border: none;
+      color: #ffedd5;
+      font-size: 16px;
+      cursor: pointer;
+      padding: 4px;
+      border-radius: 4px;
+      line-height: 1;
+    }
+
+    #nav-reroute-toast {
+      pointer-events: auto;
+      position: absolute;
+      top: 170px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #92400e;
+      color: #fef3c7;
+      border: 1px solid #f59e0b;
+      border-radius: 30px;
+      padding: 8px 20px;
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+      z-index: 60;
+    }
+
+    #nav-bottom-dock {
+      pointer-events: auto;
+      position: absolute;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(94vw, 590px);
+      background: var(--nav-bg);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border-strong);
+      border-radius: 20px;
+      padding: 14px 20px;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.4);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .nav-trip-stats {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .nav-primary-time {
+      font-size: 30px;
+      font-weight: 800;
+      color: #059669;
+      font-family: 'JetBrains Mono', monospace;
+      line-height: 1;
+      letter-spacing: -0.02em;
+    }
+
+    .nav-sub-metrics {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-top: 4px;
+    }
+
+    .nav-speedometer-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.04);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      width: 64px;
+      height: 52px;
+    }
+
+    [data-theme="dark"] .nav-speedometer-box {
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .nav-speed-val {
+      font-size: 20px;
+      font-weight: 800;
+      font-family: 'JetBrains Mono', monospace;
+      line-height: 1;
+      color: var(--text-primary);
+    }
+
+    .nav-speed-unit {
+      font-size: 9px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .nav-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 20px;
+      font-size: 10px;
+      font-weight: 700;
+      font-family: 'JetBrains Mono', monospace;
+      letter-spacing: 0.02em;
+    }
+
+    .nav-status-pill.live {
+      background: rgba(16, 185, 129, 0.15);
+      color: #10b981;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+
+    .nav-status-pill.offline {
+      background: rgba(239, 68, 68, 0.12);
+      color: #ef4444;
+      border: 1px solid rgba(239, 68, 68, 0.25);
+    }
+
+    .nav-controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+    }
+
+    .nav-btn-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .nav-action-chip {
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--card-bg);
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.15s ease;
+    }
+
+    .nav-action-chip:hover {
+      background: var(--card-hover);
+      border-color: var(--accent);
+      transform: translateY(-1px);
+    }
+
+    .nav-action-chip.warn {
+      background: rgba(245, 158, 11, 0.12);
+      color: #d97706;
+      border-color: rgba(245, 158, 11, 0.3);
+    }
+
+    .nav-action-chip.info {
+      background: rgba(2, 132, 199, 0.12);
+      color: #0284c7;
+      border-color: rgba(2, 132, 199, 0.3);
+    }
+
+    .nav-action-chip.danger {
+      background: rgba(239, 68, 68, 0.12);
+      color: #ef4444;
+      border-color: rgba(239, 68, 68, 0.3);
+    }
+
+    /* 3D Location Puck */
+    .user-puck-container {
+      position: relative;
+      width: 28px;
+      height: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .user-puck-dot {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #0284c7;
+      border: 3px solid #ffffff;
+      box-shadow: 0 4px 12px rgba(2, 132, 199, 0.7);
+      position: relative;
+      z-index: 2;
+    }
+
+    .user-puck-pulse {
+      position: absolute;
+      top: -12px;
+      left: -12px;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      background: rgba(2, 132, 199, 0.25);
+      animation: puck-pulse 2s infinite ease-out;
+      z-index: 1;
+      pointer-events: none;
+    }
+
+    .user-puck-cone {
+      position: absolute;
+      top: -18px;
+      left: 4px;
+      width: 0;
+      height: 0;
+      border-left: 10px solid transparent;
+      border-right: 10px solid transparent;
+      border-bottom: 22px solid rgba(2, 132, 199, 0.85);
+      z-index: 3;
+      transform-origin: 10px 32px;
+      pointer-events: none;
+    }
+
+    @keyframes puck-pulse {
+      0% { transform: scale(0.6); opacity: 0.9; }
+      100% { transform: scale(1.6); opacity: 0; }
+    }
   </style>
+
 </head>
 <body>
 
@@ -972,6 +1340,95 @@ def render_map_preview_html() -> str:
   <!-- Workspace Map Viewport -->
   <main id="workspace">
     <div id="map"></div>
+
+    <!-- ========================================== -->
+    <!-- Google Maps-Style Live Turn-by-Turn Navigation HUD -->
+    <!-- ========================================== -->
+    <div id="nav-overlay" style="display: none;">
+      <!-- Top Maneuver Banner (Emerald Google Maps Style) -->
+      <div id="nav-top-banner">
+        <div class="nav-banner-main">
+          <div id="nav-maneuver-icon" class="nav-large-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+          </div>
+          <div class="nav-instruction-col">
+            <div id="nav-dist-countdown" class="nav-dist-text">In 250 m</div>
+            <div id="nav-instruction-text" class="nav-road-text">Head towards destination</div>
+          </div>
+          <button id="nav-voice-btn" class="nav-circle-btn" onclick="toggleVoice()" title="Toggle Voice Guidance">
+            <span id="nav-voice-icon">🔊</span>
+          </button>
+        </div>
+        <div id="nav-sub-banner" class="nav-banner-sub">
+          <span style="opacity: 0.8; font-weight: 500;">Then:</span>
+          <span id="nav-next-instruction">Continue on route</span>
+        </div>
+      </div>
+
+      <!-- Real-Time Traffic / Hazard Alert Banner -->
+      <div id="nav-alert-card" style="display: none;">
+        <span style="font-size: 18px;">⚠️</span>
+        <div style="flex: 1;">
+          <div id="nav-alert-title" style="font-weight: 700; font-size: 13px;">Traffic Delay Ahead</div>
+          <div id="nav-alert-msg" style="font-size: 11px; opacity: 0.9;">Heavy congestion (+3 mins)</div>
+        </div>
+        <button class="nav-alert-close" onclick="dismissNavAlert()">✕</button>
+      </div>
+
+      <!-- Auto-Reroute Toast -->
+      <div id="nav-reroute-toast" style="display: none;">
+        <span>⚠️ Off route! Recalculating directions...</span>
+      </div>
+
+      <!-- Bottom Navigation Dock -->
+      <div id="nav-bottom-dock">
+        <div class="nav-trip-stats">
+          <div>
+            <div id="nav-rem-time" class="nav-primary-time">0 min</div>
+            <div class="nav-sub-metrics">
+              <span id="nav-rem-dist">0.0 km</span> • ETA <span id="nav-eta-clock">--:--</span>
+            </div>
+          </div>
+          <div class="nav-speedometer-box">
+            <div id="nav-speed-val" class="nav-speed-val">0</div>
+            <div class="nav-speed-unit">km/h</div>
+          </div>
+          <div id="nav-ws-status" class="nav-status-pill live">
+            <span class="status-dot pulse"></span>
+            <span id="nav-ws-text">WS LIVE</span>
+          </div>
+        </div>
+
+        <div class="nav-controls-row">
+          <div class="nav-btn-group">
+            <button id="nav-toggle-mode" class="nav-action-chip" onclick="toggleGpsSource()" title="Toggle GPS Source">
+              <span id="nav-source-label">📡 SIMULATOR</span>
+            </button>
+            <button id="nav-sim-play" class="nav-action-chip" onclick="toggleSimPlayback()" title="Play / Pause Simulation">
+              <span id="nav-play-label">⏸ Pause</span>
+            </button>
+            <button id="nav-sim-speed" class="nav-action-chip" onclick="cycleSimSpeed()" title="Cycle Speed Multiplier">
+              <span id="nav-speed-label">2x</span>
+            </button>
+          </div>
+
+          <div class="nav-btn-group" style="margin-left: auto;">
+            <button class="nav-action-chip warn" onclick="simulateWrongTurn()" title="Force vehicle off-route to test auto-rerouting">
+              <span>↪️ Wrong Turn</span>
+            </button>
+            <button class="nav-action-chip info" onclick="simulateTrafficAlert()" title="Send real-time traffic delay via WebSocket">
+              <span>⚠️ Traffic Alert</span>
+            </button>
+            <button class="nav-action-chip" onclick="recenterNavCamera()" title="Recenter 3D Follow-Me Camera">
+              <span>🎯 Recenter</span>
+            </button>
+            <button class="nav-action-chip danger" onclick="stopTurnByTurnNavigation()" title="Exit Navigation">
+              <span>✕ End</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- Re-open Floating Action Button (shown when sidebar collapsed) -->
     <button id="sidebar-fab" onclick="toggleSidebar()">
@@ -1179,6 +1636,12 @@ def render_map_preview_html() -> str:
           <!-- Turn-by-Turn Steps -->
           <div class="section-title" style="margin-top: 4px;">Turn-By-Turn Navigation</div>
           <div id="steps-container" class="steps-list"></div>
+
+          <!-- Start Live Turn-by-Turn Navigation Button -->
+          <button id="btn-start-nav" class="primary-btn" onclick="startTurnByTurnNavigation()" style="background: linear-gradient(135deg, #059669 0%, #10b981 100%); margin-top: 10px; font-size: 13px; font-weight: 700; width: 100%; border: none; padding: 10px 14px; border-radius: 10px; color: #ffffff; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35); transition: transform 0.15s, box-shadow 0.15s;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <span>Start Live 3D Navigation</span>
+          </button>
         </div>
 
         <!-- Road Snapping Inspection Result Card -->
@@ -1554,6 +2017,7 @@ def render_map_preview_html() -> str:
     }
 
     function renderRouteResults(data) {
+      currentRouteData = data;
       document.getElementById('route-result-card').style.display = 'flex';
 
       const distKm = (data.total_distance_meters / 1000).toFixed(1);
@@ -1941,6 +2405,579 @@ console.log("Snapped to:", data.road_name, data.road_class);`;
 
     function lat2tile(lat, zoom) {
       return Math.floor((1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * Math.pow(2, zoom));
+    }
+
+    // ========================================================
+    // Google Maps Turn-by-Turn Real-Time Navigation Engine
+    // ========================================================
+    let navActive = false;
+    let navSessionId = null;
+    let navWs = null;
+    let navGpsMode = 'sim'; // 'sim' | 'device'
+    let navSimPlaying = true;
+    let navSpeedMult = 2; // 1x, 2x, 5x
+    let navSteps = [];
+    let navCoords = [];
+    let navCurrentCoordIdx = 0;
+    let navCurrentStepIdx = 0;
+    let navPuckMarker = null;
+    let navPuckCone = null;
+    let navSimInterval = null;
+    let navWatchId = null;
+    let navVoiceEnabled = true;
+    let navCameraLocked = true;
+    let navCurrentBearing = 0;
+    let navCurrentSpeedKmh = 38;
+    let navLastSpokenStep = -1;
+    let navRerouting = false;
+
+    function getLargeManeuverSvg(type, modifier) {
+      if (type === 'arrive') {
+        return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>`;
+      }
+      if (type === 'roundabout') {
+        return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 12a9 9 0 1 1-6.219-8.56"/><polyline points="21 3 21 9 15 9"/></svg>`;
+      }
+      if (modifier === 'uturn') {
+        return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 14v4M9 14h6a5 5 0 0 0 0-10H8a4 4 0 0 0-4 4v10"/><polyline points="1 14 4 18 7 14"/></svg>`;
+      }
+      if (modifier === 'sharp_left' || modifier === 'left') {
+        return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M19 19v-6a5 5 0 0 0-5-5H5"/><polyline points="9 4 5 8 9 12"/></svg>`;
+      }
+      if (modifier === 'slight_left') {
+        return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="20" x2="8" y2="6"/><polyline points="14 5 7 5 7 12"/></svg>`;
+      }
+      if (modifier === 'sharp_right' || modifier === 'right') {
+        return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 19v-6a5 5 0 0 1 5-5h9"/><polyline points="15 4 19 8 15 12"/></svg>`;
+      }
+      if (modifier === 'slight_right') {
+        return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="6" y1="20" x2="16" y2="6"/><polyline points="10 5 17 5 17 12"/></svg>`;
+      }
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>`;
+    }
+
+    function calculateBearing(coord1, coord2) {
+      if (!coord1 || !coord2) return 0;
+      const lon1 = coord1[0] * Math.PI / 180;
+      const lat1 = coord1[1] * Math.PI / 180;
+      const lon2 = coord2[0] * Math.PI / 180;
+      const lat2 = coord2[1] * Math.PI / 180;
+      const y = Math.sin(lon2 - lon1) * Math.cos(lat2);
+      const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(lon2 - lon1);
+      const deg = Math.atan2(y, x) * 180 / Math.PI;
+      return (deg + 360) % 360;
+    }
+
+    function calculateDistanceMeters(coord1, coord2) {
+      if (!coord1 || !coord2) return 0;
+      const R = 6371000;
+      const dLat = (coord2[1] - coord1[1]) * Math.PI / 180;
+      const dLon = (coord2[0] - coord1[0]) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(coord1[1] * Math.PI / 180) * Math.cos(coord2[1] * Math.PI / 180) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    function speakGuidance(text) {
+      if (!navVoiceEnabled || !('speechSynthesis' in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.rate = 1.0;
+        u.pitch = 1.0;
+        window.speechSynthesis.speak(u);
+      } catch (e) {
+        console.warn('TTS error:', e);
+      }
+    }
+
+    function startTurnByTurnNavigation() {
+      if (!currentRouteData || !currentRouteGeoJson) {
+        showToast('Please calculate a route first before starting navigation');
+        return;
+      }
+
+      navSteps = [];
+      (currentRouteData.legs || []).forEach(leg => {
+        (leg.steps || []).forEach(s => navSteps.push(s));
+      });
+
+      navCoords = currentRouteGeoJson.coordinates || [];
+      if (navCoords.length < 2) {
+        showToast('No detailed road coordinates available');
+        return;
+      }
+
+      navActive = true;
+      navCurrentCoordIdx = 0;
+      navCurrentStepIdx = 0;
+      navLastSpokenStep = -1;
+      navSimPlaying = true;
+      navCameraLocked = true;
+
+      // Collapse sidebar for full immersive driving HUD
+      const sidebar = document.getElementById('sidebar');
+      if (!sidebar.classList.contains('collapsed')) {
+        toggleSidebar();
+      }
+
+      // Show Navigation Overlay
+      document.getElementById('nav-overlay').style.display = 'block';
+
+      // Setup 3D location puck
+      createNavPuck(navCoords[0]);
+
+      // Connect real-time WebSocket
+      navSessionId = 'nav_' + Math.random().toString(36).substring(2, 9);
+      connectNavWebSocket(navSessionId);
+
+      // Set camera to initial 3D driving perspective
+      const initBearing = calculateBearing(navCoords[0], navCoords[1]);
+      navCurrentBearing = initBearing;
+      map.easeTo({
+        center: navCoords[0],
+        zoom: 17.5,
+        pitch: 60,
+        bearing: initBearing,
+        duration: 1000
+      });
+
+      // Update HUD
+      updateNavHUD();
+
+      // Announce departure
+      const firstInst = navSteps[0]?.instruction || 'Proceed along highlighted route';
+      speakGuidance(`Starting navigation. ${firstInst}`);
+
+      // Start Simulation loop
+      startNavSimulator();
+      showToast('Live 3D Navigation started!');
+    }
+
+    function createNavPuck(initialCoord) {
+      if (navPuckMarker) {
+        navPuckMarker.remove();
+      }
+      const el = document.createElement('div');
+      el.className = 'user-puck-container';
+      el.innerHTML = `
+        <div class="user-puck-pulse"></div>
+        <div class="user-puck-dot"></div>
+        <div id="nav-puck-cone" class="user-puck-cone"></div>
+      `;
+      navPuckMarker = new maplibregl.Marker({ element: el })
+        .setLngLat(initialCoord)
+        .addTo(map);
+      navPuckCone = el.querySelector('#nav-puck-cone');
+    }
+
+    function stopTurnByTurnNavigation() {
+      navActive = false;
+      if (navSimInterval) {
+        clearInterval(navSimInterval);
+        navSimInterval = null;
+      }
+      if (navWatchId) {
+        navigator.geolocation.clearWatch(navWatchId);
+        navWatchId = null;
+      }
+      if (navWs) {
+        navWs.close();
+        navWs = null;
+      }
+      if (navPuckMarker) {
+        navPuckMarker.remove();
+        navPuckMarker = null;
+      }
+
+      document.getElementById('nav-overlay').style.display = 'none';
+      dismissNavAlert();
+
+      // Restore camera to 2D view
+      map.easeTo({ pitch: 0, bearing: 0, zoom: 13, duration: 800 });
+
+      // Re-open sidebar
+      const sidebar = document.getElementById('sidebar');
+      if (sidebar.classList.contains('collapsed')) {
+        toggleSidebar();
+      }
+      showToast('Navigation ended');
+    }
+
+    function connectNavWebSocket(sessionId) {
+      const wsStatus = document.getElementById('nav-ws-status');
+      const wsText = document.getElementById('nav-ws-text');
+
+      try {
+        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = `${wsProto}//${window.location.host}/v1/route/ws/navigation/${sessionId}`;
+        navWs = new WebSocket(wsUrl);
+
+        navWs.onopen = () => {
+          wsStatus.className = 'nav-status-pill live';
+          wsText.textContent = 'WS LIVE';
+        };
+
+        navWs.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.type === 'alert' || data.type === 'traffic' || data.type === 'hazard') {
+              showNavAlert(data.title || 'Traffic Update', data.message || 'Route conditions updated');
+              if (data.message) {
+                speakGuidance(`Attention: ${data.message}`);
+              }
+            }
+          } catch (e) {
+            console.debug('WS parse error:', e);
+          }
+        };
+
+        navWs.onerror = () => {
+          wsStatus.className = 'nav-status-pill offline';
+          wsText.textContent = 'OFFLINE';
+        };
+
+        navWs.onclose = () => {
+          wsStatus.className = 'nav-status-pill offline';
+          wsText.textContent = 'CLOSED';
+        };
+      } catch (err) {
+        console.warn('WS Init failed:', err);
+      }
+    }
+
+    function startNavSimulator() {
+      if (navSimInterval) clearInterval(navSimInterval);
+      navSimInterval = setInterval(simTick, 180);
+    }
+
+    function simTick() {
+      if (!navActive || !navSimPlaying || navGpsMode !== 'sim') return;
+
+      const stepAdvance = Math.max(1, Math.round(navSpeedMult));
+      navCurrentCoordIdx += stepAdvance;
+
+      if (navCurrentCoordIdx >= navCoords.length - 1) {
+        navCurrentCoordIdx = navCoords.length - 1;
+        const finalCoord = navCoords[navCurrentCoordIdx];
+        updatePuckPosition(finalCoord, navCurrentBearing, 0);
+        speakGuidance('You have arrived at your destination.');
+        showToast('🏁 You have reached your destination!');
+        setTimeout(stopTurnByTurnNavigation, 4000);
+        return;
+      }
+
+      const curr = navCoords[navCurrentCoordIdx];
+      const next = navCoords[Math.min(navCurrentCoordIdx + 1, navCoords.length - 1)];
+
+      const bearing = calculateBearing(curr, next);
+      navCurrentBearing = bearing;
+      navCurrentSpeedKmh = Math.round(35 + Math.random() * 8) * (navSpeedMult === 1 ? 1 : navSpeedMult * 0.85);
+
+      updatePuckPosition(curr, bearing, navCurrentSpeedKmh);
+      checkManeuverProgress(curr);
+      broadcastNavTelemetry(curr, bearing, navCurrentSpeedKmh);
+    }
+
+    function updatePuckPosition(coord, bearing, speedKmh) {
+      if (navPuckMarker) {
+        navPuckMarker.setLngLat(coord);
+      }
+      if (navPuckCone) {
+        navPuckCone.style.transform = `rotate(${bearing}deg)`;
+      }
+
+      if (navCameraLocked) {
+        map.easeTo({
+          center: coord,
+          bearing: bearing,
+          pitch: 60,
+          zoom: 17.5,
+          duration: 180
+        });
+      }
+
+      document.getElementById('nav-speed-val').textContent = Math.round(speedKmh);
+    }
+
+    function checkManeuverProgress(currentCoord) {
+      if (!navSteps || navSteps.length === 0) return;
+
+      const currentStep = navSteps[navCurrentStepIdx];
+      if (!currentStep) return;
+
+      const targetLoc = currentStep.maneuver?.location;
+      let distToTurn = 0;
+
+      if (targetLoc) {
+        distToTurn = calculateDistanceMeters(currentCoord, [targetLoc.lng, targetLoc.lat]);
+      } else {
+        distToTurn = Math.max(10, currentStep.distance_meters - 20);
+      }
+
+      // Check for advance to next step
+      if (distToTurn < 25 && navCurrentStepIdx < navSteps.length - 1) {
+        navCurrentStepIdx++;
+        const nextStep = navSteps[navCurrentStepIdx];
+        navLastSpokenStep = navCurrentStepIdx;
+        speakGuidance(nextStep.instruction || 'Continue');
+        updateNavHUD();
+        return;
+      }
+
+      // Voice prompt approaching turn
+      if (distToTurn <= 220 && distToTurn > 100 && navLastSpokenStep !== navCurrentStepIdx) {
+        navLastSpokenStep = navCurrentStepIdx;
+        const cleanInst = currentStep.instruction || 'turn ahead';
+        speakGuidance(`In 200 meters, ${cleanInst}`);
+      }
+
+      updateNavHUD(distToTurn);
+    }
+
+    function updateNavHUD(currentStepDist) {
+      if (!navSteps || navSteps.length === 0) return;
+
+      const activeStep = navSteps[navCurrentStepIdx] || navSteps[0];
+      const nextStep = navSteps[navCurrentStepIdx + 1];
+
+      const iconContainer = document.getElementById('nav-maneuver-icon');
+      iconContainer.innerHTML = getLargeManeuverSvg(activeStep.maneuver?.type, activeStep.maneuver?.modifier);
+
+      const dist = currentStepDist !== undefined ? currentStepDist : (activeStep.distance_meters || 100);
+      const distStr = dist > 1000
+        ? `In ${(dist / 1000).toFixed(1)} km`
+        : `In ${Math.round(dist)} m`;
+
+      document.getElementById('nav-dist-countdown').textContent = distStr;
+      document.getElementById('nav-instruction-text').textContent = activeStep.instruction || 'Proceed on route';
+
+      const subBanner = document.getElementById('nav-sub-banner');
+      if (nextStep) {
+        subBanner.style.display = 'flex';
+        document.getElementById('nav-next-instruction').textContent = nextStep.instruction || 'Continue on route';
+      } else {
+        subBanner.style.display = 'none';
+      }
+
+      let remDist = 0;
+      let remDuration = 0;
+      for (let i = navCurrentStepIdx; i < navSteps.length; i++) {
+        remDist += navSteps[i].distance_meters || 0;
+        remDuration += navSteps[i].duration_seconds || 0;
+      }
+
+      const remKm = (remDist / 1000).toFixed(1);
+      const remMins = Math.max(1, Math.round(remDuration / 60));
+
+      document.getElementById('nav-rem-time').textContent = `${remMins} min`;
+      document.getElementById('nav-rem-dist').textContent = `${remKm} km`;
+
+      const now = new Date();
+      now.setMinutes(now.getMinutes() + remMins);
+      const etaStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      document.getElementById('nav-eta-clock').textContent = etaStr;
+    }
+
+    function broadcastNavTelemetry(coord, bearing, speedKmh) {
+      if (!navWs || navWs.readyState !== WebSocket.OPEN) return;
+      const payload = {
+        type: 'telemetry',
+        lat: coord[1],
+        lng: coord[0],
+        bearing: Math.round(bearing),
+        speed_mps: (speedKmh / 3.6).toFixed(1),
+        step_index: navCurrentStepIdx,
+        timestamp: Date.now()
+      };
+      try {
+        navWs.send(JSON.stringify(payload));
+      } catch (e) {
+        console.debug('Telemetry send error:', e);
+      }
+    }
+
+    function toggleVoice() {
+      navVoiceEnabled = !navVoiceEnabled;
+      const btn = document.getElementById('nav-voice-btn');
+      const icon = document.getElementById('nav-voice-icon');
+      if (navVoiceEnabled) {
+        icon.textContent = '🔊';
+        btn.style.opacity = '1';
+        speakGuidance('Voice guidance enabled');
+      } else {
+        icon.textContent = '🔇';
+        btn.style.opacity = '0.6';
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      }
+    }
+
+    function toggleGpsSource() {
+      if (navGpsMode === 'sim') {
+        if (!navigator.geolocation) {
+          showToast('Geolocation is not supported by your browser');
+          return;
+        }
+        navGpsMode = 'device';
+        document.getElementById('nav-source-label').textContent = '📱 DEVICE GPS';
+        document.getElementById('nav-sim-play').style.display = 'none';
+        document.getElementById('nav-sim-speed').style.display = 'none';
+
+        if (navSimInterval) clearInterval(navSimInterval);
+
+        navWatchId = navigator.geolocation.watchPosition(
+          (pos) => {
+            const lat = pos.coords.latitude;
+            const lng = pos.coords.longitude;
+            const speed = (pos.coords.speed || 10) * 3.6;
+            const bearing = pos.coords.heading || navCurrentBearing;
+            navCurrentBearing = bearing;
+            updatePuckPosition([lng, lat], bearing, speed);
+            checkManeuverProgress([lng, lat]);
+            broadcastNavTelemetry([lng, lat], bearing, speed);
+          },
+          (err) => {
+            console.warn('GPS Watch error:', err);
+            showToast(`GPS Error: ${err.message}`);
+          },
+          { enableHighAccuracy: true, maximumAge: 1000 }
+        );
+        showToast('Switched to Real Device GPS');
+      } else {
+        navGpsMode = 'sim';
+        document.getElementById('nav-source-label').textContent = '📡 SIMULATOR';
+        document.getElementById('nav-sim-play').style.display = 'inline-flex';
+        document.getElementById('nav-sim-speed').style.display = 'inline-flex';
+
+        if (navWatchId) {
+          navigator.geolocation.clearWatch(navWatchId);
+          navWatchId = null;
+        }
+        startNavSimulator();
+        showToast('Switched to GPS Route Simulator');
+      }
+    }
+
+    function toggleSimPlayback() {
+      navSimPlaying = !navSimPlaying;
+      document.getElementById('nav-play-label').textContent = navSimPlaying ? '⏸ Pause' : '▶ Play';
+    }
+
+    function cycleSimSpeed() {
+      if (navSpeedMult === 1) navSpeedMult = 2;
+      else if (navSpeedMult === 2) navSpeedMult = 5;
+      else navSpeedMult = 1;
+      document.getElementById('nav-speed-label').textContent = `${navSpeedMult}x`;
+      showToast(`Simulation speed: ${navSpeedMult}x`);
+    }
+
+    function recenterNavCamera() {
+      navCameraLocked = true;
+      if (navCoords && navCoords[navCurrentCoordIdx]) {
+        map.easeTo({
+          center: navCoords[navCurrentCoordIdx],
+          bearing: navCurrentBearing,
+          pitch: 60,
+          zoom: 17.5,
+          duration: 400
+        });
+      }
+      showToast('Camera locked to vehicle');
+    }
+
+    async function simulateWrongTurn() {
+      if (!navActive || navRerouting) return;
+      navRerouting = true;
+
+      const curr = navCoords[navCurrentCoordIdx] || navCoords[0];
+      const rad = (navCurrentBearing + 90) * Math.PI / 180;
+      const offLng = curr[0] + 0.0015 * Math.cos(rad);
+      const offLat = curr[1] + 0.0015 * Math.sin(rad);
+
+      const rerouteToast = document.getElementById('nav-reroute-toast');
+      rerouteToast.style.display = 'flex';
+      speakGuidance('Off route. Recalculating directions.');
+
+      updatePuckPosition([offLng, offLat], navCurrentBearing + 45, 25);
+
+      try {
+        const payload = {
+          origin: { lng: offLng, lat: offLat },
+          destination: { lng: destCoord.lng, lat: destCoord.lat },
+          profile: selectedProfile,
+          engine_override: selectedEngine
+        };
+
+        const headers = { 'Content-Type': 'application/json' };
+        if (isAuthenticated && activeApiKey) headers['X-API-Key'] = activeApiKey;
+
+        const res = await fetch(`${origin}/v1/route/directions`, {
+          method: 'POST',
+          headers: headers,
+          body: JSON.stringify(payload)
+        });
+
+        const json = await res.json();
+        if (!res.ok) throw new Error(json?.detail?.message || 'Reroute failed');
+
+        const newRouteData = json.data || json;
+        currentRouteData = newRouteData;
+        currentRouteGeoJson = newRouteData.geojson;
+        setRouteOnMap(newRouteData.geojson);
+
+        navSteps = [];
+        (newRouteData.legs || []).forEach(leg => {
+          (leg.steps || []).forEach(s => navSteps.push(s));
+        });
+        navCoords = newRouteData.geojson.coordinates || [];
+        navCurrentCoordIdx = 0;
+        navCurrentStepIdx = 0;
+        navLastSpokenStep = -1;
+
+        updateNavHUD();
+        speakGuidance(`New route found. ${navSteps[0]?.instruction || 'Proceed on new route'}`);
+        showToast('✅ Route recalculated successfully!');
+      } catch (err) {
+        console.error('Reroute error:', err);
+        showToast(`Reroute failed: ${err.message}`);
+      } finally {
+        rerouteToast.style.display = 'none';
+        navRerouting = false;
+      }
+    }
+
+    async function simulateTrafficAlert() {
+      if (!navSessionId) return;
+      try {
+        const payload = {
+          category: 'traffic',
+          title: 'Traffic Delay Ahead',
+          message: 'Heavy slowdown reported on route (+4 mins)',
+          severity: 'warning'
+        };
+        await fetch(`${origin}/v1/route/navigation/${navSessionId}/alert`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+      } catch (e) {
+        console.warn('Traffic alert push error:', e);
+      }
+    }
+
+    function showNavAlert(title, message) {
+      const card = document.getElementById('nav-alert-card');
+      document.getElementById('nav-alert-title').textContent = title;
+      document.getElementById('nav-alert-msg').textContent = message;
+      card.style.display = 'flex';
+      setTimeout(dismissNavAlert, 7000);
+    }
+
+    function dismissNavAlert() {
+      const card = document.getElementById('nav-alert-card');
+      if (card) card.style.display = 'none';
     }
 
     // Initial setup

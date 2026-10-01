@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +19,7 @@ LAYER_ALIASES: dict[str, str] = {
 }
 
 
-class LayerMappingsDict(dict):
+class LayerMappingsDict(dict[str, dict[str, Any]]):
     """Dictionary supporting transparent alias lookup while iterating only canonical layers."""
 
     def __getitem__(self, key: str) -> dict[str, Any]:
@@ -442,7 +442,12 @@ class MapTileRepository:
         result = await self.db.execute(query, params)
         data = result.scalar()
         if isinstance(data, str):
-            return json.loads(data)
+            parsed = json.loads(data)
+            return (
+                cast(dict[str, Any], parsed)
+                if isinstance(parsed, dict)
+                else {"type": "FeatureCollection", "features": []}
+            )
         return (
             data
             if isinstance(data, dict)

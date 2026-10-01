@@ -33,7 +33,10 @@ def get_fleet_table_classes() -> list[type[Base]]:
 
 def get_fleet_tables() -> list[Table]:
     """Return SQLAlchemy Table instances for all fleet tables in dependency order."""
-    fleet_table_names = {c.__table__.name for c in get_fleet_table_classes()}
+    fleet_table_names = {
+        getattr(c, "__tablename__", getattr(c.__table__, "name", ""))
+        for c in get_fleet_table_classes()
+    }
     return [t for t in Base.metadata.sorted_tables if t.name in fleet_table_names]
 
 
@@ -143,11 +146,11 @@ async def list_org_schemas(
                 res = await conn.execute(stmt)
                 return [row[0] for row in res.fetchall()]
         elif isinstance(bind, AsyncSession):
-            res = await bind.execute(stmt)
-            return [row[0] for row in res.fetchall()]
+            session_res = await bind.execute(stmt)
+            return [row[0] for row in session_res.fetchall()]
         elif isinstance(bind, AsyncConnection):
-            res = await bind.execute(stmt)
-            return [row[0] for row in res.fetchall()]
+            conn_res = await bind.execute(stmt)
+            return [row[0] for row in conn_res.fetchall()]
         return []
     except Exception as exc:
         logger.warning("Could not list org schemas from database: %s", exc)

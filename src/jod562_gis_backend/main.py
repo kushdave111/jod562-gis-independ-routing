@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from redis.exceptions import RedisError
 from sqlalchemy import text
@@ -193,6 +194,97 @@ def create_app() -> FastAPI:
         return HTMLResponse(content=render_map_preview_html(), status_code=200)
 
     app.include_router(api_v1_router, prefix=settings.API_V1_PREFIX)
+
+    def custom_openapi() -> dict[str, Any]:
+        if app.openapi_schema:
+            return app.openapi_schema
+
+        openapi_schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+        )
+
+        websocket_endpoints: dict[str, Any] = {
+            f"{settings.API_V1_PREFIX}/route/ws/navigation/{{session_id}}": {
+                "get": {
+                    "tags": ["Transportation & Route Engine"],
+                    "summary": "WebSocket: Turn-by-Turn Navigation Stream",
+                    "description": (
+                        "**Protocol:** `WebSocket` (`ws://` or `wss://`)\n\n"
+                        "Bidirectional real-time WebSocket for Google Maps-style turn-by-turn navigation.\n\n"
+                        "### Client Messages:\n"
+                        "- **Location Update**:\n"
+                        "  ```json\n"
+                        '  {"type": "location", "lat": 12.9716, "lng": 77.5946, "bearing": 90.0, "speed_mps": 12.5}\n'
+                        "  ```\n"
+                        "- **Heartbeat Ping**:\n"
+                        "  ```json\n"
+                        '  {"type": "ping"}\n'
+                        "  ```\n\n"
+                        "### Server Broadcasts:\n"
+                        "- Navigation step updates & off-route recalculation events\n"
+                        "- Real-time upstream / traffic / hazard alerts\n"
+                        '- Heartbeat Pong (`{"type": "pong"}`)\n'
+                    ),
+                    "parameters": [
+                        {
+                            "name": "session_id",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "string"},
+                            "description": "Navigation session ID created via POST /route/navigation/session",
+                        },
+                        {
+                            "name": "token",
+                            "in": "query",
+                            "required": False,
+                            "schema": {"type": "string"},
+                            "description": "Optional JWT auth token for tenant/driver authentication",
+                        },
+                    ],
+                    "responses": {
+                        "101": {
+                            "description": "Switching Protocols to WebSocket connection"
+                        }
+                    },
+                }
+            },
+            f"{settings.API_V1_PREFIX}/fleet/ws/tracking": {
+                "get": {
+                    "tags": ["Fleet Engine"],
+                    "summary": "WebSocket: Real-Time Fleet Live Tracking Stream",
+                    "description": (
+                        "**Protocol:** `WebSocket` (`ws://` or `wss://`)\n\n"
+                        "Real-time live map telemetry broadcast WebSocket scoped to the authenticated organization.\n\n"
+                        "Streams vehicle telemetry locations, geofence breaches, and driver alerts."
+                    ),
+                    "parameters": [
+                        {
+                            "name": "token",
+                            "in": "query",
+                            "required": False,
+                            "schema": {"type": "string"},
+                            "description": "JWT bearer token identifying the user and organization",
+                        },
+                    ],
+                    "responses": {
+                        "101": {
+                            "description": "Switching Protocols to WebSocket connection"
+                        }
+                    },
+                }
+            },
+        }
+
+        for path, path_item in websocket_endpoints.items():
+            openapi_schema.setdefault("paths", {})[path] = path_item
+
+        app.openapi_schema = openapi_schema
+        return app.openapi_schema
+
+    setattr(app, "openapi", custom_openapi)
 
     return app
 

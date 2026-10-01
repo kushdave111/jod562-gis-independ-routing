@@ -760,3 +760,91 @@ async def test_api_nearest_road_endpoint_not_found():
         body = res.json()
         assert body["success"] is False
         assert body["error"]["code"] == "not_found"
+
+
+# ==============================================================================
+# Navigation Live Session & Telemetry Tests
+# ==============================================================================
+
+
+@pytest.mark.asyncio
+async def test_api_navigation_session_live_idle():
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+
+    from jod562_gis_backend.api.deps import get_redis
+
+    app.dependency_overrides[get_redis] = lambda: mock_redis
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.get("/v1/route/navigation/session_test_123/live")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["success"] is True
+        assert body["data"]["session_id"] == "session_test_123"
+        assert body["data"]["status"] == "idle"
+
+    app.dependency_overrides.pop(get_redis, None)
+
+
+@pytest.mark.asyncio
+async def test_api_navigation_push_alert():
+    mock_redis = AsyncMock()
+    mock_redis.publish.return_value = 1
+
+    from jod562_gis_backend.api.deps import get_redis
+
+    app.dependency_overrides[get_redis] = lambda: mock_redis
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        payload = {
+            "category": "hazard",
+            "title": "Road Closure",
+            "message": "Detour required at Sector 5",
+            "severity": "warning",
+        }
+        res = await client.post(
+            "/v1/route/navigation/session_test_123/alert", json=payload
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["success"] is True
+        assert body["data"]["status"] == "published"
+        assert body["data"]["alert"]["title"] == "Road Closure"
+
+    app.dependency_overrides.pop(get_redis, None)
+
+
+@pytest.mark.asyncio
+async def test_api_navigation_sse_stream():
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = json.dumps(
+        {"lat": 22.3072, "lng": 73.1812, "bearing": 45.0}
+    ).encode("utf-8")
+    mock_pubsub = AsyncMock()
+    mock_pubsub.get_message.return_value = None
+    mock_redis.pubsub = MagicMock(return_value=mock_pubsub)
+
+    from jod562_gis_backend.api.deps import get_redis
+
+    app.dependency_overrides[get_redis] = lambda: mock_redis
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # Request stream and read the first event chunk
+        async with client.stream(
+            "GET", "/v1/route/navigation/session_test_123/stream?limit=1"
+        ) as res:
+            assert res.status_code == 200
+            assert "text/event-stream" in res.headers["content-type"]
+            first_chunk = ""
+            async for chunk in res.aiter_text():
+                first_chunk += chunk
+                if "event: telemetry" in first_chunk:
+                    break
+            assert "event: telemetry" in first_chunk
+            assert "73.1812" in first_chunk
+
+    app.dependency_overrides.pop(get_redis, None)

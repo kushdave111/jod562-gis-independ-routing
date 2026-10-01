@@ -337,6 +337,7 @@ async def test_telemetry_ingestion_applies_kalman_and_speed_limits():
 @pytest.mark.asyncio
 async def test_replicate_key_data_upsert_and_cache():
     mock_session = AsyncMock()
+    mock_session.add = MagicMock()
     exec_res = MagicMock()
     exec_res.scalar_one_or_none.return_value = None
     mock_session.execute.return_value = exec_res
