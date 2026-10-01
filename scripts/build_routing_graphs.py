@@ -189,25 +189,34 @@ def get_default_threads() -> int:
     return max(1, cpus - 1)
 
 
-def build_osrm_graph(osm_xml_path: Path, threads: int = 4) -> None:
+def build_osrm_graph(
+    osm_xml_path: Path,
+    osm_pbf_path: Path | None = None,
+    threads: int = 4,
+    clean_stale: bool = False,
+) -> None:
     """Extract and contract OSRM CH graph files using official OSRM container."""
     logger.info("==========================================")
     logger.info("BUILDING OSRM CONTRACTION HIERARCHIES GRAPH (Threads: %d)", threads)
     logger.info("==========================================")
     OSRM_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Prefer high-speed binary PBF if available (4x faster parsing than text XML)
+    if clean_stale:
+        logger.info("Cleaning up previous OSRM graph files in %s...", OSRM_DATA_DIR)
+        for f in OSRM_DATA_DIR.glob("network.osrm*"):
+            try:
+                f.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    # Prefer the current exported PBF
     target_pbf = OSRM_DATA_DIR / "network.osm.pbf"
-    source_pbf = None
-    for pbf_candidate in [
-        VALHALLA_DATA_DIR / "network_sorted.osm.pbf",
-        VALHALLA_DATA_DIR / "network.osm.pbf",
-        ROUTING_DATA_DIR / "network_sorted.osm.pbf",
-        ROUTING_DATA_DIR / "network.osm.pbf",
-    ]:
-        if pbf_candidate.is_file():
-            source_pbf = pbf_candidate
-            break
+    if osm_pbf_path and osm_pbf_path.is_file():
+        source_pbf = osm_pbf_path
+    elif (ROUTING_DATA_DIR / "network.osm.pbf").is_file():
+        source_pbf = ROUTING_DATA_DIR / "network.osm.pbf"
+    else:
+        source_pbf = None
 
     if source_pbf:
         _link_or_copy(source_pbf, target_pbf)
@@ -220,6 +229,9 @@ def build_osrm_graph(osm_xml_path: Path, threads: int = 4) -> None:
 
     osrm_mount = OSRM_DATA_DIR.resolve().as_posix()
     osrm_image = get_osrm_image()
+
+    # Pre-create network.osrm.fileIndex to prevent Windows Docker mmap iostream errors
+    (OSRM_DATA_DIR / "network.osrm.fileIndex").touch(exist_ok=True)
 
     # 1. osrm-extract
     run_command(
@@ -258,12 +270,30 @@ def build_osrm_graph(osm_xml_path: Path, threads: int = 4) -> None:
     )
 
 
-def build_valhalla_tiles(osm_xml_path: Path, osm_pbf_path: Path | None = None) -> None:
+def build_valhalla_tiles(
+    osm_xml_path: Path,
+    osm_pbf_path: Path | None = None,
+    clean_stale: bool = False,
+) -> None:
     """Build multi-modal Valhalla routing tiles using official Valhalla container."""
     logger.info("==========================================")
     logger.info("BUILDING VALHALLA MULTI-MODAL TILES")
     logger.info("==========================================")
     VALHALLA_DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    if clean_stale:
+        logger.info(
+            "Cleaning up previous Valhalla tile files in %s...", VALHALLA_DATA_DIR
+        )
+        for p in [
+            VALHALLA_DATA_DIR / "network_sorted.osm.pbf",
+            VALHALLA_DATA_DIR / "network.osm.pbf",
+            VALHALLA_DATA_DIR / "valhalla_tiles.tar",
+        ]:
+            try:
+                p.unlink(missing_ok=True)
+            except Exception:
+                pass
 
     # Copy custom valhalla.json into valhalla data directory if not present
     valhalla_conf_src = ROOT_DIR / "docker" / "routing" / "valhalla.json"
@@ -432,10 +462,14 @@ def start_routing_containers() -> None:
 
 async def main_pipeline(
     state_code: str | None = None,
+    states: str | list[str] | None = None,
+    exclude_states: str | list[str] | None = None,
+    full: bool = False,
     limit: int | None = None,
     skip_export: bool = False,
     export_format: str = "pbf",
     threads: int = 4,
+    force_export: bool = False,
     rebuild_osrm: bool = False,
     rebuild_valhalla: bool = False,
 ) -> None:
@@ -444,15 +478,19 @@ async def main_pipeline(
     osm_xml_path = ROUTING_DATA_DIR / "network.osm.xml"
 
     # Step 1: Export from PostGIS
-    export_needed = not skip_export and not (
-        (export_format == "pbf" and osm_pbf_path.is_file())
-        or (export_format == "xml" and osm_xml_path.is_file())
-        or (
-            export_format == "both"
-            and osm_pbf_path.is_file()
-            and osm_xml_path.is_file()
+    has_filter = bool(state_code or states or exclude_states or full)
+    if force_export or has_filter:
+        export_needed = not skip_export
+    else:
+        export_needed = not skip_export and not (
+            (export_format == "pbf" and osm_pbf_path.is_file())
+            or (export_format == "xml" and osm_xml_path.is_file())
+            or (
+                export_format == "both"
+                and osm_pbf_path.is_file()
+                and osm_xml_path.is_file()
+            )
         )
-    )
 
     if export_needed:
         logger.info(
@@ -463,6 +501,9 @@ async def main_pipeline(
         ways = await export_postgis_to_osm(
             output_path=target_path,
             state_code=state_code,
+            states=states,
+            exclude_states=exclude_states,
+            full=full,
             limit=limit,
             export_format=export_format,
         )
@@ -484,7 +525,12 @@ async def main_pipeline(
         )
     else:
         input_data_path = osm_pbf_path if osm_pbf_path.is_file() else osm_xml_path
-        build_osrm_graph(input_data_path, threads=threads)
+        build_osrm_graph(
+            input_data_path,
+            osm_pbf_path=osm_pbf_path,
+            threads=threads,
+            clean_stale=rebuild_osrm,
+        )
 
     # Step 3: Build Valhalla multi-modal tiles
     valhalla_tar_file = VALHALLA_DATA_DIR / "valhalla_tiles.tar"
@@ -494,17 +540,26 @@ async def main_pipeline(
             valhalla_tar_file.name,
         )
     else:
-        build_valhalla_tiles(osm_xml_path, osm_pbf_path=osm_pbf_path)
+        build_valhalla_tiles(
+            osm_xml_path,
+            osm_pbf_path=osm_pbf_path,
+            clean_stale=rebuild_valhalla,
+        )
 
     # Step 4: Launch routing containers
     start_routing_containers()
 
-    # Step 5: Validate health
+    # Step 5: Validate health with state-appropriate coordinate
+    if state_code and state_code.upper() == "GJ":
+        ping_coords = "72.5714,23.0225;72.5724,23.0235"
+    else:
+        ping_coords = "77.2090,28.6139;77.2100,28.6140"
+
     valhalla_healthy = await check_service_health(
         "http://localhost:8012/status", "Valhalla"
     )
     osrm_healthy = await check_service_health(
-        "http://localhost:5005/route/v1/driving/77.2090,28.6139;77.2100,28.6140", "OSRM"
+        f"http://localhost:5005/route/v1/driving/{ping_coords}", "OSRM"
     )
 
     logger.info("==========================================")
@@ -531,7 +586,24 @@ def main() -> None:
         "--state",
         type=str,
         default=None,
-        help="Optional state code to build graph for (e.g. RJ, DL, MH)",
+        help="Optional single state code to build graph for (e.g. GJ, RJ, DL, MH)",
+    )
+    parser.add_argument(
+        "--states",
+        type=str,
+        default=None,
+        help="Optional comma-separated state codes to build graph for (e.g. 'GJ,RJ')",
+    )
+    parser.add_argument(
+        "--exclude-states",
+        type=str,
+        default=None,
+        help="Optional comma-separated state codes to exclude (e.g. 'RJ,MH')",
+    )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="Build routing graphs for all states in the database without state filtering",
     )
     parser.add_argument(
         "--limit",
@@ -543,6 +615,11 @@ def main() -> None:
         "--skip-export",
         action="store_true",
         help="Skip database export and build graphs using existing data in docker/routing/data",
+    )
+    parser.add_argument(
+        "--force-export",
+        action="store_true",
+        help="Force fresh database export even if existing network.osm.pbf or network.osm.xml exists",
     )
     parser.add_argument(
         "--format",
@@ -580,10 +657,14 @@ def main() -> None:
     asyncio.run(
         main_pipeline(
             state_code=args.state,
+            states=args.states,
+            exclude_states=args.exclude_states,
+            full=args.full,
             limit=args.limit,
             skip_export=args.skip_export,
             export_format=args.format,
             threads=args.threads,
+            force_export=args.force_export,
             rebuild_osrm=args.rebuild_osrm,
             rebuild_valhalla=args.rebuild_valhalla,
         )

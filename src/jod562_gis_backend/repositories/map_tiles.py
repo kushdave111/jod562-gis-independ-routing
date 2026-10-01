@@ -184,10 +184,16 @@ def _build_filter_clause(layer_key: str, z: int) -> str:
     if layer_key == "waterbodies" and z <= 8:
         return "AND ST_Area(t.geom) > 0.00005"
     if layer_key in ("roads", "road_networks"):
+        clauses = ["AND (t.status IS NULL OR t.status != 'inactive')"]
         if z < 10:
-            return "AND t.road_class IN ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'expressway', 'national_highway')"
-        if z < 12:
-            return "AND (t.road_class IS NULL OR t.road_class NOT IN ('service', 'track', 'path', 'footway', 'cycleway', 'pedestrian', 'steps'))"
+            clauses.append(
+                "AND t.road_class IN ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'expressway', 'national_highway')"
+            )
+        elif z < 12:
+            clauses.append(
+                "AND (t.road_class IS NULL OR t.road_class NOT IN ('service', 'track', 'path', 'footway', 'cycleway', 'pedestrian', 'steps'))"
+            )
+        return " ".join(clauses)
     return ""
 
 

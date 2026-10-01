@@ -204,6 +204,9 @@ def convert_osm_xml_to_pbf(osm_xml_path: Path, osm_pbf_path: Path) -> None:
 async def export_postgis_to_osm(
     output_path: Path,
     state_code: str | None = None,
+    states: str | list[str] | None = None,
+    exclude_states: str | list[str] | None = None,
+    full: bool = False,
     limit: int | None = None,
     chunk_size: int = 5000,
     export_format: str = "pbf",
@@ -254,16 +257,41 @@ async def export_postgis_to_osm(
     )
     logger.info("Exporting road network to: %s", output_path)
 
+    # Parse state filtering parameters
+    target_states: list[str] = []
+    if state_code:
+        target_states.append(state_code.strip().upper())
+    if states:
+        if isinstance(states, str):
+            target_states.extend(
+                [s.strip().upper() for s in states.split(",") if s.strip()]
+            )
+        else:
+            for s in states:
+                target_states.extend(
+                    [c.strip().upper() for c in s.split(",") if c.strip()]
+                )
+
+    excluded_states: list[str] = []
+    if exclude_states:
+        if isinstance(exclude_states, str):
+            excluded_states.extend(
+                [s.strip().upper() for s in exclude_states.split(",") if s.strip()]
+            )
+        else:
+            for s in exclude_states:
+                excluded_states.extend(
+                    [c.strip().upper() for c in s.split(",") if c.strip()]
+                )
+
     node_id_counter = 1
-    # Store packed 64-bit integer coordinate -> node_id for junction endpoints only
-    # Key: ((int(round(lon * 1e6)) & 0xFFFFFFFF) << 32) | (int(round(lat * 1e6)) & 0xFFFFFFFF)
     endpoint_nodes: dict[int, int] = {}
     total_ways = 0
     total_nodes = 0
     start_time = time.time()
 
     async with session_factory() as session:
-        # Build base streaming query selecting raw column tuples (bypassing heavy ORM model hydration)
+        # Build base streaming query selecting raw column tuples
         query = select(
             RoadNetwork.id,
             RoadNetwork.road_class,
@@ -280,12 +308,18 @@ async def export_postgis_to_osm(
             RoadNetwork.max_speed_hgv_kmh,
             RoadNetwork.max_speed_motorcycle_kmh,
             RoadNetwork.geom,
-        ).where(RoadNetwork.status == "active")
-        if state_code:
-            query = query.where(RoadNetwork.state_code == state_code.upper())
+        ).where(RoadNetwork.status != "inactive")
+
+        if target_states:
+            query = query.where(RoadNetwork.state_code.in_(target_states))
+            logger.info("Filtering export for state(s): %s", target_states)
+        elif excluded_states:
+            query = query.where(~RoadNetwork.state_code.in_(excluded_states))
+            logger.info("Exporting roads excluding state(s): %s", excluded_states)
+        elif full:
+            logger.info("Exporting full road network across all active states.")
         else:
-            # Strictly guard against Gujarat partition
-            query = query.where(RoadNetwork.state_code != "GJ")
+            logger.info("Exporting all active roads in database.")
 
         query = query.execution_options(yield_per=chunk_size)
 
@@ -541,7 +575,24 @@ def main() -> None:
         "--state",
         type=str,
         default=None,
-        help="Optional state code filter (e.g. RJ, DL, MH)",
+        help="Optional single state code filter (e.g. GJ, RJ, DL, MH)",
+    )
+    parser.add_argument(
+        "--states",
+        type=str,
+        default=None,
+        help="Optional comma-separated state codes filter (e.g. 'GJ,RJ,MH')",
+    )
+    parser.add_argument(
+        "--exclude-states",
+        type=str,
+        default=None,
+        help="Optional comma-separated state codes to exclude (e.g. 'RJ,MH')",
+    )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="Export all states in the database without state filtering",
     )
     parser.add_argument(
         "--limit",
@@ -563,6 +614,9 @@ def main() -> None:
             export_postgis_to_osm(
                 output_path=args.output,
                 state_code=args.state,
+                states=args.states,
+                exclude_states=args.exclude_states,
+                full=args.full,
                 limit=args.limit,
                 chunk_size=args.chunk_size,
                 export_format=args.format,
