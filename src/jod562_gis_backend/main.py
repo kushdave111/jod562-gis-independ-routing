@@ -290,3 +290,66 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
+
+
+def cli(argv: list[str] | None = None) -> None:
+    """CLI entrypoint for managing and running the JOD562 GIS Platform."""
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="jod562-gis-backend",
+        description="JOD562 GIS Platform & Fleet Engine backend CLI",
+    )
+    subparsers = parser.add_subparsers(dest="command", help="Available subcommands")
+
+    # serve command
+    serve_parser = subparsers.add_parser(
+        "serve", help="Start the FastAPI ASGI server with Uvicorn"
+    )
+    serve_parser.add_argument(
+        "--host",
+        default=getattr(settings, "HOST", "0.0.0.0"),
+        help="Host address to bind",
+    )
+    serve_parser.add_argument(
+        "--port",
+        type=int,
+        default=getattr(settings, "PORT", 8000),
+        help="Port number to bind",
+    )
+    serve_parser.add_argument(
+        "--reload",
+        action="store_true",
+        default=False,
+        help="Enable automatic code reloading",
+    )
+
+    # version command
+    subparsers.add_parser("version", help="Print package version")
+
+    # migrate command
+    subparsers.add_parser("migrate", help="Run database migrations using Alembic")
+
+    args = parser.parse_args(argv)
+
+    if args.command == "version":
+        print("jod562-gis-backend v0.1.0")
+        return
+
+    if args.command == "migrate":
+        import subprocess
+
+        subprocess.run(["alembic", "upgrade", "head"], check=True)
+        return
+
+    if args.command == "serve" or args.command is None:
+        import uvicorn
+
+        host = getattr(args, "host", "0.0.0.0")
+        port = getattr(args, "port", 8000)
+        reload = getattr(args, "reload", False)
+        uvicorn.run("jod562_gis_backend.main:app", host=host, port=port, reload=reload)
+
+
+if __name__ == "__main__":
+    cli()

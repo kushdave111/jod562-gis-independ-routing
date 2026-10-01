@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.scripts]
-jod562-gis-backend = "jod562_gis_backend:main"
+jod562-gis-backend = "jod562_gis_backend.main:cli"
 
 [build-system]
 requires = ["uv_build>=0.12.13,<0.13.0"]
@@ -39,6 +39,7 @@ dev = [
     "pre-commit>=4.6.2",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
+    "pytest-cov>=6.0.0",
     "ruff>=0.16.7",
 ]
 
@@ -69,3 +70,33 @@ ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/*" = ["E402"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+asyncio_mode = "strict"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::RuntimeWarning:unittest.mock",
+]
+markers = [
+    "slow: marks tests as slow running",
+    "integration: marks tests as integration tests requiring live databases or services",
+]
+
+[tool.coverage.run]
+source = ["src/jod562_gis_backend"]
+omit = [
+    "*/tests/*",
+    "*/scripts/*",
+    "*/migrations/*",
+]
+
+[tool.coverage.report]
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+]
