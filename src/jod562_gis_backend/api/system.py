@@ -1,7 +1,8 @@
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -15,7 +16,10 @@ from jod562_gis_backend.auth.dependencies import (
 from jod562_gis_backend.core.metrics import metrics_collector
 from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.db.session import engine
-from jod562_gis_backend.services.preview import render_map_preview_html
+
+PREVIEW_HTML_PATH = (
+    Path(__file__).resolve().parent.parent / "static" / "preview" / "index.html"
+)
 
 system_router = APIRouter()
 
@@ -131,6 +135,6 @@ async def favicon() -> Response:
     return Response(status_code=204)
 
 
-@system_router.get("/preview", response_class=HTMLResponse, include_in_schema=False)
-async def preview_root() -> HTMLResponse:
-    return HTMLResponse(content=render_map_preview_html(), status_code=200)
+@system_router.get("/preview", response_class=FileResponse, include_in_schema=False)
+async def preview_root() -> FileResponse:
+    return FileResponse(PREVIEW_HTML_PATH, media_type="text/html")

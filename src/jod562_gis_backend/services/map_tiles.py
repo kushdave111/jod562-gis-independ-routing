@@ -1,5 +1,8 @@
+import asyncio
 import base64
+import enum
 import logging
+import time
 from typing import Annotated, Any
 
 import httpx
@@ -20,15 +23,126 @@ from jod562_gis_backend.services.map_styles import get_mapbox_style
 
 logger = logging.getLogger(__name__)
 
+
+class CircuitBreakerState(enum.StrEnum):
+    CLOSED = "closed"
+    OPEN = "open"
+    HALF_OPEN = "half_open"
+
+
+class MartinCircuitBreaker:
+    """Enterprise-grade Circuit Breaker for upstream Martin tile engine.
+
+    Protects backend and database connection pool from cascading timeouts and
+    thundering herds during rapid map panning or high concurrency.
+    """
+
+    def __init__(
+        self,
+        failure_threshold: int = 3,
+        cooldown_seconds: float = 15.0,
+    ) -> None:
+        self.failure_threshold = failure_threshold
+        self.cooldown_seconds = cooldown_seconds
+        self.state: CircuitBreakerState = CircuitBreakerState.CLOSED
+        self.consecutive_failures: int = 0
+        self.cooldown_until: float = 0.0
+
+    def should_attempt(self) -> bool:
+        """Return True if Martin should be attempted, False to immediately bypass to PostGIS."""
+        if self.state == CircuitBreakerState.CLOSED:
+            return True
+        now = time.monotonic()
+        if self.state == CircuitBreakerState.OPEN:
+            if now >= self.cooldown_until:
+                self.state = CircuitBreakerState.HALF_OPEN
+                logger.info(
+                    "Martin circuit breaker probe: entering HALF_OPEN state after cooldown"
+                )
+                return True
+            return False
+        # In HALF_OPEN, allow 1 probe request through; subsequent concurrent requests route to PostGIS
+        return False
+
+    def record_success(self) -> None:
+        """Record successful response (200/204) from Martin, closing the breaker."""
+        if self.state != CircuitBreakerState.CLOSED or self.consecutive_failures > 0:
+            logger.info("Martin circuit breaker recovered: state reset to CLOSED")
+        self.consecutive_failures = 0
+        self.state = CircuitBreakerState.CLOSED
+
+    def record_failure(self, reason: str = "") -> None:
+        """Record upstream error or timeout from Martin. Trips breaker to OPEN after threshold."""
+        self.consecutive_failures += 1
+        now = time.monotonic()
+        if (
+            self.state == CircuitBreakerState.HALF_OPEN
+            or self.consecutive_failures >= self.failure_threshold
+        ):
+            self.state = CircuitBreakerState.OPEN
+            self.cooldown_until = now + self.cooldown_seconds
+            logger.warning(
+                f"Martin circuit breaker tripped: OPEN for {self.cooldown_seconds:.1f}s "
+                f"(consecutive failures: {self.consecutive_failures}, reason: {reason})"
+            )
+
+    def reset(self) -> None:
+        """Reset circuit breaker to clean CLOSED state."""
+        self.state = CircuitBreakerState.CLOSED
+        self.consecutive_failures = 0
+        self.cooldown_until = 0.0
+
+
 _martin_http_client: httpx.AsyncClient | None = None
+_martin_circuit_breaker: MartinCircuitBreaker | None = None
+_martin_semaphore: asyncio.Semaphore | None = None
+_in_flight_tasks: dict[str, asyncio.Task[tuple[bytes, str, bool]]] = {}
+_in_flight_lock: asyncio.Lock | None = None
 
 
-def get_martin_http_client(timeout: float = 10.0) -> httpx.AsyncClient:
+def get_martin_circuit_breaker() -> MartinCircuitBreaker:
+    """Return shared Martin circuit breaker singleton."""
+    global _martin_circuit_breaker
+    if _martin_circuit_breaker is None:
+        cfg = get_settings()
+        _martin_circuit_breaker = MartinCircuitBreaker(
+            failure_threshold=cfg.MARTIN_CIRCUIT_BREAKER_FAILURES,
+            cooldown_seconds=cfg.MARTIN_CIRCUIT_BREAKER_COOLDOWN_SECONDS,
+        )
+    return _martin_circuit_breaker
+
+
+def reset_martin_circuit_breaker() -> None:
+    """Reset Martin circuit breaker state (useful for tests and maintenance)."""
+    global _martin_circuit_breaker
+    if _martin_circuit_breaker is not None:
+        _martin_circuit_breaker.reset()
+
+
+def get_martin_semaphore(max_concurrent: int | None = None) -> asyncio.Semaphore:
+    """Return shared semaphore bounding concurrent outbound requests to Martin."""
+    global _martin_semaphore
+    if _martin_semaphore is None:
+        cfg = get_settings()
+        limit = max_concurrent or cfg.MARTIN_MAX_CONCURRENT_REQUESTS
+        _martin_semaphore = asyncio.Semaphore(limit)
+    return _martin_semaphore
+
+
+def get_in_flight_lock() -> asyncio.Lock:
+    """Return shared lock for in-flight task deduplication."""
+    global _in_flight_lock
+    if _in_flight_lock is None:
+        _in_flight_lock = asyncio.Lock()
+    return _in_flight_lock
+
+
+def get_martin_http_client(timeout: float = 3.0) -> httpx.AsyncClient:
     """Return a shared, connection-pooled AsyncClient for Martin tile requests."""
     global _martin_http_client
     if _martin_http_client is None or _martin_http_client.is_closed:
         _martin_http_client = httpx.AsyncClient(
-            timeout=httpx.Timeout(timeout, connect=5.0),
+            timeout=httpx.Timeout(timeout, connect=1.5),
             limits=httpx.Limits(
                 max_keepalive_connections=50,
                 max_connections=100,
@@ -40,10 +154,11 @@ def get_martin_http_client(timeout: float = 10.0) -> httpx.AsyncClient:
 
 async def close_martin_http_client() -> None:
     """Gracefully close the shared Martin HTTP client pool on shutdown."""
-    global _martin_http_client
+    global _martin_http_client, _in_flight_tasks
     if _martin_http_client is not None and not _martin_http_client.is_closed:
         await _martin_http_client.aclose()
         _martin_http_client = None
+    _in_flight_tasks.clear()
 
 
 class MapTileService(BaseGISService):
@@ -104,162 +219,218 @@ class MapTileService(BaseGISService):
             except Exception:  # noqa: BLE001
                 await self.redis.delete(cache_key)
 
-        martin_url = self.settings.MARTIN_URL
-
-        if martin_url:
-            try:
-                if layer == "all":
-                    active_tables = [
-                        v["table"]
-                        for k, v in LAYER_MAPPINGS.items()
-                        if v["minzoom"] <= z <= v["maxzoom"]
-                    ]
-                    seen = set()
-                    unique_tables = []
-                    for t in active_tables:
-                        if t not in seen:
-                            seen.add(t)
-                            unique_tables.append(t)
-                    upstream_layer = ",".join(unique_tables)
-                else:
-                    upstream_layer = LAYER_MAPPINGS.get(layer, {}).get("table", layer)
-
-                if upstream_layer:
-                    client = get_martin_http_client(
-                        self.settings.MARTIN_TIMEOUT_SECONDS
+        flight_key = f"{layer}:{z}:{x}:{y}:{watermarked}"
+        lock = get_in_flight_lock()
+        async with lock:
+            if flight_key in _in_flight_tasks:
+                existing_task = _in_flight_tasks[flight_key]
+            else:
+                existing_task = None
+                new_task = asyncio.create_task(
+                    self._generate_and_cache_tile(
+                        layer, z, x, y, watermarked, cache_key, flight_key
                     )
-                    resp = await client.get(
-                        f"{martin_url.rstrip('/')}/{upstream_layer}/{z}/{x}/{y}"
+                )
+                _in_flight_tasks[flight_key] = new_task
+
+        if existing_task is not None:
+            return await asyncio.shield(existing_task)
+
+        return await new_task
+
+    async def _generate_and_cache_tile(
+        self,
+        layer: str,
+        z: int,
+        x: int,
+        y: int,
+        watermarked: bool,
+        cache_key: str,
+        flight_key: str,
+    ) -> tuple[bytes, str, bool]:
+        try:
+            martin_url = self.settings.MARTIN_URL
+            cb = get_martin_circuit_breaker()
+
+            if martin_url and cb.should_attempt():
+                try:
+                    if layer == "all":
+                        active_tables = [
+                            v["table"]
+                            for k, v in LAYER_MAPPINGS.items()
+                            if v["minzoom"] <= z <= v["maxzoom"]
+                        ]
+                        seen = set()
+                        unique_tables = []
+                        for t in active_tables:
+                            if t not in seen:
+                                seen.add(t)
+                                unique_tables.append(t)
+                        upstream_layer = ",".join(unique_tables)
+                    else:
+                        upstream_layer = LAYER_MAPPINGS.get(layer, {}).get(
+                            "table", layer
+                        )
+
+                    if upstream_layer:
+                        client = get_martin_http_client(
+                            self.settings.MARTIN_TIMEOUT_SECONDS
+                        )
+                        sem = get_martin_semaphore(
+                            self.settings.MARTIN_MAX_CONCURRENT_REQUESTS
+                        )
+                        async with sem:
+                            resp = await client.get(
+                                f"{martin_url.rstrip('/')}/{upstream_layer}/{z}/{x}/{y}"
+                            )
+                        if resp.status_code == 204 or (
+                            resp.status_code == 200 and not resp.content
+                        ):
+                            cb.record_success()
+                            tile_bytes = b""
+                            if self.redis:
+                                try:
+                                    await self.redis.set(
+                                        cache_key,
+                                        "martin:",
+                                        ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
+                                    )
+                                except Exception as e:  # noqa: BLE001
+                                    logger.warning(
+                                        f"Failed to cache empty Martin tile in Redis: {e}"
+                                    )
+                            logger.info(
+                                "Tile served from Martin",
+                                extra={
+                                    "layer": layer,
+                                    "z": z,
+                                    "x": x,
+                                    "y": y,
+                                    "engine": "martin",
+                                    "watermarked": watermarked,
+                                    "size_bytes": 0,
+                                },
+                            )
+                            return tile_bytes, "martin", False
+
+                        if resp.status_code == 200 and resp.content:
+                            cb.record_success()
+                            tile_bytes = resp.content
+                            if watermarked:
+                                wm_bytes = await self.repo.get_mvt_watermark_tile(
+                                    z, x, y
+                                )
+                                if wm_bytes:
+                                    tile_bytes = (
+                                        b"".join([tile_bytes, wm_bytes])
+                                        if tile_bytes
+                                        else wm_bytes
+                                    )
+
+                            if self.redis and tile_bytes:
+                                try:
+                                    b64_str = base64.b64encode(tile_bytes).decode(
+                                        "ascii"
+                                    )
+                                    await self.redis.set(
+                                        cache_key,
+                                        f"martin:{b64_str}",
+                                        ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
+                                    )
+                                except Exception as e:  # noqa: BLE001
+                                    logger.warning(
+                                        f"Failed to cache Martin tile in Redis: {e}"
+                                    )
+                            logger.info(
+                                "Tile served from Martin",
+                                extra={
+                                    "layer": layer,
+                                    "z": z,
+                                    "x": x,
+                                    "y": y,
+                                    "engine": "martin",
+                                    "watermarked": watermarked,
+                                    "size_bytes": len(tile_bytes),
+                                },
+                            )
+                            return tile_bytes, "martin", False
+
+                        if resp.status_code not in (200, 204):
+                            body_snippet = (
+                                resp.text[:150].strip() if resp.text else "No content"
+                            )
+                            cb.record_failure(f"HTTP {resp.status_code}")
+                            logger.warning(
+                                f"Martin upstream error: HTTP {resp.status_code} ({body_snippet})",
+                                extra={
+                                    "layer": layer,
+                                    "z": z,
+                                    "x": x,
+                                    "y": y,
+                                },
+                            )
+                except Exception as e:  # noqa: BLE001
+                    error_detail = (
+                        f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
                     )
-                    if resp.status_code == 204 or (
-                        resp.status_code == 200 and not resp.content
-                    ):
-                        tile_bytes = b""
-                        if self.redis:
-                            try:
-                                await self.redis.set(
-                                    cache_key,
-                                    "martin:",
-                                    ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
-                                )
-                            except Exception as e:  # noqa: BLE001
-                                logger.warning(
-                                    f"Failed to cache empty Martin tile in Redis: {e}"
-                                )
-                        logger.info(
-                            "Tile served from Martin",
-                            extra={
-                                "layer": layer,
-                                "z": z,
-                                "x": x,
-                                "y": y,
-                                "engine": "martin",
-                                "watermarked": watermarked,
-                                "size_bytes": 0,
-                            },
-                        )
-                        return tile_bytes, "martin", False
-
-                    if resp.status_code == 200 and resp.content:
-                        tile_bytes = resp.content
-                        if watermarked:
-                            wm_bytes = await self.repo.get_mvt_watermark_tile(z, x, y)
-                            if wm_bytes:
-                                tile_bytes = (
-                                    b"".join([tile_bytes, wm_bytes])
-                                    if tile_bytes
-                                    else wm_bytes
-                                )
-
-                        if self.redis and tile_bytes:
-                            try:
-                                b64_str = base64.b64encode(tile_bytes).decode("ascii")
-                                await self.redis.set(
-                                    cache_key,
-                                    f"martin:{b64_str}",
-                                    ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
-                                )
-                            except Exception as e:  # noqa: BLE001
-                                logger.warning(
-                                    f"Failed to cache Martin tile in Redis: {e}"
-                                )
-                        logger.info(
-                            "Tile served from Martin",
-                            extra={
-                                "layer": layer,
-                                "z": z,
-                                "x": x,
-                                "y": y,
-                                "engine": "martin",
-                                "watermarked": watermarked,
-                                "size_bytes": len(tile_bytes),
-                            },
-                        )
-                        return tile_bytes, "martin", False
-
-                    if resp.status_code not in (200, 204):
-                        body_snippet = (
-                            resp.text[:150].strip() if resp.text else "No content"
-                        )
-                        logger.warning(
-                            f"Martin upstream error: HTTP {resp.status_code} ({body_snippet})",
-                            extra={
-                                "layer": layer,
-                                "z": z,
-                                "x": x,
-                                "y": y,
-                            },
-                        )
-            except Exception as e:  # noqa: BLE001
-                error_detail = (
-                    f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
-                )
-                logger.warning(
-                    f"Failed to get tile from Martin: {error_detail}",
-                    extra={
-                        "layer": layer,
-                        "z": z,
-                        "x": x,
-                        "y": y,
-                    },
+                    cb.record_failure(error_detail)
+                    logger.warning(
+                        f"Failed to get tile from Martin: {error_detail}",
+                        extra={
+                            "layer": layer,
+                            "z": z,
+                            "x": x,
+                            "y": y,
+                        },
+                    )
+            elif martin_url and not cb.should_attempt():
+                logger.debug(
+                    "Martin circuit breaker is OPEN, bypassing upstream to PostGIS (0ms delay)",
+                    extra={"layer": layer, "z": z, "x": x, "y": y},
                 )
 
-        if layer == "all":
-            tile_bytes = await self.repo.get_composite_mvt_tile(z, x, y)
-        else:
-            tile_bytes = await self.repo.get_mvt_tile(layer, z, x, y)
+            if layer == "all":
+                tile_bytes = await self.repo.get_composite_mvt_tile(z, x, y)
+            else:
+                tile_bytes = await self.repo.get_mvt_tile(layer, z, x, y)
 
-        if watermarked and tile_bytes:
-            wm_bytes = await self.repo.get_mvt_watermark_tile(z, x, y)
-            if wm_bytes:
-                tile_bytes = b"".join([tile_bytes, wm_bytes])
+            if watermarked and tile_bytes:
+                wm_bytes = await self.repo.get_mvt_watermark_tile(z, x, y)
+                if wm_bytes:
+                    tile_bytes = b"".join([tile_bytes, wm_bytes])
 
-        if self.redis:
-            try:
-                b64_str = (
-                    base64.b64encode(tile_bytes).decode("ascii") if tile_bytes else ""
-                )
-                await self.redis.set(
-                    cache_key,
-                    f"postgis:{b64_str}",
-                    ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
-                )
-            except Exception as e:  # noqa: BLE001
-                logger.warning(f"Failed to cache PostGIS tile in Redis: {e}")
+            if self.redis:
+                try:
+                    b64_str = (
+                        base64.b64encode(tile_bytes).decode("ascii")
+                        if tile_bytes
+                        else ""
+                    )
+                    await self.redis.set(
+                        cache_key,
+                        f"postgis:{b64_str}",
+                        ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
+                    )
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(f"Failed to cache PostGIS tile in Redis: {e}")
 
-        logger.info(
-            "Tile served from PostGIS",
-            extra={
-                "layer": layer,
-                "z": z,
-                "x": x,
-                "y": y,
-                "engine": "postgis",
-                "watermarked": watermarked,
-                "size_bytes": len(tile_bytes) if tile_bytes else 0,
-            },
-        )
-        return tile_bytes or b"", "postgis", False
+            logger.info(
+                "Tile served from PostGIS",
+                extra={
+                    "layer": layer,
+                    "z": z,
+                    "x": x,
+                    "y": y,
+                    "engine": "postgis",
+                    "watermarked": watermarked,
+                    "size_bytes": len(tile_bytes) if tile_bytes else 0,
+                },
+            )
+            return tile_bytes or b"", "postgis", False
+        finally:
+            lock = get_in_flight_lock()
+            async with lock:
+                _in_flight_tasks.pop(flight_key, None)
 
     async def get_layer_geojson(
         self,

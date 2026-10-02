@@ -54,6 +54,12 @@ services:
       - --listen-addresses
       - 0.0.0.0:3001
       - postgresql://${POSTGRES_USER:-jod562_user}:${POSTGRES_PASSWORD:-jod562_pass}@${MARTIN_POSTGRES_HOST:-host.docker.internal}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-jod562_gis}
+    healthcheck:
+      test: [ "CMD-SHELL", "wget --spider http://127.0.0.1:3001/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       gis-network:
         aliases:

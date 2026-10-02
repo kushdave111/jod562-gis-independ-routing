@@ -99,7 +99,10 @@ class Settings(BaseSettings):
 
     # Martin Server Configuration
     MARTIN_URL: str | None = "http://gisserver:3001"
-    MARTIN_TIMEOUT_SECONDS: float = 10.0
+    MARTIN_TIMEOUT_SECONDS: float = 3.0
+    MARTIN_CIRCUIT_BREAKER_FAILURES: int = 3
+    MARTIN_CIRCUIT_BREAKER_COOLDOWN_SECONDS: float = 15.0
+    MARTIN_MAX_CONCURRENT_REQUESTS: int = 20
     MAP_TILE_CACHE_TTL_SECONDS: int = 86400  # 1 day
 
     # Routing Engine Configurations

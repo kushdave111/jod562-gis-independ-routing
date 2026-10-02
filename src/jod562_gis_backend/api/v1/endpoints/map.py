@@ -1,8 +1,9 @@
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse
 
+from jod562_gis_backend.api.system import PREVIEW_HTML_PATH
 from jod562_gis_backend.auth.dependencies import CurrentPrincipal, OptionalPrincipal
 from jod562_gis_backend.core.exceptions import BadRequestError
 from jod562_gis_backend.core.responses import success_response
@@ -13,15 +14,14 @@ from jod562_gis_backend.schemas.map_tiles import (
 )
 from jod562_gis_backend.services.fonts import FontGlyphServiceDep
 from jod562_gis_backend.services.map_tiles import MapTileServiceDep
-from jod562_gis_backend.services.preview import render_map_preview_html
 
 router = APIRouter()
 
 
-@router.get("/preview", response_class=HTMLResponse)
-async def get_map_preview() -> HTMLResponse:
+@router.get("/preview", response_class=FileResponse)
+async def get_map_preview() -> FileResponse:
     """Return interactive MapLibre map inspector UI to verify vector tiles."""
-    return HTMLResponse(content=render_map_preview_html(), status_code=200)
+    return FileResponse(PREVIEW_HTML_PATH, media_type="text/html")
 
 
 @router.get("/fonts/{fontstack}/{range_pbf}", response_class=Response)

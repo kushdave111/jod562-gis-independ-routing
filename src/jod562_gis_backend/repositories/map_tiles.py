@@ -52,7 +52,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
     "districts": {
         "table": "district_boundary",
         "description": "District administrative boundaries",
-        "minzoom": 4,
+        "minzoom": 8,
         "maxzoom": 16,
         "geom_type": "MULTIPOLYGON",
         "fields": {
@@ -66,7 +66,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
     "railways": {
         "table": "rail_networks",
         "description": "Railway tracks and lines",
-        "minzoom": 6,
+        "minzoom": 8,
         "maxzoom": 20,
         "geom_type": "MULTILINESTRING",
         "fields": {
@@ -81,7 +81,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
     "waterways": {
         "table": "waterbody_line",
         "description": "Linear waterways, rivers, and streams",
-        "minzoom": 7,
+        "minzoom": 5,
         "maxzoom": 20,
         "geom_type": "MULTILINESTRING",
         "fields": {
@@ -95,7 +95,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
     "waterbodies": {
         "table": "waterbody_polygon",
         "description": "Areal waterbodies, lakes, and reservoirs",
-        "minzoom": 6,
+        "minzoom": 5,
         "maxzoom": 20,
         "geom_type": "MULTIPOLYGON",
         "fields": {
@@ -108,7 +108,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
     "transport_areas": {
         "table": "transport_areas",
         "description": "Transportation hubs, depots, and terminals",
-        "minzoom": 8,
+        "minzoom": 6,
         "maxzoom": 20,
         "geom_type": "MULTIPOLYGON",
         "fields": {
@@ -136,7 +136,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
     "roads": {
         "table": "road_networks",
         "description": "Road network edges with classification and routing attributes",
-        "minzoom": 7,
+        "minzoom": 4,
         "maxzoom": 22,
         "geom_type": "MULTILINESTRING",
         "fields": {
@@ -180,20 +180,62 @@ def _build_geom_expression(layer_key: str, tol: float) -> str:
 
 
 def _build_filter_clause(layer_key: str, z: int) -> str:
-    """Apply zoom-level spatial and attribute optimizations for high-density layers."""
-    if layer_key == "waterbodies" and z <= 8:
-        return "AND ST_Area(t.geom) > 0.00005"
+    """Apply zoom-level spatial and attribute optimizations for high-density layers as per Google-like specification."""
+    if layer_key in ("waterways", "waterbody_line"):
+        if z <= 6:
+            return "AND (t.fclass IN ('river', 'major_river') OR t.width >= 20)"
+        if z < 11:
+            return "AND (t.fclass IS NULL OR t.fclass NOT IN ('stream', 'canal', 'drain', 'ditch'))"
+        if z < 14:
+            return "AND (t.fclass IS NULL OR t.fclass NOT IN ('drain', 'ditch'))"
+        return ""
+
+    if layer_key in ("waterbodies", "waterbody_polygon"):
+        if z <= 6:
+            return "AND ST_Area(t.geom) > 0.001"
+        if z <= 8:
+            return "AND ST_Area(t.geom) > 0.00005"
+        if z < 14:
+            return "AND ST_Area(t.geom) > 0.000005"
+        return ""
+
+    if layer_key == "transport_areas":
+        if z < 10:
+            return "AND t.fclass IN ('airport', 'aerodrome')"
+        return ""
+
     if layer_key in ("roads", "road_networks"):
         clauses = ["AND (t.status IS NULL OR t.status != 'inactive')"]
-        if z < 10:
+        if z <= 5:
             clauses.append(
-                "AND t.road_class IN ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'expressway', 'national_highway')"
+                "AND t.road_class IN ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'expressway', 'national_highway')"
+            )
+        elif z == 6:
+            clauses.append(
+                "AND t.road_class IN ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'expressway', 'national_highway', 'primary', 'primary_link', 'state_highway')"
+            )
+        elif z < 10:
+            clauses.append(
+                "AND t.road_class IN ('motorway', 'motorway_link', 'trunk', 'trunk_link', 'expressway', 'national_highway', 'primary', 'primary_link', 'state_highway', 'secondary', 'secondary_link', 'tertiary', 'tertiary_link')"
             )
         elif z < 12:
             clauses.append(
+                "AND (t.road_class IS NULL OR t.road_class NOT IN ('service', 'track', 'path', 'footway', 'cycleway', 'pedestrian', 'steps', 'residential', 'living_street'))"
+            )
+        elif z < 13:
+            clauses.append(
+                "AND (t.road_class IS NULL OR t.road_class NOT IN ('service', 'track', 'path', 'footway', 'cycleway', 'pedestrian', 'steps', 'residential', 'living_street'))"
+            )
+        elif z < 14:
+            clauses.append(
                 "AND (t.road_class IS NULL OR t.road_class NOT IN ('service', 'track', 'path', 'footway', 'cycleway', 'pedestrian', 'steps'))"
             )
+        elif z < 16:
+            clauses.append(
+                "AND (t.road_class IS NULL OR t.road_class NOT IN ('track', 'path', 'footway', 'cycleway', 'pedestrian', 'steps'))"
+            )
         return " ".join(clauses)
+
     return ""
 
 

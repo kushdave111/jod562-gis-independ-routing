@@ -411,6 +411,9 @@ def build_valhalla_tiles(
     )
 
     # 3. Build Valhalla tiles from sorted OSM PBF
+    tiles_dir = VALHALLA_DATA_DIR / "valhalla_tiles"
+    tiles_dir.mkdir(parents=True, exist_ok=True)
+
     run_command(
         [
             "docker",
@@ -444,6 +447,7 @@ def build_valhalla_tiles(
             "-c",
             "/custom_files/valhalla.json",
             "-v",
+            "--overwrite",
         ],
         "Valhalla Build Tile Extract (.tar)",
     )

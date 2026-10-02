@@ -1,9 +1,11 @@
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.staticfiles import StaticFiles
 
 from jod562_gis_backend.api.system import system_router
 from jod562_gis_backend.api.v1.router import api_v1_router
@@ -76,6 +78,10 @@ def create_app() -> FastAPI:
     )
 
     register_exception_handlers(app)
+
+    static_dir = Path(__file__).resolve().parent / "static"
+    if static_dir.is_dir():
+        app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
     app.include_router(system_router)
     app.include_router(api_v1_router, prefix=settings.API_V1_PREFIX)

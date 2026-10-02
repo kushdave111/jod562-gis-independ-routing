@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import time
 import urllib.parse
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -15,11 +17,18 @@ from jod562_gis_backend.auth.principal import AuthPrincipal
 from jod562_gis_backend.main import app
 from jod562_gis_backend.repositories.map_tiles import MapTileRepository
 from jod562_gis_backend.schemas.map_tiles import LayerMetadata, TileJSON
-from jod562_gis_backend.services.map_tiles import MapTileService, get_map_tile_service
+from jod562_gis_backend.services.map_tiles import (
+    CircuitBreakerState,
+    MapTileService,
+    get_map_tile_service,
+    get_martin_circuit_breaker,
+    reset_martin_circuit_breaker,
+)
 
 
 @pytest.fixture(autouse=True)
 def setup_dependencies():
+    reset_martin_circuit_breaker()
     mock_principal = AuthPrincipal(
         api_key=ApiKeyContext(
             key_id="test_key_1",
@@ -30,6 +39,7 @@ def setup_dependencies():
     )
     app.dependency_overrides[get_current_principal] = lambda: mock_principal
     yield
+    reset_martin_circuit_breaker()
     app.dependency_overrides.clear()
 
 
@@ -501,8 +511,16 @@ async def test_martin_composite_tile_query_construction():
         called_url = mock_get.call_args[0][0]
         assert "http://mock-martin:3001/" in called_url
         assert "state_boundary" in called_url
-        assert "district_boundary" in called_url
+        assert "road_networks" in called_url
         assert "/4/11/7" in called_url
+
+        # At z=8, district boundaries and detailed layers become active
+        mock_get.reset_mock()
+        await service.get_tile("all", 8, 179, 111, watermarked=False)
+        called_url_z8 = mock_get.call_args[0][0]
+        assert "district_boundary" in called_url_z8
+        assert "road_networks" in called_url_z8
+        assert "rail_networks" in called_url_z8
 
 
 @pytest.mark.asyncio
@@ -681,3 +699,121 @@ async def test_martin_timeout_descriptive_error_logging(caplog):
         service.repo.get_composite_mvt_tile.assert_called_once_with(10, 719, 456)
         # Verify the exception type is present and not an empty string
         assert any("ReadTimeout" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_martin_circuit_breaker_trips_to_open_after_threshold():
+    """Verify circuit breaker trips to OPEN after consecutive failures and bypasses Martin."""
+    dummy_db = AsyncMock()
+    dummy_redis = AsyncMock()
+    dummy_redis.get.return_value = None
+    service = MapTileService(db=dummy_db, redis=dummy_redis)
+    service.settings.MARTIN_URL = "http://mock-martin:3001"
+    service.repo.get_composite_mvt_tile = AsyncMock(return_value=b"\x1a\x04pg_tile")
+
+    cb = get_martin_circuit_breaker()
+    cb.reset()
+
+    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+        mock_get.side_effect = httpx.ReadTimeout("Timeout 1")
+
+        # Request 1: failure 1
+        _b1, eng1, _ = await service.get_tile("all", 5, 20, 13, watermarked=False)
+        assert eng1 == "postgis"
+        assert cb.consecutive_failures == 1
+        assert cb.state == CircuitBreakerState.CLOSED
+
+        # Request 2: failure 2
+        mock_get.side_effect = httpx.ReadTimeout("Timeout 2")
+        _b2, eng2, _ = await service.get_tile("all", 5, 20, 14, watermarked=False)
+        assert eng2 == "postgis"
+        assert cb.consecutive_failures == 2
+        assert cb.state == CircuitBreakerState.CLOSED
+
+        # Request 3: failure 3 -> trips to OPEN
+        mock_get.side_effect = httpx.ReadTimeout("Timeout 3")
+        _b3, eng3, _ = await service.get_tile("all", 5, 20, 15, watermarked=False)
+        assert eng3 == "postgis"
+        assert cb.consecutive_failures == 3
+        assert cb.state == CircuitBreakerState.OPEN
+
+        # Request 4: while OPEN, Martin client.get must NOT be called at all!
+        mock_get.reset_mock()
+        _b4, eng4, _ = await service.get_tile("all", 5, 20, 16, watermarked=False)
+        assert eng4 == "postgis"
+        mock_get.assert_not_called()  # 0ms bypass directly to PostGIS!
+
+
+@pytest.mark.asyncio
+async def test_martin_circuit_breaker_half_open_probe_and_recovery():
+    """Verify circuit breaker transitions to HALF_OPEN after cooldown and recovers to CLOSED."""
+    dummy_db = AsyncMock()
+    dummy_redis = AsyncMock()
+    dummy_redis.get.return_value = None
+    service = MapTileService(db=dummy_db, redis=dummy_redis)
+    service.settings.MARTIN_URL = "http://mock-martin:3001"
+    service.repo.get_composite_mvt_tile = AsyncMock(return_value=b"\x1a\x04pg_tile")
+
+    cb = get_martin_circuit_breaker()
+    cb.reset()
+
+    # Artificially trip to OPEN with expired cooldown
+    cb.state = CircuitBreakerState.OPEN
+    cb.cooldown_until = time.monotonic() - 1.0
+
+    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b"\x1a\x04healthy_martin_tile"
+        mock_get.return_value = mock_resp
+
+        # Probe request should be allowed through to Martin
+        tile_bytes, engine, _ = await service.get_tile(
+            "all", 6, 40, 26, watermarked=False
+        )
+        assert engine == "martin"
+        assert tile_bytes == b"\x1a\x04healthy_martin_tile"
+        assert cb.state == CircuitBreakerState.CLOSED
+        assert cb.consecutive_failures == 0
+
+
+@pytest.mark.asyncio
+async def test_single_flight_tile_deduplication():
+    """Verify simultaneous duplicate tile requests coalesce into a single upstream fetch."""
+    dummy_db = AsyncMock()
+    dummy_redis = AsyncMock()
+    dummy_redis.get.return_value = None
+    service = MapTileService(db=dummy_db, redis=dummy_redis)
+    service.settings.MARTIN_URL = "http://mock-martin:3001"
+
+    cb = get_martin_circuit_breaker()
+    cb.reset()
+
+    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+
+        async def slow_martin_fetch(*args, **kwargs):
+            await asyncio.sleep(0.05)
+            resp = MagicMock()
+            resp.status_code = 200
+            resp.content = b"\x1a\x04shared_tile"
+            return resp
+
+        mock_get.side_effect = slow_martin_fetch
+
+        # Launch 5 concurrent identical requests for the exact same tile
+        results = await asyncio.gather(
+            service.get_tile("all", 9, 359, 222, watermarked=False),
+            service.get_tile("all", 9, 359, 222, watermarked=False),
+            service.get_tile("all", 9, 359, 222, watermarked=False),
+            service.get_tile("all", 9, 359, 222, watermarked=False),
+            service.get_tile("all", 9, 359, 222, watermarked=False),
+        )
+
+        assert len(results) == 5
+        for tile_bytes, engine, is_hit in results:
+            assert tile_bytes == b"\x1a\x04shared_tile"
+            assert engine == "martin"
+            assert is_hit is False
+
+        # Martin upstream should have been called only ONCE!
+        assert mock_get.call_count == 1

@@ -10,7 +10,6 @@ from jod562_gis_backend.services.map_tiles import (
     get_map_tile_service,
 )
 from jod562_gis_backend.services.places import PlacesService, PlacesServiceDep
-from jod562_gis_backend.services.preview import render_map_preview_html
 from jod562_gis_backend.services.routing import (
     RoutingService,
     RoutingServiceDep,
@@ -30,5 +29,4 @@ __all__ = [
     "RoutingServiceDep",
     "get_map_tile_service",
     "get_routing_service",
-    "render_map_preview_html",
 ]
