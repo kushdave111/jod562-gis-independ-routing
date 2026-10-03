@@ -7,8 +7,10 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
+import orjson
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy import update
@@ -26,6 +28,14 @@ if #data > 0 then
     redis.call('DEL', KEYS[1])
 end
 return data
+"""
+
+DRAIN_EVENTS_SCRIPT = """
+local events = redis.call('LRANGE', KEYS[1], 0, tonumber(ARGV[1]) - 1)
+if #events > 0 then
+    redis.call('LTRIM', KEYS[1], #events, -1)
+end
+return events
 """
 
 
@@ -118,6 +128,102 @@ async def post_to_app_team(
     return False
 
 
+async def drain_events_buffer(
+    redis: Redis, key: str, max_count: int = 500
+) -> list[dict[str, Any]]:
+    """Atomically read and remove up to max_count events from the Redis pending events list."""
+    try:
+        raw_events = await redis.eval(DRAIN_EVENTS_SCRIPT, 1, key, max_count)
+        if not raw_events:
+            return []
+        events: list[dict[str, Any]] = []
+        for raw in raw_events:
+            event_str = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+            try:
+                events.append(orjson.loads(event_str))
+            except Exception:
+                continue
+        return events
+    except RedisError as e:
+        logger.warning("Error draining Redis pending events key %s: %s", key, e)
+    return []
+
+
+async def post_single_event_to_app_team(
+    event_payload: dict,
+    endpoint: str,
+    secret: str,
+    retry_delays: list[int],
+    redis: Redis,
+    client: httpx.AsyncClient | None = None,
+) -> bool:
+    """Send signed single event payload to App Team endpoint with backoff and DLQ fallback."""
+    payload_body = json.dumps(event_payload, sort_keys=True).encode("utf-8")
+    signature = _sign_payload(payload_body, secret)
+
+    headers = {
+        "Content-Type": "application/json",
+        "X-HMAC-Signature": signature,
+    }
+
+    delays = [0] + retry_delays
+    event_id = event_payload.get("external_event_id", "unknown")
+
+    async def _send(c: httpx.AsyncClient) -> bool:
+        for attempt, delay in enumerate(delays):
+            if delay > 0:
+                await asyncio.sleep(delay)
+            try:
+                resp = await c.post(endpoint, json=event_payload, headers=headers)
+                if resp.is_success:
+                    logger.debug(
+                        "Successfully synced event %s to App Team endpoint",
+                        event_id,
+                    )
+                    return True
+                logger.warning(
+                    "App Team endpoint returned status %s for event %s on attempt %d: %s",
+                    resp.status_code,
+                    event_id,
+                    attempt + 1,
+                    resp.text,
+                )
+            except httpx.HTTPError as e:
+                logger.warning(
+                    "HTTP connection error to App Team endpoint for event %s on attempt %d: %s",
+                    event_id,
+                    attempt + 1,
+                    e,
+                )
+        return False
+
+    success = False
+    if client is not None:
+        success = await _send(client)
+    else:
+        async with httpx.AsyncClient(timeout=10.0) as local_client:
+            success = await _send(local_client)
+
+    if not success:
+        # All retries failed -> move to Redis Dead Letter Queue
+        event_payload_with_sig = dict(event_payload)
+        event_payload_with_sig["hmac_sha256"] = signature
+        try:
+            await redis.lpush(
+                settings.USAGE_DLQ_KEY, json.dumps(event_payload_with_sig)
+            )
+            logger.error(
+                "Exhausted retries for event %s; pushed to DLQ '%s'",
+                event_id,
+                settings.USAGE_DLQ_KEY,
+            )
+        except RedisError as e:
+            logger.error("Failed to push event %s to DLQ: %s", event_id, e)
+        return False
+
+    return True
+
+
 async def flush_usage_batch(
     redis: Redis, session_factory: Callable[[], AsyncSession]
 ) -> None:
@@ -136,144 +242,151 @@ async def flush_usage_batch(
             counter_keys.append(key_str)
     except RedisError as e:
         logger.error("Failed to scan Redis counter keys: %s", e)
-        return
 
-    if not counter_keys:
-        return
-
-    # 2. Drain each key atomically
+    # 2. Drain each key atomically if present
     entries: list[dict] = []
     key_2xx_deltas: dict[str, int] = defaultdict(int)
 
-    for key_name in counter_keys:
-        data = await drain_counter_key(redis, key_name)
-        if not data or "count" not in data:
-            continue
+    if counter_keys:
+        for key_name in counter_keys:
+            data = await drain_counter_key(redis, key_name)
+            if not data or "count" not in data:
+                continue
 
+            try:
+                count = int(data.get("count", 0))
+            except ValueError:
+                continue
+
+            if count <= 0:
+                continue
+
+            org_id = data.get("org_id", "")
+            key_id = data.get("key_id", "")
+            endpoint = data.get("endpoint", "")
+            status = data.get("status", "2xx")
+            error_reason = data.get("error_reason")
+
+            entries.append(
+                {
+                    "org_id": org_id,
+                    "key_id": key_id,
+                    "endpoint": endpoint,
+                    "status": status,
+                    "error_reason": error_reason,
+                    "count": count,
+                }
+            )
+
+            if status == "2xx" and key_id:
+                key_2xx_deltas[key_id] += count
+
+        # Clean up transient org totals
         try:
-            count = int(data.get("count", 0))
-        except ValueError:
-            continue
-
-        if count <= 0:
-            continue
-
-        org_id = data.get("org_id", "")
-        key_id = data.get("key_id", "")
-        endpoint = data.get("endpoint", "")
-        status = data.get("status", "2xx")
-        error_reason = data.get("error_reason")
-
-        entries.append(
-            {
-                "org_id": org_id,
-                "key_id": key_id,
-                "endpoint": endpoint,
-                "status": status,
-                "error_reason": error_reason,
-                "count": count,
-            }
-        )
-
-        if status == "2xx" and key_id:
-            key_2xx_deltas[key_id] += count
-
-    # Clean up transient org totals
-    try:
-        org_keys = [
-            k.decode("utf-8") if isinstance(k, bytes) else str(k)
-            async for k in redis.scan_iter(match=f"{prefix}:org:*")
-        ]
-        if org_keys:
-            await redis.delete(*org_keys)
-    except RedisError as e:
-        logger.warning("Failed to clean org counters in Redis: %s", e)
-
-    if not entries:
-        return
+            org_keys = [
+                k.decode("utf-8") if isinstance(k, bytes) else str(k)
+                async for k in redis.scan_iter(match=f"{prefix}:org:*")
+            ]
+            if org_keys:
+                await redis.delete(*org_keys)
+        except RedisError as e:
+            logger.warning("Failed to clean org counters in Redis: %s", e)
 
     # 3. Update PostgreSQL: update api_keys.monthly_usage and insert audit records
-    async with session_factory() as session:
-        try:
-            # 3a. Update monthly_usage for 2xx callers
-            for key_id, delta in key_2xx_deltas.items():
-                try:
-                    key_uuid = uuid.UUID(key_id)
-                    await session.execute(
-                        update(ApiKey)
-                        .where(ApiKey.id == key_uuid)
-                        .values(monthly_usage=ApiKey.monthly_usage + delta)
-                    )
-                except ValueError:
-                    # Ignore dev / non-UUID keys
-                    logger.debug(
-                        "Skipping monthly_usage update for non-UUID key_id: %s", key_id
-                    )
+    if entries:
+        async with session_factory() as session:
+            try:
+                # 3a. Update monthly_usage for 2xx callers
+                for key_id, delta in key_2xx_deltas.items():
+                    try:
+                        key_uuid = uuid.UUID(key_id)
+                        await session.execute(
+                            update(ApiKey)
+                            .where(ApiKey.id == key_uuid)
+                            .values(monthly_usage=ApiKey.monthly_usage + delta)
+                        )
+                    except ValueError:
+                        # Ignore dev / non-UUID keys
+                        logger.debug(
+                            "Skipping monthly_usage update for non-UUID key_id: %s",
+                            key_id,
+                        )
 
-            # 3b. Insert reconciliation log rows
-            log_records = [
-                UsageReconciliationLog(
-                    id=uuid.uuid4(),
-                    org_id=e["org_id"],
-                    key_id=e["key_id"],
-                    endpoint=e["endpoint"],
-                    window_start=window_start,
-                    window_end=window_end,
-                    count=e["count"],
-                    batch_id=batch_id,
-                    synced_at=now,
-                    row_type="flush",
-                    status=e["status"],
-                    error_reason=e["error_reason"],
+                # 3b. Insert reconciliation log rows
+                log_records = [
+                    UsageReconciliationLog(
+                        id=uuid.uuid4(),
+                        org_id=e["org_id"],
+                        key_id=e["key_id"],
+                        endpoint=e["endpoint"],
+                        window_start=window_start,
+                        window_end=window_end,
+                        count=e["count"],
+                        batch_id=batch_id,
+                        synced_at=now,
+                        row_type="flush",
+                        status=e["status"],
+                        error_reason=e["error_reason"],
+                    )
+                    for e in entries
+                ]
+                session.add_all(log_records)
+                await session.commit()
+                logger.info(
+                    "Persisted usage batch %s: %d entries, %d total 2xx increments",
+                    batch_id,
+                    len(entries),
+                    sum(key_2xx_deltas.values()),
                 )
-                for e in entries
-            ]
-            session.add_all(log_records)
-            await session.commit()
-            logger.info(
-                "Persisted usage batch %s: %d entries, %d total 2xx increments",
-                batch_id,
-                len(entries),
-                sum(key_2xx_deltas.values()),
-            )
-        except Exception as e:
-            await session.rollback()
-            logger.error(
-                "Failed to commit usage batch %s to PostgreSQL: %s", batch_id, e
-            )
-            return
+            except Exception as e:
+                await session.rollback()
+                logger.error(
+                    "Failed to commit usage batch %s to PostgreSQL: %s", batch_id, e
+                )
 
-    # 4. Outbound POST to App Team endpoint
+    # 4. Outbound Event Sync to App Team endpoint
+    events_buffer_key = settings.USAGE_EVENTS_BUFFER_KEY
+    events = await drain_events_buffer(
+        redis, events_buffer_key, max_count=settings.USAGE_EVENT_MAX_BATCH_SIZE
+    )
+
     app_team_endpoint = settings.APP_TEAM_USAGE_ENDPOINT
     if app_team_endpoint:
-        payload = {
-            "batch_id": batch_id,
-            "window_start": window_start.isoformat(),
-            "window_end": window_end.isoformat(),
-            "entries": [
-                {
-                    "org_id": e["org_id"],
-                    "key_id": e["key_id"],
-                    "endpoint": e["endpoint"],
-                    "status": e["status"],
-                    "reason": e["error_reason"],
-                    "count": e["count"],
-                }
-                for e in entries
-            ],
-        }
-        await post_to_app_team(
-            batch_payload=payload,
-            endpoint=app_team_endpoint,
-            secret=settings.APP_TEAM_HMAC_SECRET,
-            retry_delays=settings.USAGE_BATCH_RETRY_DELAYS,
-            redis=redis,
-        )
+        if events:
+            sem = asyncio.Semaphore(10)
+            async with httpx.AsyncClient(timeout=10.0) as client:
+
+                async def _dispatch_one(evt: dict[str, Any]) -> bool:
+                    async with sem:
+                        return await post_single_event_to_app_team(
+                            event_payload=evt,
+                            endpoint=app_team_endpoint,
+                            secret=settings.APP_TEAM_HMAC_SECRET,
+                            retry_delays=settings.USAGE_BATCH_RETRY_DELAYS,
+                            redis=redis,
+                            client=client,
+                        )
+
+                results = await asyncio.gather(*[_dispatch_one(evt) for evt in events])
+                success_count = sum(1 for r in results if r)
+                logger.info(
+                    "Flushed %d usage events to App Team (%d succeeded, %d failed/DLQ)",
+                    len(events),
+                    success_count,
+                    len(events) - success_count,
+                )
     else:
-        logger.debug(
-            "APP_TEAM_USAGE_ENDPOINT is not configured; skipping external sync for batch %s",
-            batch_id,
-        )
+        if events:
+            logger.debug(
+                "APP_TEAM_USAGE_ENDPOINT is not configured; skipping external sync for %d event(s)",
+                len(events),
+            )
 
 
-__all__ = ["drain_counter_key", "flush_usage_batch", "post_to_app_team"]
+__all__ = [
+    "drain_counter_key",
+    "drain_events_buffer",
+    "flush_usage_batch",
+    "post_single_event_to_app_team",
+    "post_to_app_team",
+]

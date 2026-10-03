@@ -1,5 +1,10 @@
 import logging
+import re
+from datetime import UTC, datetime
+from http import HTTPStatus
+from typing import Any
 
+import orjson
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
@@ -94,9 +99,66 @@ async def increment_usage(
         )
 
 
+def extract_org_id_int(org_id_val: Any) -> int | None:
+    """Extract a positive integer organization ID from int or string representation.
+
+    Examples:
+      15 -> 15
+      "15" -> 15
+      "org_15" -> 15
+      "demo" -> None
+      -1 -> None
+    """
+    if isinstance(org_id_val, int):
+        return org_id_val if org_id_val > 0 else None
+    if isinstance(org_id_val, str):
+        match = re.search(r"\d+", org_id_val)
+        if match:
+            try:
+                val = int(match.group())
+                return val if val > 0 else None
+            except ValueError:
+                return None
+    return None
+
+
+def format_response_code(status_code: int) -> str:
+    """Format status code for App Backend: e.g. '200' or '504_GATEWAY_TIMEOUT'."""
+    if 200 <= status_code < 300:
+        return str(status_code)
+    try:
+        phrase = HTTPStatus(status_code).name
+        return f"{status_code}_{phrase}"
+    except ValueError:
+        return str(status_code)
+
+
+def format_event_time(dt: datetime | None = None) -> str:
+    """Format UTC datetime into ISO string matching: 2026-10-03T09:48:59.000Z."""
+    target = dt or datetime.now(UTC)
+    return target.strftime("%Y-%m-%dT%H:%M:%S.") + f"{target.microsecond // 1000:03d}Z"
+
+
+async def buffer_usage_event(
+    redis: Redis,
+    event: dict[str, Any],
+) -> None:
+    """Push a single event to the Redis pending events buffer."""
+    key = settings.USAGE_EVENTS_BUFFER_KEY
+    payload_str = orjson.dumps(event).decode("utf-8")
+    try:
+        await redis.rpush(key, payload_str)
+    except (RedisError, OSError) as e:
+        logger.warning("Failed to buffer usage event to Redis list '%s': %s", key, e)
+
+
 __all__ = [
     "EXCLUDED_PREFIXES",
     "METERED_PREFIXES",
+    "buffer_usage_event",
+    "extract_org_id_int",
+    "format_event_time",
+    "format_response_code",
     "increment_usage",
     "normalize_endpoint",
     "status_bucket",

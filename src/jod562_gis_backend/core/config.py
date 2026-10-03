@@ -128,6 +128,8 @@ class Settings(BaseSettings):
     USAGE_RECONCILIATION_CRON: str = "0 2 * * *"
     USAGE_REDIS_KEY_PREFIX: str = "usage"
     USAGE_DLQ_KEY: str = "usage:dlq"
+    USAGE_EVENTS_BUFFER_KEY: str = "usage:pending_events"
+    USAGE_EVENT_MAX_BATCH_SIZE: int = 500
 
     # Redis Stream Key Replication Worker
     KEY_REPLICATION_STREAM_ENABLED: bool = True

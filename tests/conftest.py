@@ -204,12 +204,26 @@ class InMemoryFakeRedis:
             lst.insert(0, val)
         return len(lst)
 
+    async def rpush(self, name: str, *values: str) -> int:
+        lst = self.data.setdefault(name, [])
+        for val in values:
+            lst.append(val)
+        return len(lst)
+
     async def lrange(self, name: str, start: int, end: int) -> list[str]:
         lst = self.data.get(name, [])
         end_idx = None if end == -1 else end + 1
         return lst[start:end_idx]
 
     async def eval(self, script: str, numkeys: int, *keys_and_args: Any) -> Any:
+        if "LRANGE" in script and numkeys > 0 and len(keys_and_args) > 0:
+            key = keys_and_args[0]
+            max_count = int(keys_and_args[1]) if len(keys_and_args) > 1 else 500
+            lst = self.data.get(key, [])
+            drained = lst[:max_count]
+            self.data[key] = lst[max_count:]
+            return drained
+
         # Emulate atomic hash drain script
         if numkeys > 0 and len(keys_and_args) > 0:
             key = keys_and_args[0]
