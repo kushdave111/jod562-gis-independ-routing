@@ -80,6 +80,11 @@ class Settings(BaseSettings):
 
     # Logging Configuration
     LOG_FORMAT: str | None = None
+    FILE_LOGGING_ENABLED: bool = True
+    LOG_DIR: str = "logs"
+    LOG_RETENTION_DAYS: int = 30
+    LOG_MAX_BYTES: int = 52428800  # 50 MB
+    LOG_BACKUP_COUNT: int = 5
 
     @model_validator(mode="after")
     def set_default_log_format(self) -> Settings:

@@ -13,6 +13,7 @@ class LayerKey(StrEnum):
     TRANSPORT_AREAS = "transport_areas"
     ROADS = "roads"
     LULC = "lulc"
+    POIS = "pois"
     ALL = "all"
 
 

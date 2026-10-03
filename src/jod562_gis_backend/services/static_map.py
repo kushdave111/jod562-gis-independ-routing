@@ -3,6 +3,7 @@ import io
 import json
 import logging
 import math
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends
@@ -22,6 +23,69 @@ from jod562_gis_backend.schemas.static_map import (
 from jod562_gis_backend.services.base import BaseGISService
 
 logger = logging.getLogger(__name__)
+
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+_SPRITE_DATA_CACHE: dict[int, tuple[dict[str, Any], Image.Image]] = {}
+
+
+def _get_sprite_data(
+    scale: int = 1,
+) -> tuple[dict[str, Any], Image.Image] | tuple[None, None]:
+    target_scale = 2 if scale == 2 else 1
+    if target_scale in _SPRITE_DATA_CACHE:
+        return _SPRITE_DATA_CACHE[target_scale]
+
+    json_name = "sprite@2x.json" if target_scale == 2 else "sprite.json"
+    img_name = "sprite@2x.png" if target_scale == 2 else "sprite.png"
+
+    json_path = STATIC_DIR / json_name
+    img_path = STATIC_DIR / img_name
+
+    if not json_path.is_file():
+        json_path = STATIC_DIR / "sprite.json"
+    if not img_path.is_file():
+        img_path = STATIC_DIR / "sprite.png"
+
+    if not json_path.is_file() or not img_path.is_file():
+        return None, None
+
+    try:
+        with open(json_path, encoding="utf-8") as f:
+            data = json.load(f)
+        img = Image.open(img_path).convert("RGBA")
+        _SPRITE_DATA_CACHE[target_scale] = (data, img)
+        return data, img
+    except Exception as e:
+        logger.warning(
+            "Failed to load sprite assets (%s, %s): %s", json_name, img_name, e
+        )
+        return None, None
+
+
+def _crop_sprite_icon(icon_name: str, scale: int = 1) -> Image.Image | None:
+    data, sprite_sheet = _get_sprite_data(scale)
+    if not data or not sprite_sheet:
+        return None
+
+    clean_name = icon_name.strip()
+    entry = (
+        data.get(clean_name)
+        or data.get(f"pin-{clean_name}")
+        or data.get(clean_name.lower())
+        or data.get(f"pin-{clean_name.lower()}")
+    )
+    if not entry:
+        return None
+
+    x = entry.get("x", 0)
+    y = entry.get("y", 0)
+    w = entry.get("width", 0)
+    h = entry.get("height", 0)
+    if w <= 0 or h <= 0:
+        return None
+
+    return sprite_sheet.crop((x, y, x + w, y + h))
+
 
 COLOR_MAP: dict[str, str] = {
     "red": "#ef4444",
@@ -201,6 +265,7 @@ class StaticMapService(BaseGISService):
             color = "#ef4444"
             size = "mid"
             label = None
+            icon = None
             coords: list[Coordinate] = []
 
             for token in tokens:
@@ -211,6 +276,8 @@ class StaticMapService(BaseGISService):
                     size = token_lower[5:].strip()
                 elif token_lower.startswith("label:"):
                     label = token[6:].strip()[:1].upper()
+                elif token_lower.startswith("icon:"):
+                    icon = token[5:].strip()
                 else:
                     # Attempt coordinate parse (lat,lng)
                     parts = token.split(",")
@@ -230,6 +297,7 @@ class StaticMapService(BaseGISService):
                         color=color,
                         size=size,
                         label=label,
+                        icon=icon,
                     )
                 )
 
@@ -496,6 +564,26 @@ class StaticMapService(BaseGISService):
 
         for marker in markers:
             mx, my = to_pixel(marker.coordinate.lat, marker.coordinate.lng)
+
+            # Check if marker has a sprite icon
+            sprite_icon = (
+                _crop_sprite_icon(marker.icon, scale=scale) if marker.icon else None
+            )
+            if sprite_icon:
+                iw, ih = sprite_icon.size
+                # Marker Drop Shadow under pin tip
+                draw.ellipse(
+                    [
+                        (mx - 8 * scale, my - 2 * scale),
+                        (mx + 8 * scale, my + 4 * scale),
+                    ],
+                    fill=(0, 0, 0, 90),
+                )
+                paste_x = int(mx - iw / 2)
+                paste_y = int(my - ih)
+                img.paste(sprite_icon, (paste_x, paste_y), mask=sprite_icon)
+                continue
+
             pin_color_rgba = parse_color(marker.color)
 
             # Marker Drop Shadow

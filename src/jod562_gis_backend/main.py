@@ -32,11 +32,28 @@ logger = logging.getLogger(__name__)
 LoggingManager.configure(
     level=settings.LOG_LEVEL,
     log_format=settings.LOG_FORMAT or "text",
+    file_logging_enabled=settings.FILE_LOGGING_ENABLED,
+    log_dir=settings.LOG_DIR,
+    retention_days=settings.LOG_RETENTION_DAYS,
+    max_bytes=settings.LOG_MAX_BYTES,
+    backup_count=settings.LOG_BACKUP_COUNT,
 )
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    if settings.FILE_LOGGING_ENABLED:
+        try:
+            from jod562_gis_backend.core.logging import cleanup_old_logs
+
+            purged = cleanup_old_logs(settings.LOG_DIR, settings.LOG_RETENTION_DAYS)
+            if purged:
+                logger.info(
+                    "Startup log cleanup: purged %d expired log item(s)", purged
+                )
+        except Exception as exc:
+            logger.warning("Startup log cleanup encountered an issue: %s", exc)
+
     redis = get_redis_client()
     start_scheduler(redis, AsyncSessionLocal)
     start_key_replication_worker(redis, AsyncSessionLocal)

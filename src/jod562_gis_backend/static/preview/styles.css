@@ -931,3 +931,28 @@ html, body {
 .snap-marker-pin {
   background: var(--blue-route);
 }
+
+/* POI Popup Styling */
+.maplibregl-popup.poi-map-popup .maplibregl-popup-content {
+  background: var(--surface-card, #1e293b);
+  color: var(--text-main, #f8fafc);
+  border: 1px solid var(--border-medium, rgba(255, 255, 255, 0.15));
+  border-radius: 10px;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+  padding: 12px 14px;
+}
+
+.maplibregl-popup.poi-map-popup .maplibregl-popup-tip {
+  border-top-color: var(--surface-card, #1e293b);
+}
+
+.maplibregl-popup.poi-map-popup .maplibregl-popup-close-button {
+  color: var(--text-muted, #94a3b8);
+  font-size: 16px;
+  padding: 4px 8px;
+}
+
+.maplibregl-popup.poi-map-popup .maplibregl-popup-close-button:hover {
+  color: var(--text-bright, #ffffff);
+  background: transparent;
+}

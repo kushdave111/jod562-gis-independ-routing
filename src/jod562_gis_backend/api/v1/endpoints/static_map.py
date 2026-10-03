@@ -70,7 +70,7 @@ async def get_static_map(
     markers: Annotated[
         list[str] | None,
         Query(
-            description="One or more marker specifications (e.g. 'color:red|label:A|28.6139,77.2090')."
+            description="One or more marker specifications (e.g. 'color:red|label:A|icon:restaurant|28.6139,77.2090')."
         ),
     ] = None,
     path: Annotated[

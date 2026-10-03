@@ -1,0 +1,2314 @@
+{
+  "icon-01": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-1": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Restaurant": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-restaurant": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "restaurant": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "dinning": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-02": {
+    "width": 95,
+    "height": 136,
+    "x": 132,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-2": {
+    "width": 95,
+    "height": 136,
+    "x": 132,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Cafe": {
+    "width": 95,
+    "height": 136,
+    "x": 132,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-cafe": {
+    "width": 95,
+    "height": 136,
+    "x": 132,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "cafe": {
+    "width": 95,
+    "height": 136,
+    "x": 132,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "coffee": {
+    "width": 95,
+    "height": 136,
+    "x": 132,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-03": {
+    "width": 95,
+    "height": 136,
+    "x": 277,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-3": {
+    "width": 95,
+    "height": 136,
+    "x": 277,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Bar": {
+    "width": 95,
+    "height": 136,
+    "x": 277,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-bar": {
+    "width": 95,
+    "height": 136,
+    "x": 277,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "bar": {
+    "width": 95,
+    "height": 136,
+    "x": 277,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "cocktail": {
+    "width": 95,
+    "height": 136,
+    "x": 277,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pub": {
+    "width": 95,
+    "height": 136,
+    "x": 277,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-04": {
+    "width": 95,
+    "height": 136,
+    "x": 409,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-4": {
+    "width": 95,
+    "height": 136,
+    "x": 409,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Fast Food": {
+    "width": 95,
+    "height": 136,
+    "x": 409,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-fastfood": {
+    "width": 95,
+    "height": 136,
+    "x": 409,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "fastfood": {
+    "width": 95,
+    "height": 136,
+    "x": 409,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "fast_food": {
+    "width": 95,
+    "height": 136,
+    "x": 409,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "burger": {
+    "width": 95,
+    "height": 136,
+    "x": 409,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-05": {
+    "width": 95,
+    "height": 136,
+    "x": 554,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-5": {
+    "width": 95,
+    "height": 136,
+    "x": 554,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Bakery": {
+    "width": 95,
+    "height": 136,
+    "x": 554,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-bakery": {
+    "width": 95,
+    "height": 136,
+    "x": 554,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "bakery": {
+    "width": 95,
+    "height": 136,
+    "x": 554,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "cake": {
+    "width": 95,
+    "height": 136,
+    "x": 554,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-06": {
+    "width": 95,
+    "height": 136,
+    "x": 699,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-6": {
+    "width": 95,
+    "height": 136,
+    "x": 699,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Bakery-Cupcake": {
+    "width": 95,
+    "height": 136,
+    "x": 699,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-cupcake": {
+    "width": 95,
+    "height": 136,
+    "x": 699,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-sweets": {
+    "width": 95,
+    "height": 136,
+    "x": 699,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "cupcake": {
+    "width": 95,
+    "height": 136,
+    "x": 699,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "sweets": {
+    "width": 95,
+    "height": 136,
+    "x": 699,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-07": {
+    "width": 95,
+    "height": 136,
+    "x": 844,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-7": {
+    "width": 95,
+    "height": 136,
+    "x": 844,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Pizza": {
+    "width": 95,
+    "height": 136,
+    "x": 844,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-pizza": {
+    "width": 95,
+    "height": 136,
+    "x": 844,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pizza": {
+    "width": 95,
+    "height": 136,
+    "x": 844,
+    "y": 0,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-08": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-8": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Shopping Bag": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-shopping": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-shopping-bag": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "shopping_bag": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-shop": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-09": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-9": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Shopping CART": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-cart": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-supermarket": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "shopping_cart": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "supermarket": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-10": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 181,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Supermarket": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 181,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-store": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 181,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "store": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 181,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "shop": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 181,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-11": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "mall": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-mall": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-12": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "tag/discount": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-discount": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-tag": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "discount": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "tag": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "offer": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-13": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "gift shop": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-gift": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "gift_shop": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "gift": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 176,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-14": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Repairs": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-repair": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-repairs": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "repairs": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "repair": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "tools": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-15": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "salon/barbers": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-salon": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-barber": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "salon": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "barber": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "barbers": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-16": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 370,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "bank": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 370,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-bank": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 370,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-17": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "dollar sign": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-dollar": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-money": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-finance": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "finance": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-18": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "ATM": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-atm": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "atm": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-19": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Professional service": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-services": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-other": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "services": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "other": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 364,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-20": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "hotel": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-hotel": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "bed": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-21": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "resort": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-resort": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-22": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 551,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "motel": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 551,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-motel": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 551,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-23": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "hostel": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-hostel": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-24": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "room key": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-room-key": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-stay": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "stay": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-25": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "front desk": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-reception": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-front-desk": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "reception": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 545,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-26": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "school/university": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-school": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "school": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "university": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "education": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-27": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "government office": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-government": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "government": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-28": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 748,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "library": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 748,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-library": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 748,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-29": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "school building": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-school-building": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "college": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-30": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "civic center": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-civic": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "civic": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-31": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "public center": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-community": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "community": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 742,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-32": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Hospital/clinic": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-hospital": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "hospital": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "clinic": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-33": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "medicine": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-medicine": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-34": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 921,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pharmacy": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 921,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-pharmacy": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 921,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-chemist": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 921,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "chemist": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 921,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-35": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "dentist": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-dentist": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-36": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "medical care": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-medical": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-medical-care": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "medical": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-37": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "ambulance": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-ambulance": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 915,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-38": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Movie theater": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-cinema": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-movie": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-entertainment": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "cinema": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "movie": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-39": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "museum": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-museum": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-40": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 1123,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "photo spot": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 1123,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-photo": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 1123,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-camera": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 1123,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "viewpoint": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 1123,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-41": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "music": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-music": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-42": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "theater": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-theater": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-43": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "ticket": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-ticket": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 1118,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-44": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "tree/park": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-park": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-tree": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "park": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "tree": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "nature": {
+    "width": 95,
+    "height": 136,
+    "x": 1,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-45": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "hiking trail": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-hiking": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "hiking": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "trail": {
+    "width": 95,
+    "height": 136,
+    "x": 168,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-46": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 1311,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "mountain": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 1311,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-mountain": {
+    "width": 95,
+    "height": 136,
+    "x": 340,
+    "y": 1311,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-47": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "campsite": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-campsite": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "camp": {
+    "width": 95,
+    "height": 136,
+    "x": 488,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-48": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "campfire": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-campfire": {
+    "width": 95,
+    "height": 136,
+    "x": 625,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-49": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "waterfall": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-waterfall": {
+    "width": 95,
+    "height": 136,
+    "x": 777,
+    "y": 1306,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-50": {
+    "width": 95,
+    "height": 136,
+    "x": 0,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "Bus": {
+    "width": 95,
+    "height": 136,
+    "x": 0,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-bus": {
+    "width": 95,
+    "height": 136,
+    "x": 0,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "bus": {
+    "width": 95,
+    "height": 136,
+    "x": 0,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "transit": {
+    "width": 95,
+    "height": 136,
+    "x": 0,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-51": {
+    "width": 95,
+    "height": 136,
+    "x": 166,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "metro": {
+    "width": 95,
+    "height": 136,
+    "x": 166,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-metro": {
+    "width": 95,
+    "height": 136,
+    "x": 166,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-subway": {
+    "width": 95,
+    "height": 136,
+    "x": 166,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "subway": {
+    "width": 95,
+    "height": 136,
+    "x": 166,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-52": {
+    "width": 95,
+    "height": 136,
+    "x": 339,
+    "y": 1508,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "airplane": {
+    "width": 95,
+    "height": 136,
+    "x": 339,
+    "y": 1508,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-airplane": {
+    "width": 95,
+    "height": 136,
+    "x": 339,
+    "y": 1508,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-airport": {
+    "width": 95,
+    "height": 136,
+    "x": 339,
+    "y": 1508,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "airport": {
+    "width": 95,
+    "height": 136,
+    "x": 339,
+    "y": 1508,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "flight": {
+    "width": 95,
+    "height": 136,
+    "x": 339,
+    "y": 1508,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-53": {
+    "width": 95,
+    "height": 136,
+    "x": 487,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "ferry": {
+    "width": 95,
+    "height": 136,
+    "x": 487,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-ferry": {
+    "width": 95,
+    "height": 136,
+    "x": 487,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "ship": {
+    "width": 95,
+    "height": 136,
+    "x": 487,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-54": {
+    "width": 95,
+    "height": 136,
+    "x": 623,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "taxi": {
+    "width": 95,
+    "height": 136,
+    "x": 623,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-taxi": {
+    "width": 95,
+    "height": 136,
+    "x": 623,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-cab": {
+    "width": 95,
+    "height": 136,
+    "x": 623,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "cab": {
+    "width": 95,
+    "height": 136,
+    "x": 623,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-55": {
+    "width": 95,
+    "height": 136,
+    "x": 776,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "railway station": {
+    "width": 95,
+    "height": 136,
+    "x": 776,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-rail": {
+    "width": 95,
+    "height": 136,
+    "x": 776,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-railway": {
+    "width": 95,
+    "height": 136,
+    "x": 776,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "railway": {
+    "width": 95,
+    "height": 136,
+    "x": 776,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "station": {
+    "width": 95,
+    "height": 136,
+    "x": 776,
+    "y": 1503,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-56": {
+    "width": 95,
+    "height": 136,
+    "x": 0,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "gas station": {
+    "width": 95,
+    "height": 136,
+    "x": 0,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-fuel": {
+    "width": 95,
+    "height": 136,
+    "x": 0,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-gas": {
+    "width": 95,
+    "height": 136,
+    "x": 0,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "gas": {
+    "width": 95,
+    "height": 136,
+    "x": 0,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "fuel": {
+    "width": 95,
+    "height": 136,
+    "x": 0,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-57": {
+    "width": 95,
+    "height": 136,
+    "x": 166,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "EV charger": {
+    "width": 95,
+    "height": 136,
+    "x": 166,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-ev": {
+    "width": 95,
+    "height": 136,
+    "x": 166,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-charging": {
+    "width": 95,
+    "height": 136,
+    "x": 166,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "charging": {
+    "width": 95,
+    "height": 136,
+    "x": 166,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "ev": {
+    "width": 95,
+    "height": 136,
+    "x": 166,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-58": {
+    "width": 95,
+    "height": 136,
+    "x": 339,
+    "y": 1690,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "car service": {
+    "width": 95,
+    "height": 136,
+    "x": 339,
+    "y": 1690,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-car-service": {
+    "width": 95,
+    "height": 136,
+    "x": 339,
+    "y": 1690,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "car_service": {
+    "width": 95,
+    "height": 136,
+    "x": 339,
+    "y": 1690,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-59": {
+    "width": 95,
+    "height": 136,
+    "x": 487,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "parking": {
+    "width": 95,
+    "height": 136,
+    "x": 487,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-parking": {
+    "width": 95,
+    "height": 136,
+    "x": 487,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-60": {
+    "width": 95,
+    "height": 136,
+    "x": 623,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "garage": {
+    "width": 95,
+    "height": 136,
+    "x": 623,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-garage": {
+    "width": 95,
+    "height": 136,
+    "x": 623,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "icon-61": {
+    "width": 95,
+    "height": 136,
+    "x": 776,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "car repair": {
+    "width": 95,
+    "height": 136,
+    "x": 776,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "pin-car-repair": {
+    "width": 95,
+    "height": 136,
+    "x": 776,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  },
+  "car_repair": {
+    "width": 95,
+    "height": 136,
+    "x": 776,
+    "y": 1684,
+    "pixelRatio": 2,
+    "sdf": false
+  }
+}

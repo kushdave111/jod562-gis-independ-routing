@@ -203,6 +203,7 @@
     map.setStyle(styleSource);
     map.once('style.load', () => {
       initRouteLayers();
+      initPoiInteractivity();
       if (currentRouteGeoJson && map.getSource('route-line-source')) {
         map.getSource('route-line-source').setData({
           type: 'FeatureCollection',
@@ -250,6 +251,7 @@
 
     map.on('load', () => {
       initRouteLayers();
+      initPoiInteractivity();
       showToast('GIS Studio Map Ready');
     });
 
@@ -309,6 +311,74 @@
       });
     }
   }
+
+  // --- POI Layer Interactivity ---
+  const poiLayerIds = ['pois-transit-landmarks', 'pois-commercial', 'pois-local'];
+
+  function initPoiInteractivity() {
+    poiLayerIds.forEach((layerId) => {
+      if (!map.getLayer(layerId)) return;
+
+      map.on('mouseenter', layerId, () => {
+        if (interactionMode === 'view') {
+          map.getCanvas().style.cursor = 'pointer';
+        }
+      });
+
+      map.on('mouseleave', layerId, () => {
+        if (interactionMode === 'view') {
+          map.getCanvas().style.cursor = '';
+        }
+      });
+
+      map.on('click', layerId, (e) => {
+        if (interactionMode !== 'view') return;
+        const feature = e.features && e.features[0];
+        if (!feature) return;
+
+        const props = feature.properties || {};
+        const name = props.place_name || props.name || 'Unnamed Place';
+        const type = props.place_type || 'Point of Interest';
+        const group = props.category_group || '';
+
+        const badgeHtml = group
+          ? `<span style="display:inline-block;padding:2px 8px;font-size:10px;font-weight:600;text-transform:uppercase;border-radius:12px;background:rgba(56,189,248,0.15);color:#38bdf8;border:1px solid rgba(56,189,248,0.3);">${group}</span>`
+          : '';
+
+        const safeName = name.replace(/'/g, "\\'").replace(/"/g, '&quot;');
+        const popupHtml = `
+          <div style="font-family:inherit;min-width:180px;padding:6px 2px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px;">
+              <span style="font-size:11px;color:#94a3b8;font-weight:500;">${type}</span>
+              ${badgeHtml}
+            </div>
+            <div style="font-size:14px;font-weight:600;color:#f8fafc;margin-bottom:10px;line-height:1.3;">
+              ${name}
+            </div>
+            <div style="display:flex;gap:6px;margin-top:6px;">
+              <button onclick="window.jodSetOriginFromPoi(${e.lngLat.lng}, ${e.lngLat.lat}, '${safeName}')" style="flex:1;font-size:11px;font-weight:500;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.15);background:rgba(255,255,255,0.08);color:#f8fafc;cursor:pointer;">Start Here</button>
+              <button onclick="window.jodSetDestFromPoi(${e.lngLat.lng}, ${e.lngLat.lat}, '${safeName}')" style="flex:1;font-size:11px;font-weight:500;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.15);background:rgba(255,255,255,0.08);color:#f8fafc;cursor:pointer;">End Here</button>
+            </div>
+          </div>
+        `;
+
+        new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: '280px', className: 'poi-map-popup' })
+          .setLngLat(e.lngLat)
+          .setHTML(popupHtml)
+          .addTo(map);
+      });
+    });
+  }
+
+  window.jodSetOriginFromPoi = function (lng, lat, name) {
+    placeOrigin(lng, lat);
+    showToast(`Origin: ${name}`);
+  };
+
+  window.jodSetDestFromPoi = function (lng, lat, name) {
+    placeDestination(lng, lat);
+    showToast(`Destination: ${name}`);
+  };
 
   // --- Mode Handling & Map Clicks ---
   function setInteractionMode(mode) {

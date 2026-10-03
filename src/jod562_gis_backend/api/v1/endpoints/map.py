@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
@@ -16,6 +17,77 @@ from jod562_gis_backend.services.fonts import FontGlyphServiceDep
 from jod562_gis_backend.services.map_tiles import MapTileServiceDep
 
 router = APIRouter()
+
+STATIC_DIR = Path(__file__).resolve().parent.parent.parent.parent / "static"
+
+
+def _resolve_sprite_file(filename: str) -> Path | None:
+    target = STATIC_DIR / filename
+    if target.is_file():
+        return target
+    if "@2x" in filename:
+        alt = STATIC_DIR / filename.replace("@2x", "2x")
+        if alt.is_file():
+            return alt
+    elif "2x" in filename:
+        alt = STATIC_DIR / filename.replace("2x", "@2x")
+        if alt.is_file():
+            return alt
+    return None
+
+
+@router.get("/sprite.json")
+async def get_sprite_json() -> FileResponse:
+    """Return standard 1x sprite JSON index for Mapbox GL / MapLibre clients."""
+    path = _resolve_sprite_file("sprite.json")
+    if not path:
+        raise HTTPException(status_code=404, detail="sprite.json not found")
+    return FileResponse(
+        path,
+        media_type="application/json",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.get("/sprite.png")
+async def get_sprite_png() -> FileResponse:
+    """Return standard 1x sprite PNG atlas for Mapbox GL / MapLibre clients."""
+    path = _resolve_sprite_file("sprite.png")
+    if not path:
+        raise HTTPException(status_code=404, detail="sprite.png not found")
+    return FileResponse(
+        path,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.get("/sprite@2x.json")
+@router.get("/sprite2x.json")
+async def get_sprite_2x_json() -> FileResponse:
+    """Return Retina 2x sprite JSON index for Mapbox GL / MapLibre clients."""
+    path = _resolve_sprite_file("sprite@2x.json")
+    if not path:
+        raise HTTPException(status_code=404, detail="sprite@2x.json not found")
+    return FileResponse(
+        path,
+        media_type="application/json",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.get("/sprite@2x.png")
+@router.get("/sprite2x.png")
+async def get_sprite_2x_png() -> FileResponse:
+    """Return Retina 2x sprite PNG atlas for Mapbox GL / MapLibre clients."""
+    path = _resolve_sprite_file("sprite@2x.png")
+    if not path:
+        raise HTTPException(status_code=404, detail="sprite@2x.png not found")
+    return FileResponse(
+        path,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @router.get("/preview", response_class=FileResponse)

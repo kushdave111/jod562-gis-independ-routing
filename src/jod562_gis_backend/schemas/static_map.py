@@ -26,6 +26,10 @@ class ParsedMarker(BaseModel):
     color: str = Field(default="#ef4444", description="Hex or named color for marker")
     size: str = Field(default="mid", description="Marker size: tiny, mid, small")
     label: str | None = Field(default=None, description="Alphanumeric label character")
+    icon: str | None = Field(
+        default=None,
+        description="Optional sprite icon identifier (e.g. restaurant, hospital, pin-cafe)",
+    )
 
 
 class ParsedPath(BaseModel):

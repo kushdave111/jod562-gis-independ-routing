@@ -34,10 +34,24 @@ async def _reconciliation_job_wrapper(
         logger.error("Unhandled error in nightly reconciliation job: %s", e)
 
 
+async def _log_cleanup_job_wrapper() -> None:
+    try:
+        from jod562_gis_backend.core.logging import cleanup_old_logs
+
+        purged = cleanup_old_logs(settings.LOG_DIR, settings.LOG_RETENTION_DAYS)
+        if purged:
+            logger.info(
+                "Daily scheduler log retention cleanup: purged %d expired item(s)",
+                purged,
+            )
+    except Exception as e:  # noqa: BLE001
+        logger.error("Unhandled error in scheduled log cleanup job: %s", e)
+
+
 def start_scheduler(
     redis: Redis, session_factory: Callable[[], AsyncSession]
 ) -> AsyncIOScheduler:
-    """Initialize and start background APScheduler for batch flush and nightly reconciliation."""
+    """Initialize and start background APScheduler for batch flush, nightly reconciliation, and log retention."""
     global _scheduler
     if _scheduler is not None and _scheduler.running:
         return _scheduler
@@ -57,11 +71,18 @@ def start_scheduler(
         id="nightly_reconciliation",
         replace_existing=True,
     )
+    if settings.FILE_LOGGING_ENABLED:
+        scheduler.add_job(
+            _log_cleanup_job_wrapper,
+            CronTrigger(hour=3, minute=0),
+            id="log_retention_cleanup",
+            replace_existing=True,
+        )
 
     scheduler.start()
     _scheduler = scheduler
     logger.info(
-        "Started usage tracking scheduler: 30s batch flush + nightly reconciliation (%s)",
+        "Started background scheduler: batch flush + reconciliation (%s) + log retention cleanup",
         settings.USAGE_RECONCILIATION_CRON,
     )
     return _scheduler

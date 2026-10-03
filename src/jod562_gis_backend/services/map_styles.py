@@ -24,6 +24,226 @@ def get_mapbox_style(
     return _build_light_style(clean_base, tile_url)
 
 
+_POI_ICON_EXPR: list[Any] = [
+    "match",
+    ["coalesce", ["get", "place_type"], ""],
+    # Transit & Airports
+    ["Airport", "airport", "Airstrip"],
+    "pin-airport",
+    ["Railway Station", "railway", "train_station"],
+    "pin-rail",
+    ["Bus Stop", "bus_stop", "Bus Station"],
+    "pin-bus",
+    ["Electric vehicle charging station", "EV Charger"],
+    "pin-ev",
+    ["Parking lot", "parking"],
+    "pin-parking",
+    ["Garage", "garage"],
+    "pin-garage",
+    ["Auto repair shop", "car_repair"],
+    "pin-car-repair",
+    # Healthcare
+    ["Hospital", "hospital", "Medical Center"],
+    "pin-hospital",
+    ["Clinic", "Medical clinic", "Doctor"],
+    "pin-medical",
+    ["Pharmacy", "pharmacy", "Chemist"],
+    "pin-pharmacy",
+    ["Dentist"],
+    "pin-dentist",
+    # Financial
+    ["Bank", "Public Sector Bank", "bank"],
+    "pin-bank",
+    ["ATM", "atm"],
+    "pin-atm",
+    # Food & Drink
+    ["Restaurant", "restaurant"],
+    "pin-restaurant",
+    ["Cafe", "cafe", "coffee"],
+    "pin-cafe",
+    ["Bakery and Cake Shop", "Bakery", "bakery"],
+    "pin-bakery",
+    ["Fast Food / Street Food", "Fast Food", "fast_food"],
+    "pin-fastfood",
+    ["Ice cream shop"],
+    "pin-cupcake",
+    ["Bar", "pub"],
+    "pin-bar",
+    ["Pizza"],
+    "pin-pizza",
+    # Lodging
+    ["Hotel", "hotel", "Resort", "Motel", "Guest House"],
+    "pin-hotel",
+    # Shopping
+    ["Shopping mall", "mall"],
+    "pin-mall",
+    ["Clothing store", "Supermarket", "store", "shop"],
+    "pin-shopping",
+    ["Barber shop", "Beauty salon"],
+    "pin-salon",
+    # Civic & Education
+    ["School", "College", "University", "school", "college"],
+    "pin-school",
+    ["Government office"],
+    "pin-government",
+    ["Library"],
+    "pin-library",
+    # Leisure & Parks
+    ["Park", "Garden", "park"],
+    "pin-park",
+    ["Movie theater", "Cinema", "cinema"],
+    "pin-cinema",
+    ["Museum"],
+    "pin-museum",
+    # Fallback to category_group match
+    [
+        "match",
+        ["coalesce", ["get", "category_group"], ""],
+        "transport",
+        "pin-bus",
+        "healthcare",
+        "pin-hospital",
+        "finance",
+        "pin-bank",
+        "dining",
+        "pin-restaurant",
+        "shopping",
+        "pin-shopping",
+        "leisure",
+        "pin-park",
+        "education",
+        "pin-school",
+        "pin-other",
+    ],
+]
+
+
+def _build_poi_layers(theme: str = "light") -> list[dict[str, Any]]:
+    """Build tiered POI symbol layers styled with sprite icons and readable text halos."""
+    if theme == "dark":
+        text_color = "#f1f5f9"
+        halo_color = "#0b0f19"
+        halo_width = 1.5
+    elif theme == "satellite-hybrid":
+        text_color = "#ffffff"
+        halo_color = "#000000"
+        halo_width = 2.0
+    elif theme == "topo":
+        text_color = "#78350f"
+        halo_color = "#f5f0e6"
+        halo_width = 1.5
+    else:
+        text_color = "#1e293b"
+        halo_color = "#ffffff"
+        halo_width = 1.5
+
+    common_layout = {
+        "icon-image": _POI_ICON_EXPR,
+        "icon-size": 0.5,
+        "icon-anchor": "bottom",
+        "icon-allow-overlap": False,
+        "text-field": ["coalesce", ["get", "place_name"], ""],
+        "text-font": ["Open Sans Regular"],
+        "text-size": 11,
+        "text-offset": [0, 0.4],
+        "text-anchor": "top",
+        "text-optional": True,
+        "text-max-width": 8,
+    }
+    common_paint = {
+        "text-color": text_color,
+        "text-halo-color": halo_color,
+        "text-halo-width": halo_width,
+    }
+
+    return [
+        {
+            "id": "pois-transit-landmarks",
+            "type": "symbol",
+            "source": "jod562",
+            "source-layer": "points_of_interest",
+            "minzoom": 11,
+            "maxzoom": 22,
+            "filter": [
+                "any",
+                ["in", "category_group", "transport", "healthcare"],
+                [
+                    "in",
+                    "place_type",
+                    "Airport",
+                    "Hospital",
+                    "hospital",
+                    "Medical Center",
+                    "Railway Station",
+                ],
+            ],
+            "layout": common_layout,
+            "paint": common_paint,
+        },
+        {
+            "id": "pois-commercial",
+            "type": "symbol",
+            "source": "jod562",
+            "source-layer": "points_of_interest",
+            "minzoom": 13,
+            "maxzoom": 22,
+            "filter": [
+                "any",
+                ["in", "category_group", "finance", "leisure", "education"],
+                [
+                    "in",
+                    "place_type",
+                    "Bank",
+                    "Hotel",
+                    "Shopping mall",
+                    "College",
+                    "University",
+                    "Government office",
+                ],
+            ],
+            "layout": common_layout,
+            "paint": common_paint,
+        },
+        {
+            "id": "pois-local",
+            "type": "symbol",
+            "source": "jod562",
+            "source-layer": "points_of_interest",
+            "minzoom": 15,
+            "maxzoom": 22,
+            "filter": [
+                "all",
+                [
+                    "!in",
+                    "category_group",
+                    "transport",
+                    "healthcare",
+                    "finance",
+                    "leisure",
+                    "education",
+                ],
+                [
+                    "!in",
+                    "place_type",
+                    "Airport",
+                    "Hospital",
+                    "hospital",
+                    "Medical Center",
+                    "Railway Station",
+                    "Bank",
+                    "Hotel",
+                    "Shopping mall",
+                    "College",
+                    "University",
+                    "Government office",
+                ],
+            ],
+            "layout": common_layout,
+            "paint": common_paint,
+        },
+    ]
+
+
 def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
     return {
         "version": 8,
@@ -33,6 +253,7 @@ def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
             "style_id": "light",
         },
         "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
+        "sprite": f"{clean_base}/sprite",
         "sources": {
             "jod562": {
                 "type": "vector",
@@ -375,6 +596,7 @@ def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                     "text-halo-width": 1.2,
                 },
             },
+            *_build_poi_layers("light"),
             {
                 "id": "watermark-lines",
                 "type": "line",
@@ -424,6 +646,7 @@ def _build_dark_style(clean_base: str, tile_url: str) -> dict[str, Any]:
             "style_id": "dark",
         },
         "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
+        "sprite": f"{clean_base}/sprite",
         "sources": {
             "jod562": {
                 "type": "vector",
@@ -765,6 +988,7 @@ def _build_dark_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                     "text-halo-width": 1.2,
                 },
             },
+            *_build_poi_layers("dark"),
         ],
     }
 
@@ -778,6 +1002,7 @@ def _build_satellite_hybrid_style(clean_base: str, tile_url: str) -> dict[str, A
             "style_id": "satellite-hybrid",
         },
         "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
+        "sprite": f"{clean_base}/sprite",
         "sources": {
             "satellite-tiles": {
                 "type": "raster",
@@ -926,6 +1151,7 @@ def _build_satellite_hybrid_style(clean_base: str, tile_url: str) -> dict[str, A
                     "text-halo-width": 2.5,
                 },
             },
+            *_build_poi_layers("satellite-hybrid"),
         ],
     }
 
@@ -939,6 +1165,7 @@ def _build_topo_style(clean_base: str, tile_url: str) -> dict[str, Any]:
             "style_id": "topo",
         },
         "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
+        "sprite": f"{clean_base}/sprite",
         "sources": {
             "jod562": {
                 "type": "vector",
@@ -1123,5 +1350,6 @@ def _build_topo_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                     "text-halo-width": 1.5,
                 },
             },
+            *_build_poi_layers("topo"),
         ],
     }

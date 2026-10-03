@@ -16,6 +16,7 @@ LAYER_ALIASES: dict[str, str] = {
     "waterbody_line": "waterways",
     "waterbody_polygon": "waterbodies",
     "road_networks": "roads",
+    "points_of_interest": "pois",
 }
 
 
@@ -150,6 +151,19 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
             "surface": "String",
         },
     },
+    "pois": {
+        "table": "points_of_interest",
+        "description": "Points of interest including amenities, dining, healthcare, transport",
+        "minzoom": 11,
+        "maxzoom": 22,
+        "geom_type": "POINT",
+        "fields": {
+            "id": "Number",
+            "place_name": "String",
+            "place_type": "String",
+            "category_group": "String",
+        },
+    },
 }
 
 for _cfg in _CANONICAL_LAYERS.values():
@@ -169,6 +183,8 @@ def get_simplification_tolerance(z: int) -> float:
 
 def _build_geom_expression(layer_key: str, tol: float) -> str:
     """Build geometry expression applying boundary extraction and simplification."""
+    if layer_key in ("pois", "points_of_interest"):
+        return "t.geom"
     is_border = layer_key in ("states", "districts")
     if tol > 0:
         if is_border:
@@ -235,6 +251,15 @@ def _build_filter_clause(layer_key: str, z: int) -> str:
                 "AND (t.road_class IS NULL OR t.road_class NOT IN ('track', 'path', 'footway', 'cycleway', 'pedestrian', 'steps'))"
             )
         return " ".join(clauses)
+
+    if layer_key in ("pois", "points_of_interest"):
+        if z < 11:
+            return "AND 1=0"
+        if z < 13:
+            return "AND (t.category_group IN ('transport', 'healthcare') OR t.place_type IN ('Airport', 'Hospital', 'hospital', 'Railway Station'))"
+        if z < 15:
+            return "AND (t.category_group IN ('transport', 'healthcare', 'finance', 'leisure', 'education') OR t.place_type IN ('Bank', 'Hotel', 'Shopping mall', 'College', 'University'))"
+        return ""
 
     return ""
 

@@ -9,6 +9,7 @@ repos:
       - id: check-yaml
       - id: check-added-large-files
         args: ['--maxkb=1024']
+        exclude: '^src/jod562_gis_backend/static/fonts/'
       - id: check-toml
 
   - repo: https://github.com/astral-sh/ruff-pre-commit

@@ -18,6 +18,7 @@ from jod562_gis_backend.core.exceptions import (
     InvalidAPIKeyError,
     MissingAuthError,
 )
+from jod562_gis_backend.core.logging import org_id_ctx
 from jod562_gis_backend.db.tenant import ensure_org_schema, set_tenant_search_path
 
 
@@ -37,6 +38,8 @@ async def get_current_api_key(
         raise InvalidAPIKeyError("X-API-Key header is missing")
     ctx = await verify_api_key(redis, x_api_key, db=db)
     request.state.api_key_ctx = ctx
+    request.state.org_id = ctx.org_id
+    org_id_ctx.set(ctx.org_id)
     return ctx
 
 
@@ -50,6 +53,7 @@ async def get_current_user(
 
     raw_token = authorization.split("Bearer ", 1)[1].strip()
     user = await verify_user_token(redis, raw_token)
+    org_id_ctx.set(user.org_id)
 
     # Apply sliding-window rate limit
     rate_info = await check_user_rate_limit(redis, user.user_id, role=user.role)
@@ -72,6 +76,9 @@ async def get_current_principal(
     # 1. Check for Bearer token first
     if authorization and authorization.startswith("Bearer "):
         user = await get_current_user(redis, response, authorization)
+        request.state.user = user
+        request.state.org_id = user.org_id
+        org_id_ctx.set(user.org_id)
         return AuthPrincipal(user=user)
 
     # 2. Check for API key
@@ -79,6 +86,8 @@ async def get_current_principal(
     if resolved_api_key:
         api_key_ctx = await verify_api_key(redis, resolved_api_key.strip(), db=db)
         request.state.api_key_ctx = api_key_ctx
+        request.state.org_id = api_key_ctx.org_id
+        org_id_ctx.set(api_key_ctx.org_id)
         return AuthPrincipal(api_key=api_key_ctx)
 
     raise MissingAuthError(
