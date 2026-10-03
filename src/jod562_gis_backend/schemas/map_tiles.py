@@ -14,6 +14,8 @@ class LayerKey(StrEnum):
     ROADS = "roads"
     LULC = "lulc"
     POIS = "pois"
+    PLACES = "places"
+    BUILDINGS = "buildings"
     ALL = "all"
 
 

@@ -684,10 +684,10 @@
 
     // Layer toggles
     const layerMapping = {
-      'layer-roads': ['road', 'highway', 'transportation'],
+      'layer-roads': ['road', 'highway', 'transportation', 'railway'],
       'layer-buildings': ['building'],
       'layer-water': ['water', 'waterway'],
-      'layer-landuse': ['landuse', 'landcover', 'park'],
+      'layer-landuse': ['landuse', 'landcover', 'park', 'lulc'],
       'layer-labels': ['label', 'place', 'poi']
     };
 

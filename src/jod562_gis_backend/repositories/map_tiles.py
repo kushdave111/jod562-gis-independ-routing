@@ -17,6 +17,8 @@ LAYER_ALIASES: dict[str, str] = {
     "waterbody_polygon": "waterbodies",
     "road_networks": "roads",
     "points_of_interest": "pois",
+    "places_name": "places",
+    "building_footprints": "buildings",
 }
 
 
@@ -123,7 +125,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
     "lulc": {
         "table": "lulc",
         "description": "Land use and land cover classification zones",
-        "minzoom": 6,
+        "minzoom": 3,
         "maxzoom": 20,
         "geom_type": "MULTIPOLYGON",
         "fields": {
@@ -164,6 +166,36 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
             "category_group": "String",
         },
     },
+    "places": {
+        "table": "places_name",
+        "description": "City, town, and village settlement place names",
+        "minzoom": 4,
+        "maxzoom": 22,
+        "geom_type": "POINT",
+        "fields": {
+            "id": "Number",
+            "text": "String",
+            "roman": "String",
+            "gujarati": "String",
+            "feature": "String",
+            "state_code": "String",
+        },
+    },
+    "buildings": {
+        "table": "building_footprints",
+        "description": "Building footprints with area, perimeter, and usage classification",
+        "minzoom": 14,
+        "maxzoom": 22,
+        "geom_type": "MULTIPOLYGON",
+        "fields": {
+            "id": "Number",
+            "building_usage": "String",
+            "building_type": "String",
+            "area_sq_m": "Number",
+            "perimeter_m": "Number",
+            "state_code": "String",
+        },
+    },
 }
 
 for _cfg in _CANONICAL_LAYERS.values():
@@ -183,7 +215,7 @@ def get_simplification_tolerance(z: int) -> float:
 
 def _build_geom_expression(layer_key: str, tol: float) -> str:
     """Build geometry expression applying boundary extraction and simplification."""
-    if layer_key in ("pois", "points_of_interest"):
+    if layer_key in ("pois", "points_of_interest", "places", "places_name"):
         return "t.geom"
     is_border = layer_key in ("states", "districts")
     if tol > 0:
@@ -259,6 +291,20 @@ def _build_filter_clause(layer_key: str, z: int) -> str:
             return "AND (t.category_group IN ('transport', 'healthcare') OR t.place_type IN ('Airport', 'Hospital', 'hospital', 'Railway Station'))"
         if z < 15:
             return "AND (t.category_group IN ('transport', 'healthcare', 'finance', 'leisure', 'education') OR t.place_type IN ('Bank', 'Hotel', 'Shopping mall', 'College', 'University'))"
+        return ""
+
+    if layer_key in ("places", "places_name"):
+        if z < 6:
+            return "AND t.feature IN ('DISTRICT HEADQUARTER', 'CITY')"
+        if z < 9:
+            return "AND t.feature IN ('DISTRICT HEADQUARTER', 'CITY', 'TOWN', 'SUB DIVISION/TAHSIL/TALUQ HEADQUARTER', 'ADMINISTRATIVE NAME')"
+        if z < 12:
+            return "AND (t.feature IS NULL OR t.feature NOT IN ('CANAL', 'DRAIN', 'RIVER', 'RESERVE FOREST PROTECTED OTHERS', 'RESERVE FOREST PROTECTED', 'RAILWAY BRANCH NAME', 'Level 35', 'Level 10', 'Level 7', 'Level 13', 'Level 37', 'Level 54', 'Level 5', 'Level 50', 'Level 32', 'Level 20', 'Level 9', 'Level 11', 'Level 6', 'Level 4', 'Level 38'))"
+        return "AND (t.feature IS NULL OR t.feature NOT IN ('CANAL', 'DRAIN', 'RIVER'))"
+
+    if layer_key in ("buildings", "building_footprints"):
+        if z < 15:
+            return "AND (t.area_sq_m IS NULL OR t.area_sq_m >= 100)"
         return ""
 
     return ""

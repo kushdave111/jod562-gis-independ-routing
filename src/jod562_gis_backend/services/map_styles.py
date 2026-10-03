@@ -244,6 +244,315 @@ def _build_poi_layers(theme: str = "light") -> list[dict[str, Any]]:
     ]
 
 
+def _build_place_layers(theme: str = "light") -> list[dict[str, Any]]:
+    if theme == "dark":
+        state_color = "#38bdf8"
+        state_halo = "#0b0f19"
+        district_color = "#94a3b8"
+        district_halo = "#0b0f19"
+        city_color = "#f8fafc"
+        city_halo = "#0f172a"
+        town_color = "#cbd5e1"
+        town_halo = "#0f172a"
+        village_color = "#94a3b8"
+        village_halo = "#0f172a"
+    elif theme in ("satellite", "satellite-hybrid", "hybrid"):
+        state_color = "#ffffff"
+        state_halo = "#000000"
+        district_color = "#f1f5f9"
+        district_halo = "#000000"
+        city_color = "#ffffff"
+        city_halo = "#000000"
+        town_color = "#f1f5f9"
+        town_halo = "#000000"
+        village_color = "#e2e8f0"
+        village_halo = "#000000"
+    elif theme == "topo":
+        state_color = "#78350f"
+        state_halo = "#f5f0e6"
+        district_color = "#78350f"
+        district_halo = "#fef3c7"
+        city_color = "#451a03"
+        city_halo = "#fef3c7"
+        town_color = "#78350f"
+        town_halo = "#fef3c7"
+        village_color = "#92400e"
+        village_halo = "#fef3c7"
+    else:  # light
+        state_color = "#1d3557"
+        state_halo = "#ffffff"
+        district_color = "#334155"
+        district_halo = "#ffffff"
+        city_color = "#0f172a"
+        city_halo = "#ffffff"
+        town_color = "#1e293b"
+        town_halo = "#ffffff"
+        village_color = "#475569"
+        village_halo = "#ffffff"
+
+    bilingual_text_expr = [
+        "case",
+        [
+            "all",
+            ["has", "gujarati"],
+            ["!=", ["get", "gujarati"], ""],
+            ["!=", ["get", "text"], ["get", "gujarati"]],
+        ],
+        [
+            "concat",
+            ["coalesce", ["get", "text"], ["get", "roman"], ""],
+            "  ",
+            ["get", "gujarati"],
+        ],
+        ["coalesce", ["get", "text"], ["get", "roman"], ""],
+    ]
+
+    return [
+        {
+            "id": "states-label",
+            "type": "symbol",
+            "source": "jod562",
+            "source-layer": "places_name",
+            "minzoom": 4,
+            "maxzoom": 7,
+            "filter": ["==", "feature", "STATE_NAME"],
+            "layout": {
+                "text-field": bilingual_text_expr,
+                "text-font": ["Klokantech Noto Sans Bold"],
+                "text-size": [
+                    "interpolate",
+                    ["linear"],
+                    ["zoom"],
+                    4,
+                    14,
+                    6,
+                    17,
+                    7,
+                    20,
+                ],
+                "text-letter-spacing": 0.12,
+                "text-transform": "uppercase",
+                "text-justify": "center",
+                "text-anchor": "center",
+            },
+            "paint": {
+                "text-color": state_color,
+                "text-halo-color": state_halo,
+                "text-halo-width": 2.2,
+            },
+        },
+        {
+            "id": "districts-label",
+            "type": "symbol",
+            "source": "jod562",
+            "source-layer": "places_name",
+            "minzoom": 6,
+            "maxzoom": 11,
+            "filter": ["==", "feature", "DISTRICT_NAME"],
+            "layout": {
+                "text-field": bilingual_text_expr,
+                "text-font": ["Klokantech Noto Sans Bold"],
+                "text-size": [
+                    "interpolate",
+                    ["linear"],
+                    ["zoom"],
+                    6,
+                    11,
+                    8,
+                    13,
+                    11,
+                    15,
+                ],
+                "text-letter-spacing": 0.05,
+                "text-max-width": 12,
+                "text-justify": "center",
+                "text-anchor": "center",
+            },
+            "paint": {
+                "text-color": district_color,
+                "text-halo-color": district_halo,
+                "text-halo-width": 2.0,
+            },
+        },
+        {
+            "id": "places-city-label",
+            "type": "symbol",
+            "source": "jod562",
+            "source-layer": "places_name",
+            "minzoom": 8,
+            "maxzoom": 14,
+            "filter": ["in", "feature", "CITY"],
+            "layout": {
+                "text-field": bilingual_text_expr,
+                "text-font": ["Klokantech Noto Sans Bold"],
+                "text-size": [
+                    "interpolate",
+                    ["linear"],
+                    ["zoom"],
+                    8,
+                    12,
+                    11,
+                    14,
+                    14,
+                    17,
+                ],
+                "text-letter-spacing": 0.05,
+                "text-max-width": 10,
+            },
+            "paint": {
+                "text-color": city_color,
+                "text-halo-color": city_halo,
+                "text-halo-width": 2.0,
+            },
+        },
+        {
+            "id": "places-town-label",
+            "type": "symbol",
+            "source": "jod562",
+            "source-layer": "places_name",
+            "minzoom": 9,
+            "maxzoom": 16,
+            "filter": [
+                "in",
+                "feature",
+                "TOWN",
+                "SUB DIVISION/TAHSIL/TALUQ HEADQUARTER",
+                "ADMINISTRATIVE NAME",
+            ],
+            "layout": {
+                "text-field": bilingual_text_expr,
+                "text-font": ["Klokantech Noto Sans Regular"],
+                "text-size": [
+                    "interpolate",
+                    ["linear"],
+                    ["zoom"],
+                    9,
+                    10,
+                    12,
+                    12,
+                    15,
+                    14,
+                ],
+                "text-max-width": 8,
+            },
+            "paint": {
+                "text-color": town_color,
+                "text-halo-color": town_halo,
+                "text-halo-width": 1.5,
+            },
+        },
+        {
+            "id": "places-village-label",
+            "type": "symbol",
+            "source": "jod562",
+            "source-layer": "places_name",
+            "minzoom": 12,
+            "maxzoom": 22,
+            "filter": ["in", "feature", "VILLAGE", "HAMLET", "LOCALITY NAME"],
+            "layout": {
+                "text-field": bilingual_text_expr,
+                "text-font": ["Klokantech Noto Sans Regular"],
+                "text-size": [
+                    "interpolate",
+                    ["linear"],
+                    ["zoom"],
+                    12,
+                    9,
+                    16,
+                    12,
+                ],
+                "text-max-width": 8,
+                "text-optional": True,
+            },
+            "paint": {
+                "text-color": village_color,
+                "text-halo-color": village_halo,
+                "text-halo-width": 1.2,
+            },
+        },
+    ]
+
+
+def _build_building_layers(theme: str = "light") -> list[dict[str, Any]]:
+    if theme == "dark":
+        fill_color = "#1e293b"
+        outline_color = "#334155"
+        extrude_color = "#243044"
+    elif theme in ("satellite", "satellite-hybrid", "hybrid"):
+        fill_color = "#ffffff"
+        outline_color = "#e2e8f0"
+        extrude_color = "#f8fafc"
+    elif theme == "topo":
+        fill_color = "#e7dfd5"
+        outline_color = "#d4c8b8"
+        extrude_color = "#e7dfd5"
+    else:  # light
+        fill_color = "#e2e8f0"
+        outline_color = "#cbd5e1"
+        extrude_color = "#e2e8f0"
+
+    return [
+        {
+            "id": "building-footprints-2d",
+            "type": "fill",
+            "source": "jod562",
+            "source-layer": "building_footprints",
+            "minzoom": 14,
+            "maxzoom": 16,
+            "paint": {
+                "fill-color": fill_color,
+                "fill-outline-color": outline_color,
+                "fill-opacity": 0.7,
+            },
+        },
+        {
+            "id": "building-footprints-3d",
+            "type": "fill-extrusion",
+            "source": "jod562",
+            "source-layer": "building_footprints",
+            "minzoom": 16,
+            "maxzoom": 22,
+            "paint": {
+                "fill-extrusion-color": extrude_color,
+                "fill-extrusion-height": [
+                    "interpolate",
+                    ["linear"],
+                    ["zoom"],
+                    16,
+                    [
+                        "max",
+                        3,
+                        [
+                            "min",
+                            30,
+                            ["sqrt", ["coalesce", ["get", "area_sq_m"], 25]],
+                        ],
+                    ],
+                    18,
+                    [
+                        "max",
+                        5,
+                        [
+                            "min",
+                            60,
+                            [
+                                "*",
+                                1.5,
+                                [
+                                    "sqrt",
+                                    ["coalesce", ["get", "area_sq_m"], 25],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+                "fill-extrusion-base": 0,
+                "fill-extrusion-opacity": 0.85,
+            },
+        },
+    ]
+
+
 def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
     return {
         "version": 8,
@@ -273,7 +582,7 @@ def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                 "type": "fill",
                 "source": "jod562",
                 "source-layer": "lulc",
-                "minzoom": 6,
+                "minzoom": 3,
                 "maxzoom": 20,
                 "paint": {
                     "fill-color": "#d8f3dc",
@@ -367,6 +676,7 @@ def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                     "line-width": 1.2,
                 },
             },
+            *_build_building_layers("light"),
             {
                 "id": "roads-local",
                 "type": "line",
@@ -531,54 +841,6 @@ def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                 },
             },
             {
-                "id": "states-label",
-                "type": "symbol",
-                "source": "jod562",
-                "source-layer": "state_boundary",
-                "minzoom": 5,
-                "maxzoom": 7,
-                "layout": {
-                    "text-field": [
-                        "coalesce",
-                        ["get", "state"],
-                        ["get", "state_name"],
-                        "",
-                    ],
-                    "text-font": ["Open Sans Bold"],
-                    "text-size": 12,
-                    "text-transform": "uppercase",
-                    "text-letter-spacing": 0.1,
-                },
-                "paint": {
-                    "text-color": "#1d3557",
-                    "text-halo-color": "#ffffff",
-                    "text-halo-width": 1.5,
-                },
-            },
-            {
-                "id": "districts-label",
-                "type": "symbol",
-                "source": "jod562",
-                "source-layer": "district_boundary",
-                "minzoom": 8,
-                "maxzoom": 12,
-                "layout": {
-                    "text-field": [
-                        "coalesce",
-                        ["get", "district"],
-                        ["get", "district_name"],
-                        "",
-                    ],
-                    "text-font": ["Open Sans Regular"],
-                    "text-size": 11,
-                },
-                "paint": {
-                    "text-color": "#495057",
-                    "text-halo-color": "#ffffff",
-                    "text-halo-width": 1.2,
-                },
-            },
-            {
                 "id": "waterbodies-label",
                 "type": "symbol",
                 "source": "jod562",
@@ -596,6 +858,7 @@ def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                     "text-halo-width": 1.2,
                 },
             },
+            *_build_place_layers("light"),
             *_build_poi_layers("light"),
             {
                 "id": "watermark-lines",
@@ -760,6 +1023,7 @@ def _build_dark_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                     "line-width": 1.2,
                 },
             },
+            *_build_building_layers("dark"),
             {
                 "id": "roads-local",
                 "type": "line",
@@ -923,54 +1187,6 @@ def _build_dark_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                 },
             },
             {
-                "id": "states-label",
-                "type": "symbol",
-                "source": "jod562",
-                "source-layer": "state_boundary",
-                "minzoom": 5,
-                "maxzoom": 7,
-                "layout": {
-                    "text-field": [
-                        "coalesce",
-                        ["get", "state"],
-                        ["get", "state_name"],
-                        "",
-                    ],
-                    "text-font": ["Open Sans Bold"],
-                    "text-size": 12,
-                    "text-transform": "uppercase",
-                    "text-letter-spacing": 0.1,
-                },
-                "paint": {
-                    "text-color": "#38bdf8",
-                    "text-halo-color": "#0b0f19",
-                    "text-halo-width": 1.5,
-                },
-            },
-            {
-                "id": "districts-label",
-                "type": "symbol",
-                "source": "jod562",
-                "source-layer": "district_boundary",
-                "minzoom": 8,
-                "maxzoom": 12,
-                "layout": {
-                    "text-field": [
-                        "coalesce",
-                        ["get", "district"],
-                        ["get", "district_name"],
-                        "",
-                    ],
-                    "text-font": ["Open Sans Regular"],
-                    "text-size": 11,
-                },
-                "paint": {
-                    "text-color": "#94a3b8",
-                    "text-halo-color": "#0b0f19",
-                    "text-halo-width": 1.2,
-                },
-            },
-            {
                 "id": "waterbodies-label",
                 "type": "symbol",
                 "source": "jod562",
@@ -988,6 +1204,7 @@ def _build_dark_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                     "text-halo-width": 1.2,
                 },
             },
+            *_build_place_layers("dark"),
             *_build_poi_layers("dark"),
         ],
     }
@@ -1054,6 +1271,7 @@ def _build_satellite_hybrid_style(clean_base: str, tile_url: str) -> dict[str, A
                     "line-opacity": 0.8,
                 },
             },
+            *_build_building_layers("satellite"),
             {
                 "id": "roads-local",
                 "type": "line",
@@ -1127,30 +1345,7 @@ def _build_satellite_hybrid_style(clean_base: str, tile_url: str) -> dict[str, A
                     "text-halo-width": 2.0,
                 },
             },
-            {
-                "id": "states-label",
-                "type": "symbol",
-                "source": "jod562",
-                "source-layer": "state_boundary",
-                "minzoom": 5,
-                "maxzoom": 7,
-                "layout": {
-                    "text-field": [
-                        "coalesce",
-                        ["get", "state"],
-                        ["get", "state_name"],
-                        "",
-                    ],
-                    "text-font": ["Open Sans Bold"],
-                    "text-size": 13,
-                    "text-transform": "uppercase",
-                },
-                "paint": {
-                    "text-color": "#ffffff",
-                    "text-halo-color": "#000000",
-                    "text-halo-width": 2.5,
-                },
-            },
+            *_build_place_layers("satellite"),
             *_build_poi_layers("satellite-hybrid"),
         ],
     }
@@ -1254,6 +1449,7 @@ def _build_topo_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                     "line-width": 1.2,
                 },
             },
+            *_build_building_layers("topo"),
             {
                 "id": "roads-local",
                 "type": "line",
@@ -1326,30 +1522,7 @@ def _build_topo_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                     "text-halo-width": 1.5,
                 },
             },
-            {
-                "id": "states-label",
-                "type": "symbol",
-                "source": "jod562",
-                "source-layer": "state_boundary",
-                "minzoom": 5,
-                "maxzoom": 7,
-                "layout": {
-                    "text-field": [
-                        "coalesce",
-                        ["get", "state"],
-                        ["get", "state_name"],
-                        "",
-                    ],
-                    "text-font": ["Open Sans Bold"],
-                    "text-size": 12,
-                    "text-transform": "uppercase",
-                },
-                "paint": {
-                    "text-color": "#78350f",
-                    "text-halo-color": "#f5f0e6",
-                    "text-halo-width": 1.5,
-                },
-            },
+            *_build_place_layers("topo"),
             *_build_poi_layers("topo"),
         ],
     }
