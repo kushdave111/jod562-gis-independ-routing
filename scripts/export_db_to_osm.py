@@ -285,7 +285,7 @@ async def export_postgis_to_osm(
                 )
 
     node_id_counter = 1
-    endpoint_nodes: dict[int, int] = {}
+    node_cache: dict[int, int] = {}
     total_ways = 0
     total_nodes = 0
     start_time = time.time()
@@ -372,38 +372,30 @@ async def export_postgis_to_osm(
                         continue
 
                     way_node_refs: list[int] = []
-                    for idx, pt in enumerate(coords):
+                    for pt in coords:
                         lon_deg = pt[0]
                         lat_deg = pt[1]
-                        is_endpoint = idx == 0 or idx == (num_coords - 1)
 
-                        if is_endpoint:
-                            # 64-bit bitpacked key for extreme RAM efficiency
-                            lon_int = round(lon_deg * 1e6) & 0xFFFFFFFF
-                            lat_int = round(lat_deg * 1e6) & 0xFFFFFFFF
-                            coord_key = (lon_int << 32) | lat_int
+                        # 64-bit bitpacked key for extreme RAM efficiency
+                        lon_int = round(lon_deg * 1e6) & 0xFFFFFFFF
+                        lat_int = round(lat_deg * 1e6) & 0xFFFFFFFF
+                        coord_key = (lon_int << 32) | lat_int
 
-                            nid = endpoint_nodes.get(coord_key)
-                            if nid is None:
-                                nid = node_id_counter
-                                endpoint_nodes[coord_key] = nid
-                                nodes_file.write(
-                                    f'  <node id="{nid}" lat="{lat_deg:.6f}" lon="{lon_deg:.6f}" '
-                                    f'version="1" timestamp="2026-01-01T00:00:00Z" />\n'
-                                )
-                                node_id_counter += 1
-                                total_nodes += 1
-                            way_node_refs.append(nid)
-                        else:
-                            # Internal shape vertices: allocate unique sequential node ID without caching
+                        nid = node_cache.get(coord_key)
+                        if nid is None:
                             nid = node_id_counter
+                            node_cache[coord_key] = nid
                             nodes_file.write(
                                 f'  <node id="{nid}" lat="{lat_deg:.6f}" lon="{lon_deg:.6f}" '
                                 f'version="1" timestamp="2026-01-01T00:00:00Z" />\n'
                             )
                             node_id_counter += 1
                             total_nodes += 1
+                        if not way_node_refs or way_node_refs[-1] != nid:
                             way_node_refs.append(nid)
+
+                    if len(way_node_refs) < 2:
+                        continue
 
                     # Build way entry (strictly sequential IDs to guarantee sorted OSM output)
                     total_ways += 1
@@ -474,10 +466,10 @@ async def export_postgis_to_osm(
                     elapsed = now - start_time
                     rate = total_ways / elapsed if elapsed > 0 else 0
                     logger.info(
-                        "Progress: %d roads exported (%d nodes, %d junction keys) | Rate: %.0f roads/s | Elapsed: %.1fs",
+                        "Progress: %d roads exported (%d nodes, %d unique node coordinates) | Rate: %.0f roads/s | Elapsed: %.1fs",
                         total_ways,
                         total_nodes,
-                        len(endpoint_nodes),
+                        len(node_cache),
                         rate,
                         elapsed,
                     )

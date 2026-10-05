@@ -1,6 +1,6 @@
 """Isolate non-Gujarat detailed layers and ingest Gujarat GIS data from maps database.
 
-1. Detaches non-Gujarat road network partitions from public.road_networks.
+1. Sets non-Gujarat road network status = 'inactive' (preserving all partitions under public.road_networks).
 2. Ingests maps.gujarat.waterbody_line (8,489 rows) into public.waterbody_line.
 3. Ingests maps.gujarat.waterbody_polygon (8,131 rows) into public.waterbody_polygon.
 4. Ingests maps.gujarat.rail_networks (16,821 rows) into public.rail_networks.
@@ -83,34 +83,22 @@ async def main() -> None:
         """)
         logger.info("postgres_fdw schema 'fdw_maps_gujarat' imported successfully.")
 
-        # 2. Isolate road networks (detach non-GJ partitions)
-        logger.info("--- Step 1: Isolating road_networks to Gujarat only ---")
-        partitions = await conn.fetch("""
-            SELECT inhrelid::regclass::text AS partition_name
-            FROM pg_inherits
-            WHERE inhparent = 'public.road_networks'::regclass
-            ORDER BY partition_name;
-        """)
-        non_gj_partitions = [
-            r["partition_name"]
-            for r in partitions
-            if not r["partition_name"].endswith("road_networks_gj")
-        ]
+        # 2. Isolate road networks (set non-GJ status to inactive, keeping partitions attached)
         logger.info(
-            "Found %d non-Gujarat road partitions to detach.", len(non_gj_partitions)
+            "--- Step 1: Setting non-Gujarat roads to 'inactive' (keeping partitions intact) ---"
         )
-        detached = 0
-        for part in non_gj_partitions:
-            try:
-                await conn.execute(
-                    f"ALTER TABLE public.road_networks DETACH PARTITION {part};"
-                )
-                detached += 1
-            except Exception as e:
-                logger.warning("Could not detach %s: %e", part, e)
+        res = await conn.execute("""
+            UPDATE public.road_networks
+            SET status = 'inactive'
+            WHERE state_code != 'GJ' AND status != 'inactive';
+        """)
+        try:
+            non_gj_updated = int(res.split(" ")[-1])
+        except ValueError, IndexError:
+            non_gj_updated = 0
         logger.info(
-            "Detached %d non-GJ road partitions. Only 'road_networks_gj' remains active.",
-            detached,
+            "Marked %d non-Gujarat roads as 'inactive'. All partitions remain attached.",
+            non_gj_updated,
         )
 
         # 3. Waterways (waterbody_line)

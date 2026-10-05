@@ -256,7 +256,7 @@ class RoutingService(BaseGISService):
             trip
         )
 
-        for leg_data in valhalla_legs:
+        for leg_idx, leg_data in enumerate(valhalla_legs):
             leg_shape = leg_data.get("shape", "")
             leg_coords = decode_polyline6(leg_shape) if leg_shape else []
             combined_coords.extend(leg_coords)
@@ -297,8 +297,14 @@ class RoutingService(BaseGISService):
                     )
                 )
 
-            start_c = coordinates[0]
-            end_c = coordinates[-1]
+            start_c = (
+                coordinates[leg_idx] if leg_idx < len(coordinates) else coordinates[0]
+            )
+            end_c = (
+                coordinates[leg_idx + 1]
+                if (leg_idx + 1) < len(coordinates)
+                else coordinates[-1]
+            )
             parsed_legs.append(
                 RouteLeg(
                     distance_meters=float(
@@ -395,7 +401,7 @@ class RoutingService(BaseGISService):
         )
 
         parsed_legs: list[RouteLeg] = []
-        for leg_obj in route_data.get("legs", []):
+        for leg_idx, leg_obj in enumerate(route_data.get("legs", [])):
             leg_steps: list[RouteStep] = []
             for s in leg_obj.get("steps", []):
                 man_obj = s.get("maneuver", {})
@@ -419,8 +425,14 @@ class RoutingService(BaseGISService):
                     )
                 )
 
-            start_c = coordinates[0]
-            end_c = coordinates[-1]
+            start_c = (
+                coordinates[leg_idx] if leg_idx < len(coordinates) else coordinates[0]
+            )
+            end_c = (
+                coordinates[leg_idx + 1]
+                if (leg_idx + 1) < len(coordinates)
+                else coordinates[-1]
+            )
             parsed_legs.append(
                 RouteLeg(
                     distance_meters=float(leg_obj.get("distance", 0.0)),

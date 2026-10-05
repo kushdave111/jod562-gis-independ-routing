@@ -44,23 +44,43 @@ async def main() -> None:
         attached_names = {r["partition_name"] for r in attached}
         logger.info("Currently attached partitions: %s", sorted(attached_names))
 
-        # 2. Fetch all road_networks_* tables in public schema
+        # 2. Drop empty road_networks_in table if it exists
+        in_exists = await conn.fetchval("""
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.tables
+                WHERE table_schema = 'public' AND table_name = 'road_networks_in'
+            );
+        """)
+        if in_exists:
+            in_rows = await conn.fetchval(
+                "SELECT count(*) FROM public.road_networks_in;"
+            )
+            if in_rows == 0:
+                await conn.execute(
+                    "DROP TABLE IF EXISTS public.road_networks_in CASCADE;"
+                )
+                logger.info("Successfully dropped empty table public.road_networks_in.")
+            else:
+                logger.warning("road_networks_in has %d rows, skipping drop.", in_rows)
+
+        # 3. Fetch all road_networks_* tables in public schema
         all_tables = await conn.fetch("""
             SELECT table_name
             FROM information_schema.tables
             WHERE table_schema = 'public'
               AND table_name LIKE 'road_networks_%'
+              AND table_name != 'road_networks_in'
             ORDER BY table_name;
         """)
         table_names = [r["table_name"] for r in all_tables]
         to_attach = [t for t in table_names if t not in attached_names]
         logger.info("Tables to re-attach (%d): %s", len(to_attach), to_attach)
 
-        # 3. Separate specific state partitions from default partition
+        # 4. Separate specific state partitions from default partition
         state_tables = [t for t in to_attach if t != "road_networks_default"]
         has_default = "road_networks_default" in to_attach
 
-        # 4. Attach state partitions first
+        # 5. Attach state partitions first
         attached_count = 0
         t0 = time.time()
         for t in state_tables:
@@ -89,7 +109,7 @@ async def main() -> None:
             except Exception as e:
                 logger.error("  -> Failed to attach %s: %s", t, e)
 
-        # 5. Attach DEFAULT partition last
+        # 6. Attach DEFAULT partition last
         if has_default:
             logger.info("Attaching road_networks_default as DEFAULT partition...")
             try:
@@ -103,7 +123,7 @@ async def main() -> None:
             except Exception as e:
                 logger.error("  -> Failed to attach road_networks_default: %s", e)
 
-        # 6. Verify final attached partitions
+        # 7. Verify final attached partitions
         final_attached = await conn.fetch("""
             SELECT inhrelid::regclass::text AS partition_name
             FROM pg_inherits
@@ -112,7 +132,8 @@ async def main() -> None:
         """)
         logger.info("==================================================")
         logger.info(
-            "Final attached partitions count: %d (expected 38)", len(final_attached)
+            "Final attached partitions count: %d (expected 37: 36 states + default)",
+            len(final_attached),
         )
         logger.info(
             "Total partitions attached in this run: %d in %.2fs",

@@ -245,16 +245,15 @@ class ValhallaClient(BaseHTTPClient):
         for loc in locations:
             if isinstance(loc, Coordinate):
                 formatted_locations.append(
-                    {"lon": loc.lng, "lat": loc.lat, "type": "break"}
+                    {"lon": loc.lng, "lat": loc.lat, "type": "break", "radius": 50}
                 )
             elif isinstance(loc, dict):
-                formatted_locations.append(
-                    {
-                        "lon": loc.get("lng") or loc.get("lon"),
-                        "lat": loc["lat"],
-                        "type": loc.get("type", "break"),
-                    }
-                )
+                loc_dict = dict(loc)
+                if "lng" in loc_dict and "lon" not in loc_dict:
+                    loc_dict["lon"] = loc_dict.pop("lng")
+                loc_dict.setdefault("type", "break")
+                loc_dict.setdefault("radius", 50)
+                formatted_locations.append(loc_dict)
 
         payload: dict[str, Any] = {
             "locations": formatted_locations,
@@ -297,8 +296,8 @@ class ValhallaClient(BaseHTTPClient):
         )
 
         payload = {
-            "sources": [{"lon": s.lng, "lat": s.lat} for s in sources],
-            "targets": [{"lon": t.lng, "lat": t.lat} for t in targets],
+            "sources": [{"lon": s.lng, "lat": s.lat, "radius": 50} for s in sources],
+            "targets": [{"lon": t.lng, "lat": t.lat, "radius": 50} for t in targets],
             "costing": costing,
             "costing_options": costing_options,
         }
@@ -330,7 +329,7 @@ class ValhallaClient(BaseHTTPClient):
         )
 
         payload = {
-            "locations": [{"lon": center.lng, "lat": center.lat}],
+            "locations": [{"lon": center.lng, "lat": center.lat, "radius": 50}],
             "costing": costing,
             "costing_options": costing_options,
             "contours": [{"time": m} for m in sorted(contours_minutes)],

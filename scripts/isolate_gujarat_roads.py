@@ -1,7 +1,7 @@
 """Isolate road network to Gujarat only.
 
-1. Updates status = 'inactive' on all non-Gujarat road network partition tables.
-2. Detaches non-Gujarat partitions from public.road_networks.
+1. Updates status = 'inactive' on all non-Gujarat road network partitions (keeping partitions attached).
+2. Leaves all partitions attached to public.road_networks.
 3. Invalidates map tile caches in Redis.
 """
 
@@ -66,52 +66,27 @@ async def main() -> None:
             len(non_gj_partitions),
         )
 
-        # 2. Detach non-Gujarat partitions from road_networks FIRST (instant)
-        logger.info("Detaching non-Gujarat partitions from public.road_networks...")
-        detached_count = 0
-        for part in non_gj_partitions:
-            try:
-                await conn.execute(
-                    f"ALTER TABLE public.road_networks DETACH PARTITION {part};"
-                )
-                logger.info("  Detached: %s", part)
-                detached_count += 1
-            except Exception as e:
-                logger.warning(
-                    "  Failed to detach %s (may already be detached): %s", part, e
-                )
-
+        # 2. Update status = 'inactive' on non-GJ roads (preserving partition hierarchy)
         logger.info(
-            "Successfully detached %d partitions from public.road_networks!",
-            detached_count,
+            "Setting status = 'inactive' on all non-Gujarat roads (keeping partitions attached)..."
         )
-
-        # 3. Update status = 'inactive' on each non-GJ partition
-        logger.info("Setting status = 'inactive' on detached partition tables...")
-        total_rows_updated = 0
         t0 = time.time()
-        for part in non_gj_partitions:
-            try:
-                res = await conn.execute(
-                    f"UPDATE {part} SET status = 'inactive' WHERE status != 'inactive';"
-                )
-                try:
-                    updated_count = int(res.split(" ")[-1])
-                except ValueError, IndexError:
-                    updated_count = 0
-                total_rows_updated += updated_count
-                logger.info("  %s: marked %d rows as 'inactive'", part, updated_count)
-            except Exception as exc:
-                logger.warning("  %s status update error: %s", part, exc)
-
+        res = await conn.execute("""
+            UPDATE public.road_networks
+            SET status = 'inactive'
+            WHERE state_code != 'GJ' AND status != 'inactive';
+        """)
+        try:
+            total_rows_updated = int(res.split(" ")[-1])
+        except ValueError, IndexError:
+            total_rows_updated = 0
         logger.info(
-            "Completed status updates for %d partitions (%d total rows) in %.2fs",
-            len(non_gj_partitions),
+            "Marked %d non-Gujarat roads as 'inactive' in %.2fs (partitions remain fully intact).",
             total_rows_updated,
             time.time() - t0,
         )
 
-        # 4. Verify remaining attached partitions
+        # 3. Verify all partitions remain attached
         remaining = await conn.fetch("""
             SELECT inhrelid::regclass::text AS partition_name
             FROM pg_inherits
@@ -119,13 +94,15 @@ async def main() -> None:
         """)
         logger.info("============================================================")
         logger.info(
-            "Active attached partitions on public.road_networks: %s",
-            [r["partition_name"] for r in remaining],
+            "Total attached partitions on public.road_networks: %d (all preserved)",
+            len(remaining),
         )
 
-        active_count = await conn.fetchval("SELECT count(*) FROM public.road_networks;")
+        active_count = await conn.fetchval(
+            "SELECT count(*) FROM public.road_networks WHERE status != 'inactive';"
+        )
         logger.info(
-            "Total roads accessible via public.road_networks: %d (all Gujarat)",
+            "Total active roads accessible via public.road_networks: %d (Gujarat only)",
             active_count,
         )
         logger.info("============================================================")

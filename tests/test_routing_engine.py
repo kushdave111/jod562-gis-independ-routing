@@ -563,6 +563,135 @@ async def test_routing_service_redis_cache_hit():
     mock_osrm.route.assert_not_called()
 
 
+@pytest.mark.asyncio
+async def test_routing_service_multi_leg_waypoint_mapping():
+    """Verify that multi-leg routes correctly map each leg's start and end location."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+
+    p1 = Coordinate(lat=28.6139, lng=77.2090)
+    p2 = Coordinate(lat=28.6200, lng=77.2150)
+    p3 = Coordinate(lat=28.6250, lng=77.2200)
+
+    # Test Valhalla multi-leg
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    mock_valhalla.route.return_value = {
+        "trip": {
+            "summary": {"length": 15.0, "time": 900.0},
+            "legs": [
+                {
+                    "shape": encode_polyline6([[77.2090, 28.6139], [77.2150, 28.6200]]),
+                    "summary": {"length": 7.0, "time": 400.0},
+                    "maneuvers": [
+                        {
+                            "type": 1,
+                            "instruction": "Leg 1 step",
+                            "lat": 28.6139,
+                            "lon": 77.2090,
+                        }
+                    ],
+                },
+                {
+                    "shape": encode_polyline6([[77.2150, 28.6200], [77.2200, 28.6250]]),
+                    "summary": {"length": 8.0, "time": 500.0},
+                    "maneuvers": [
+                        {
+                            "type": 1,
+                            "instruction": "Leg 2 step",
+                            "lat": 28.6200,
+                            "lon": 77.2150,
+                        }
+                    ],
+                },
+            ],
+        }
+    }
+
+    service = RoutingService(
+        db=mock_db, redis=mock_redis, valhalla_client=mock_valhalla
+    )
+    service.road_repo.find_active_truck_restrictions = AsyncMock(return_value=[])
+    req = RouteDirectionsRequest(
+        origin=p1,
+        destination=p3,
+        waypoints=[p2],
+        profile=VehicleProfileType.TRUCK,
+    )
+    resp = await service.calculate_directions(req)
+    assert len(resp.legs) == 2
+    assert resp.legs[0].start_location == p1
+    assert resp.legs[0].end_location == p2
+    assert resp.legs[1].start_location == p2
+    assert resp.legs[1].end_location == p3
+
+    # Test OSRM multi-leg
+    mock_osrm = AsyncMock(spec=OSRMClient)
+    mock_osrm.route.return_value = {
+        "code": "Ok",
+        "routes": [
+            {
+                "distance": 15000.0,
+                "duration": 900.0,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [
+                        [77.2090, 28.6139],
+                        [77.2150, 28.6200],
+                        [77.2200, 28.6250],
+                    ],
+                },
+                "legs": [
+                    {
+                        "distance": 7000.0,
+                        "duration": 400.0,
+                        "steps": [
+                            {
+                                "maneuver": {
+                                    "type": "depart",
+                                    "location": [77.2090, 28.6139],
+                                },
+                                "instruction": "Leg 1",
+                                "distance": 7000.0,
+                                "duration": 400.0,
+                            }
+                        ],
+                    },
+                    {
+                        "distance": 8000.0,
+                        "duration": 500.0,
+                        "steps": [
+                            {
+                                "maneuver": {
+                                    "type": "turn",
+                                    "location": [77.2150, 28.6200],
+                                },
+                                "instruction": "Leg 2",
+                                "distance": 8000.0,
+                                "duration": 500.0,
+                            }
+                        ],
+                    },
+                ],
+            }
+        ],
+    }
+
+    service_osrm = RoutingService(db=mock_db, redis=mock_redis, osrm_client=mock_osrm)
+    req_osrm = RouteDirectionsRequest(
+        origin=p1,
+        destination=p3,
+        waypoints=[p2],
+        profile=VehicleProfileType.CAR,
+    )
+    resp_osrm = await service_osrm.calculate_directions(req_osrm)
+    assert len(resp_osrm.legs) == 2
+    assert resp_osrm.legs[0].start_location == p1
+    assert resp_osrm.legs[0].end_location == p2
+    assert resp_osrm.legs[1].start_location == p2
+    assert resp_osrm.legs[1].end_location == p3
+
+
 # ==============================================================================
 # 5. API Endpoints Integration Tests (AsyncClient via FastAPI ASGI)
 # ==============================================================================
