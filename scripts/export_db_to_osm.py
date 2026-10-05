@@ -134,7 +134,7 @@ def convert_osm_xml_to_pbf(osm_xml_path: Path, osm_pbf_path: Path) -> None:
         for img, cmd, mount in candidates:
             try:
                 logger.info("Trying osmium in container %s...", img)
-                res = subprocess.run(
+                proc = subprocess.Popen(
                     [
                         "docker",
                         "run",
@@ -146,11 +146,21 @@ def convert_osm_xml_to_pbf(osm_xml_path: Path, osm_pbf_path: Path) -> None:
                         img,
                         *cmd,
                     ],
-                    capture_output=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
                     text=True,
-                    check=False,
+                    bufsize=1,
+                    universal_newlines=True,
+                    errors="replace",
                 )
-                if res.returncode == 0 and osm_pbf_path.is_file():
+                if proc.stdout:
+                    for line in iter(proc.stdout.readline, ""):
+                        cleaned = line.rstrip()
+                        if cleaned:
+                            logger.info("  [docker] %s", cleaned)
+                    proc.stdout.close()
+                proc.wait()
+                if proc.returncode == 0 and osm_pbf_path.is_file():
                     logger.info(
                         "Successfully converted to OSM PBF via Docker (%s): %s",
                         img,

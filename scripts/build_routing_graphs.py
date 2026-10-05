@@ -68,26 +68,80 @@ if not DOCKER_CONFIG_FILE.is_file():
     )
 
 
-def run_command(cmd: list[str], description: str) -> None:
-    """Execute a shell command with real-time logging and failure handling."""
+def run_command(cmd: list[str], description: str, show_output: bool = True) -> None:
+    """Execute a shell command with real-time streaming Docker logs and failure handling."""
     import os
 
     logger.info("Executing: %s", description)
     logger.debug("Command: %s", " ".join(cmd))
     env = os.environ.copy()
     env["DOCKER_CONFIG"] = str(DOCKER_CONFIG_DIR.resolve())
-    res = subprocess.run(
-        cmd, cwd=str(ROOT_DIR), capture_output=True, text=True, check=False, env=env
+
+    process = subprocess.Popen(
+        cmd,
+        cwd=str(ROOT_DIR),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        universal_newlines=True,
+        errors="replace",
+        env=env,
     )
-    if res.returncode != 0:
+
+    output_lines: list[str] = []
+    if process.stdout:
+        for raw_line in iter(process.stdout.readline, ""):
+            line = raw_line.rstrip()
+            if not line:
+                continue
+            output_lines.append(line)
+            if show_output:
+                logger.info("  [docker] %s", line)
+        process.stdout.close()
+
+    return_code = process.wait()
+    if return_code != 0:
         logger.error(
-            "Command failed: %s\nSTDERR:\n%s\nSTDOUT:\n%s",
+            "Command failed: %s (exit code %d)\nRecent output:\n%s",
             description,
-            res.stderr,
-            res.stdout,
+            return_code,
+            "\n".join(output_lines[-40:]),
         )
-        raise RuntimeError(f"Step failed: {description}")
+        raise RuntimeError(f"Step failed: {description} (exit code {return_code})")
     logger.info("Successfully completed: %s", description)
+
+
+def show_docker_service_logs(services: list[str] | None = None, tail: int = 30) -> None:
+    """Fetch and print recent Docker container logs for routing services."""
+    try:
+        cmd = [
+            "docker",
+            "compose",
+            "-f",
+            str(COMPOSE_FILE),
+            "logs",
+            f"--tail={tail}",
+        ]
+        if services:
+            cmd.extend(services)
+        res = subprocess.run(
+            cmd,
+            cwd=str(ROOT_DIR),
+            capture_output=True,
+            text=True,
+            check=False,
+            errors="replace",
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            logger.info("==========================================")
+            logger.info("DOCKER CONTAINER LOGS (Recent %d lines)", tail)
+            logger.info("==========================================")
+            for line in res.stdout.splitlines():
+                logger.info("  %s", line)
+            logger.info("==========================================")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Could not fetch docker service logs: %s", exc)
 
 
 async def check_service_health(
@@ -117,6 +171,8 @@ async def check_service_health(
         name,
         int(max_retries * delay_s),
     )
+    # Automatically show Docker container logs on health check failure
+    show_docker_service_logs(services=[name.lower()], tail=50)
     return False
 
 
@@ -341,12 +397,10 @@ def build_valhalla_tiles(
             "Valhalla Config Generation",
         )
 
-    # Clean up any partial previous valhalla_tiles directory from interrupted builds
+    # Clean up any partial previous valhalla_tiles directory only if clean_stale requested
     tiles_dir = VALHALLA_DATA_DIR / "valhalla_tiles"
-    if tiles_dir.is_dir() and not (VALHALLA_DATA_DIR / "valhalla_tiles.tar").is_file():
-        logger.info(
-            "Cleaning up partial previous valhalla_tiles directory: %s", tiles_dir
-        )
+    if clean_stale and tiles_dir.is_dir():
+        logger.info("Cleaning up previous valhalla_tiles directory: %s", tiles_dir)
         shutil.rmtree(tiles_dir, ignore_errors=True)
 
     # 2. Sort OSM PBF to guarantee sorted node and way IDs (required by Valhalla mjolnir)
@@ -357,35 +411,23 @@ def build_valhalla_tiles(
         logger.info("==========================================")
         logger.info("SORTING OSM PBF FOR VALHALLA COMPLIANCE")
         logger.info("==========================================")
-        sorted_success = False
-        try:
-            run_command(
-                [
-                    "docker",
-                    "run",
-                    "--rm",
-                    "--entrypoint",
-                    "",
-                    "-v",
-                    f"{valhalla_mount}:/custom_files",
-                    valhalla_image,
-                    "osmium",
-                    "sort",
-                    f"/custom_files/{target_osm.name}",
-                    "-o",
-                    f"/custom_files/{sorted_pbf.name}",
-                    "--overwrite",
-                ],
-                "OSM PBF Sort (via Valhalla container)",
-            )
-            sorted_success = True
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "osmium sort via Valhalla container failed: %s; trying osmium-tool...",
-                exc,
-            )
+        if shutil.which("osmium"):
+            try:
+                run_command(
+                    [
+                        "osmium",
+                        "sort",
+                        str(target_osm),
+                        "-o",
+                        str(sorted_pbf),
+                        "--overwrite",
+                    ],
+                    "OSM PBF Sort (via host CLI osmium)",
+                )
+            except Exception:
+                pass
 
-        if not sorted_success:
+        if not sorted_pbf.is_file():
             run_command(
                 [
                     "docker",
@@ -414,30 +456,49 @@ def build_valhalla_tiles(
     tiles_dir = VALHALLA_DATA_DIR / "valhalla_tiles"
     tiles_dir.mkdir(parents=True, exist_ok=True)
 
-    run_command(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--entrypoint",
-            "",
-            "-v",
-            f"{valhalla_mount}:/custom_files",
-            valhalla_image,
-            "valhalla_build_tiles",
-            "-c",
-            "/custom_files/valhalla.json",
-            tiles_input_pbf,
-        ],
-        "Valhalla Build Tiles",
-    )
+    # If tiles are already present on disk from a previous run, avoid 15+ minute re-run
+    has_tiles = any(tiles_dir.iterdir()) if tiles_dir.is_dir() else False
+    if not has_tiles or clean_stale:
+        run_command(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--user",
+                "0:0",
+                "--entrypoint",
+                "",
+                "-v",
+                f"{valhalla_mount}:/custom_files",
+                valhalla_image,
+                "valhalla_build_tiles",
+                "-c",
+                "/custom_files/valhalla.json",
+                tiles_input_pbf,
+            ],
+            "Valhalla Build Tiles",
+        )
+    else:
+        logger.info(
+            "Valhalla tiles directory already contains built tiles: %s. Proceeding directly to archive extraction.",
+            tiles_dir,
+        )
 
-    # 3. Build tile extract tar archive for memory-mapped instant lookups
+    # 4. Build tile extract tar archive for memory-mapped instant lookups
+    tar_file = VALHALLA_DATA_DIR / "valhalla_tiles.tar"
+    if tar_file.is_file():
+        try:
+            tar_file.unlink()
+        except Exception as exc:
+            logger.warning("Could not unlink existing valhalla_tiles.tar: %s", exc)
+
     run_command(
         [
             "docker",
             "run",
             "--rm",
+            "--user",
+            "0:0",
             "--entrypoint",
             "",
             "-v",
@@ -452,6 +513,48 @@ def build_valhalla_tiles(
         "Valhalla Build Tile Extract (.tar)",
     )
 
+    # Ensure permissive file permissions across generated tiles
+    try:
+        subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--user",
+                "0:0",
+                "--entrypoint",
+                "chmod",
+                "-v",
+                f"{valhalla_mount}:/custom_files",
+                valhalla_image,
+                "-R",
+                "a+rw",
+                "/custom_files",
+            ],
+            cwd=str(ROOT_DIR),
+            capture_output=True,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def stop_routing_containers() -> None:
+    """Stop running Docker Compose routing services to release file locks on graphs."""
+    logger.info(
+        "Ensuring running routing containers are stopped to release file locks..."
+    )
+    try:
+        subprocess.run(
+            ["docker", "compose", "-f", str(COMPOSE_FILE), "stop", "valhalla", "osrm"],
+            cwd=str(ROOT_DIR),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Could not stop routing containers: %s", exc)
+
 
 def start_routing_containers() -> None:
     """Launch or restart the Docker Compose routing services."""
@@ -462,6 +565,10 @@ def start_routing_containers() -> None:
         ["docker", "compose", "-f", str(COMPOSE_FILE), "up", "-d", "--remove-orphans"],
         "Docker Compose Up (Valhalla & OSRM)",
     )
+    import time
+
+    time.sleep(2.0)
+    show_docker_service_logs(tail=20)
 
 
 async def main_pipeline(
@@ -519,6 +626,9 @@ async def main_pipeline(
             "Step 1: Skipping export. Using existing OSM data in: %s",
             ROUTING_DATA_DIR,
         )
+
+    # Ensure existing containers are stopped so graph files are not locked
+    stop_routing_containers()
 
     # Step 2: Build OSRM Contraction Hierarchies graph
     osrm_ch_file = OSRM_DATA_DIR / "network.osrm.hsgr"
