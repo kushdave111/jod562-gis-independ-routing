@@ -232,6 +232,46 @@ class RouteDirectionsRequest(BaseModel):
     need_lane_guidance: bool = False
     engine_override: EnginePreference = EnginePreference.AUTO
     units: Literal["kilometers", "miles"] = "kilometers"
+    alternatives: bool = Field(
+        default=True,
+        description="Whether to compute alternative routes (default True)",
+    )
+    max_alternatives: int = Field(
+        default=2,
+        ge=1,
+        le=3,
+        description="Maximum number of alternative routes to compute (1-3, default 2)",
+    )
+
+
+class RouteAlternative(BaseModel):
+    """Alternative route option with comparative metrics relative to the primary route."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    summary: str = Field(..., description="Short summary of the major roads used")
+    total_distance_meters: float = Field(..., ge=0.0)
+    total_duration_seconds: float = Field(..., ge=0.0)
+    delta_distance_meters: float = Field(
+        ...,
+        description="Distance difference relative to primary route in meters (positive if longer, negative if shorter)",
+    )
+    delta_duration_seconds: float = Field(
+        ...,
+        description="Duration difference relative to primary route in seconds (positive if slower, negative if faster)",
+    )
+    overview_polyline: str = Field(
+        ..., description="Encoded Polyline6 string representing the full route path"
+    )
+    geojson: dict[str, Any] = Field(
+        ...,
+        description="RFC 7946 GeoJSON LineString geometry ready for map rendering",
+    )
+    legs: list[RouteLeg] = Field(default_factory=list)
+    cost_overlay: CostOverlaySummary | None = None
+    engine_used: str = Field(
+        "valhalla", description="Backing engine that computed the route (valhalla/osrm)"
+    )
 
 
 class RouteDirectionsResponse(BaseModel):
@@ -256,6 +296,10 @@ class RouteDirectionsResponse(BaseModel):
     )
     pudo_routing_applied: bool = Field(
         False, description="Whether Dual-Coordinate PUDO was applied"
+    )
+    alternatives: list[RouteAlternative] = Field(
+        default_factory=list,
+        description="List of alternative routes (empty if none found or disabled)",
     )
 
 

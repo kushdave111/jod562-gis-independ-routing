@@ -248,6 +248,12 @@
               <option value="valhalla">Valhalla Multimodal Engine</option>
             </select>
           </div>
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding: 0 4px;">
+            <label for="toggle-alternatives" style="font-size: 11px; color: var(--text-secondary); cursor: pointer; display: flex; align-items: center; gap: 6px;">
+              <input type="checkbox" id="toggle-alternatives" checked style="accent-color: #38bdf8; cursor: pointer;" />
+              <span>Include Alternative Routes</span>
+            </label>
+          </div>
         </div>
 
         <button id="btn-calc-route" class="primary-action-btn" disabled>
@@ -274,6 +280,12 @@
             </div>
           </div>
           <div id="res-cost-line" class="metric-subline mono">--</div>
+
+          <!-- Alternative Routes Cards -->
+          <div id="alt-routes-section" class="alt-routes-section" style="display: none;">
+            <div class="steps-header" style="margin-bottom: 6px;">Available Routes</div>
+            <div id="alt-routes-container" class="alt-routes-container"></div>
+          </div>
 
           <div class="steps-section">
             <div class="steps-header">Turn-by-Turn Guidance</div>

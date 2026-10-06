@@ -24,6 +24,7 @@ from jod562_gis_backend.schemas.routing import (
     FuelType,
     NearestRoadResponse,
     OptimizationObjective,
+    RouteAlternative,
     RouteDirectionsRequest,
     RouteDirectionsResponse,
     TruckAttributes,
@@ -977,3 +978,423 @@ async def test_api_navigation_sse_stream():
             assert "73.1812" in first_chunk
 
     app.dependency_overrides.pop(get_redis, None)
+
+
+# ==============================================================================
+# Alternative Routes Tests
+# ==============================================================================
+
+
+@pytest.mark.asyncio
+async def test_osrm_alternative_routes_parsing():
+    """Verify OSRM multi-route payload is parsed into primary + RouteAlternative objects with deltas."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+
+    mock_osrm = AsyncMock(spec=OSRMClient)
+    # Return 3 routes: Primary (10km, 600s), Alt 1 (12km, 700s), Alt 2 (11km, 800s)
+    mock_osrm.route.return_value = {
+        "code": "Ok",
+        "routes": [
+            {
+                "distance": 10000.0,
+                "duration": 600.0,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[77.209, 28.613], [77.219, 28.623]],
+                },
+                "legs": [
+                    {
+                        "distance": 10000.0,
+                        "duration": 600.0,
+                        "summary": "NH-48 Expressway",
+                        "steps": [
+                            {
+                                "name": "NH-48",
+                                "distance": 10000.0,
+                                "duration": 600.0,
+                                "maneuver": {
+                                    "type": "depart",
+                                    "location": [77.209, 28.613],
+                                },
+                            }
+                        ],
+                    }
+                ],
+            },
+            {
+                "distance": 12000.0,
+                "duration": 720.0,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[77.209, 28.613], [77.225, 28.630]],
+                },
+                "legs": [
+                    {
+                        "distance": 12000.0,
+                        "duration": 720.0,
+                        "summary": "Ring Road",
+                        "steps": [
+                            {
+                                "name": "Ring Road",
+                                "distance": 12000.0,
+                                "duration": 720.0,
+                                "maneuver": {
+                                    "type": "depart",
+                                    "location": [77.209, 28.613],
+                                },
+                            }
+                        ],
+                    }
+                ],
+            },
+            {
+                "distance": 11000.0,
+                "duration": 800.0,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[77.209, 28.613], [77.215, 28.620]],
+                },
+                "legs": [
+                    {
+                        "distance": 11000.0,
+                        "duration": 800.0,
+                        "summary": "MG Road",
+                        "steps": [
+                            {
+                                "name": "MG Road",
+                                "distance": 11000.0,
+                                "duration": 800.0,
+                                "maneuver": {
+                                    "type": "depart",
+                                    "location": [77.209, 28.613],
+                                },
+                            }
+                        ],
+                    }
+                ],
+            },
+        ],
+    }
+
+    service = RoutingService(
+        db=mock_db,
+        redis=mock_redis,
+        osrm_client=mock_osrm,
+    )
+
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lat=28.613, lng=77.209),
+        destination=Coordinate(lat=28.623, lng=77.219),
+        profile=VehicleProfileType.CAR,
+        alternatives=True,
+        max_alternatives=2,
+    )
+
+    resp = await service.calculate_directions(req)
+
+    # Primary route assertions
+    assert resp.total_distance_meters == 10000.0
+    assert resp.total_duration_seconds == 600.0
+    assert "NH-48" in resp.summary
+    assert resp.engine_used == "osrm"
+
+    # Alternatives assertions
+    assert len(resp.alternatives) == 2
+
+    alt1 = resp.alternatives[0]
+    assert alt1.total_distance_meters == 12000.0
+    assert alt1.total_duration_seconds == 720.0
+    assert alt1.delta_distance_meters == 2000.0  # +2000m
+    assert alt1.delta_duration_seconds == 120.0  # +120s
+    assert "Ring Road" in alt1.summary
+    assert alt1.cost_overlay is not None
+
+    alt2 = resp.alternatives[1]
+    assert alt2.total_distance_meters == 11000.0
+    assert alt2.total_duration_seconds == 800.0
+    assert alt2.delta_distance_meters == 1000.0  # +1000m
+    assert alt2.delta_duration_seconds == 200.0  # +200s
+    assert "MG Road" in alt2.summary
+
+
+@pytest.mark.asyncio
+async def test_valhalla_alternative_routes_parsing():
+    """Verify Valhalla trip + alternates array is correctly parsed with comparative deltas."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    # Primary: 15km, 900s; Alternate: 18km, 1050s
+    mock_valhalla.route.return_value = {
+        "trip": {
+            "summary": {"length": 15.0, "time": 900.0},
+            "legs": [
+                {
+                    "summary": {"length": 15.0, "time": 900.0},
+                    "shape": "_p~iF~ps|U_ulLnnqC_mqNvxq`@",
+                    "maneuvers": [
+                        {
+                            "instruction": "Drive north on Freight Corridor",
+                            "length": 15.0,
+                            "time": 900.0,
+                            "street_names": ["Freight Corridor"],
+                            "lat": 28.613,
+                            "lon": 77.209,
+                            "type": 1,
+                        }
+                    ],
+                }
+            ],
+        },
+        "alternates": [
+            {
+                "trip": {
+                    "summary": {"length": 18.0, "time": 1050.0},
+                    "legs": [
+                        {
+                            "summary": {"length": 18.0, "time": 1050.0},
+                            "shape": "_p~iF~ps|U_ulLnnqC_mqNvxq`@",
+                            "maneuvers": [
+                                {
+                                    "instruction": "Drive via State Highway 10",
+                                    "length": 18.0,
+                                    "time": 1050.0,
+                                    "street_names": ["SH-10"],
+                                    "lat": 28.613,
+                                    "lon": 77.209,
+                                    "type": 1,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            }
+        ],
+    }
+
+    service = RoutingService(
+        db=mock_db,
+        redis=mock_redis,
+        valhalla_client=mock_valhalla,
+    )
+    service.road_repo.find_active_truck_restrictions = AsyncMock(return_value=[])
+
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lat=28.613, lng=77.209),
+        destination=Coordinate(lat=28.623, lng=77.219),
+        profile=VehicleProfileType.TRUCK,
+        truck_attributes=TruckAttributes(gvw_class="16T"),
+        alternatives=True,
+        max_alternatives=2,
+    )
+
+    resp = await service.calculate_directions(req)
+
+    assert resp.total_distance_meters == 15000.0
+    assert resp.total_duration_seconds == 900.0
+    assert resp.engine_used == "valhalla"
+    assert len(resp.alternatives) == 1
+
+    alt = resp.alternatives[0]
+    assert alt.total_distance_meters == 18000.0
+    assert alt.total_duration_seconds == 1050.0
+    assert alt.delta_distance_meters == 3000.0
+    assert alt.delta_duration_seconds == 150.0
+    assert "SH-10" in alt.summary
+
+
+@pytest.mark.asyncio
+async def test_alternative_routes_disabled_flag():
+    """Verify when alternatives=False, no alternative routes are computed or returned."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+
+    mock_osrm = AsyncMock(spec=OSRMClient)
+    mock_osrm.route.return_value = {
+        "code": "Ok",
+        "routes": [
+            {
+                "distance": 8000.0,
+                "duration": 480.0,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[77.209, 28.613], [77.219, 28.623]],
+                },
+                "legs": [
+                    {
+                        "distance": 8000.0,
+                        "duration": 480.0,
+                        "summary": "Central Avenue",
+                        "steps": [],
+                    }
+                ],
+            }
+        ],
+    }
+
+    service = RoutingService(db=mock_db, redis=mock_redis, osrm_client=mock_osrm)
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lat=28.613, lng=77.209),
+        destination=Coordinate(lat=28.623, lng=77.219),
+        profile=VehicleProfileType.CAR,
+        alternatives=False,
+    )
+
+    resp = await service.calculate_directions(req)
+    assert resp.total_distance_meters == 8000.0
+    assert resp.alternatives == []
+    # Verify OSRM was called with alternatives=False
+    mock_osrm.route.assert_called_once()
+    _, kwargs = mock_osrm.route.call_args
+    assert kwargs.get("alternatives") is False
+
+
+@pytest.mark.asyncio
+async def test_pudo_composite_alternative_routes():
+    """Verify Dual-Coordinate PUDO stitches public leg alternatives into composite alternatives."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+
+    # We will mock _calculate_route_segment
+    service = RoutingService(db=mock_db, redis=mock_redis)
+
+    leg1_primary = RouteDirectionsResponse(
+        summary="Public Highway Primary",
+        total_distance_meters=10000.0,
+        total_duration_seconds=600.0,
+        overview_polyline="leg1_poly",
+        geojson={"type": "LineString", "coordinates": [[77.20, 28.60], [77.25, 28.65]]},
+        legs=[],
+        engine_used="osrm",
+        alternatives=[
+            RouteAlternative(
+                summary="Public Highway Alternative",
+                total_distance_meters=12000.0,
+                total_duration_seconds=750.0,
+                delta_distance_meters=2000.0,
+                delta_duration_seconds=150.0,
+                overview_polyline="leg1_alt_poly",
+                geojson={
+                    "type": "LineString",
+                    "coordinates": [[77.20, 28.60], [77.23, 28.62], [77.25, 28.65]],
+                },
+                legs=[],
+                engine_used="osrm",
+            )
+        ],
+    )
+
+    leg2_internal = RouteDirectionsResponse(
+        summary="Internal Dock Leg",
+        total_distance_meters=500.0,
+        total_duration_seconds=120.0,
+        overview_polyline="leg2_poly",
+        geojson={
+            "type": "LineString",
+            "coordinates": [[77.25, 28.65], [77.251, 28.651]],
+        },
+        legs=[],
+        engine_used="osrm",
+        alternatives=[],
+    )
+
+    with patch.object(
+        service, "_calculate_route_segment", side_effect=[leg1_primary, leg2_internal]
+    ):
+        pudo_req = RouteDirectionsRequest(
+            origin=Coordinate(lat=28.60, lng=77.20),
+            destination=Coordinate(lat=28.651, lng=77.251),
+            pudo_destination=DualCoordinatePUDO(
+                curb_entry_point=Coordinate(lat=28.65, lng=77.25),
+                destination_door_point=Coordinate(lat=28.651, lng=77.251),
+            ),
+            alternatives=True,
+        )
+
+        resp = await service.calculate_directions(pudo_req)
+
+        assert resp.pudo_routing_applied is True
+        assert resp.total_distance_meters == 10500.0  # 10000 + 500
+        assert resp.total_duration_seconds == 720.0  # 600 + 120
+        assert len(resp.alternatives) == 1
+
+        alt = resp.alternatives[0]
+        assert alt.total_distance_meters == 12500.0  # 12000 + 500
+        assert alt.total_duration_seconds == 870.0  # 750 + 120
+        assert alt.delta_distance_meters == 2000.0
+        assert alt.delta_duration_seconds == 150.0
+        assert "Dual-PUDO alternative" in alt.summary
+
+
+@pytest.mark.asyncio
+async def test_api_directions_endpoint_with_alternatives():
+    """Verify HTTP API endpoint /v1/route/directions delivers alternatives in JSON response contract."""
+    mock_service = AsyncMock(spec=RoutingService)
+    mock_service.calculate_directions.return_value = RouteDirectionsResponse(
+        summary="Fastest route via Express Highway",
+        total_distance_meters=25000.0,
+        total_duration_seconds=1500.0,
+        overview_polyline="main_poly",
+        geojson={
+            "type": "LineString",
+            "coordinates": [[77.2090, 28.6139], [77.3090, 28.7139]],
+        },
+        legs=[],
+        engine_used="osrm",
+        alternatives=[
+            RouteAlternative(
+                summary="Alternative route via State Highway",
+                total_distance_meters=28000.0,
+                total_duration_seconds=1740.0,
+                delta_distance_meters=3000.0,
+                delta_duration_seconds=240.0,
+                overview_polyline="alt_poly",
+                geojson={
+                    "type": "LineString",
+                    "coordinates": [
+                        [77.2090, 28.6139],
+                        [77.2500, 28.6800],
+                        [77.3090, 28.7139],
+                    ],
+                },
+                legs=[],
+                engine_used="osrm",
+            )
+        ],
+    )
+
+    app.dependency_overrides[get_routing_service] = lambda: mock_service
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        payload = {
+            "origin": {"lat": 28.6139, "lng": 77.2090},
+            "destination": {"lat": 28.7139, "lng": 77.3090},
+            "profile": "car",
+            "alternatives": True,
+            "max_alternatives": 2,
+        }
+        res = await client.post("/v1/route/directions", json=payload)
+        assert res.status_code == 200
+        data = res.json()
+        assert data["success"] is True
+        route_data = data["data"]
+
+        # Primary fields
+        assert route_data["total_distance_meters"] == 25000.0
+        assert route_data["summary"] == "Fastest route via Express Highway"
+
+        # Alternatives
+        assert "alternatives" in route_data
+        assert len(route_data["alternatives"]) == 1
+        alt = route_data["alternatives"][0]
+        assert alt["summary"] == "Alternative route via State Highway"
+        assert alt["delta_distance_meters"] == 3000.0
+        assert alt["delta_duration_seconds"] == 240.0
+
+    app.dependency_overrides.pop(get_routing_service, None)

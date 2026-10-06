@@ -233,6 +233,7 @@ class ValhallaClient(BaseHTTPClient):
         avoid_highways: bool = False,
         exclude_polygons: list[list[list[float]]] | None = None,
         directions_options: dict[str, Any] | None = None,
+        alternates: int = 0,
     ) -> dict[str, Any]:
         """Compute a turn-by-turn route using Valhalla."""
         costing = self.map_vehicle_profile(profile)
@@ -268,6 +269,9 @@ class ValhallaClient(BaseHTTPClient):
                 "narrative": True,
             },
         }
+
+        if alternates > 0:
+            payload["alternates"] = alternates
 
         if exclude_polygons:
             payload["exclude_polygons"] = exclude_polygons

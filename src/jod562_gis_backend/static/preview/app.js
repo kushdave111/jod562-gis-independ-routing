@@ -14,6 +14,8 @@
   let destMarker = null;
   let snapMarker = null;
   let currentRouteGeoJson = null;
+  let calculatedRoutes = [];
+  let selectedRouteIdx = 0;
   let selectedProfile = 'car';
   let isInspectRoadActive = false;
 
@@ -36,8 +38,11 @@
   const elDispOrigin = document.getElementById('disp-origin');
   const elDispDest = document.getElementById('disp-dest');
   const elSelectEngine = document.getElementById('select-engine');
+  const elToggleAlternatives = document.getElementById('toggle-alternatives');
   const elBtnCalcRoute = document.getElementById('btn-calc-route');
   const elRouteResultsCard = document.getElementById('route-results-card');
+  const elAltRoutesSection = document.getElementById('alt-routes-section');
+  const elAltRoutesContainer = document.getElementById('alt-routes-container');
   const elResDistance = document.getElementById('res-distance');
   const elResDuration = document.getElementById('res-duration');
   const elResEngine = document.getElementById('res-engine');
@@ -269,6 +274,64 @@
 
   // --- Route GeoJSON Layers ---
   function initRouteLayers() {
+    // 1. Alternative routes layers (rendered beneath primary)
+    if (!map.getSource('alt-routes-source')) {
+      map.addSource('alt-routes-source', {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: []
+        }
+      });
+
+      map.addLayer({
+        id: 'alt-routes-casing',
+        type: 'line',
+        source: 'alt-routes-source',
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round'
+        },
+        paint: {
+          'line-color': '#0f172a',
+          'line-width': 7,
+          'line-opacity': 0.5
+        }
+      });
+
+      map.addLayer({
+        id: 'alt-routes-core',
+        type: 'line',
+        source: 'alt-routes-source',
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round'
+        },
+        paint: {
+          'line-color': '#94a3b8',
+          'line-width': 4,
+          'line-opacity': 0.75
+        }
+      });
+
+      map.on('click', 'alt-routes-core', (e) => {
+        if (e.features && e.features[0] && e.features[0].properties) {
+          const routeIdx = e.features[0].properties.routeIndex;
+          if (typeof routeIdx === 'number') {
+            switchActiveRoute(routeIdx);
+          }
+        }
+      });
+
+      map.on('mouseenter', 'alt-routes-core', () => {
+        if (interactionMode === 'view') map.getCanvas().style.cursor = 'pointer';
+      });
+      map.on('mouseleave', 'alt-routes-core', () => {
+        if (interactionMode === 'view') map.getCanvas().style.cursor = '';
+      });
+    }
+
+    // 2. Primary / Active route layers (rendered on top)
     if (!map.getSource('route-line-source')) {
       map.addSource('route-line-source', {
         type: 'geojson',
@@ -472,10 +535,19 @@
     elDispDest.textContent = "Click 'Set Destination' to place";
     elRouteResultsCard.style.display = 'none';
     elSnapResultCard.style.display = 'none';
+    if (elAltRoutesSection) elAltRoutesSection.style.display = 'none';
     elBtnCalcRoute.disabled = true;
+    calculatedRoutes = [];
+    selectedRouteIdx = 0;
 
     if (map && map.getSource('route-line-source')) {
       map.getSource('route-line-source').setData({
+        type: 'FeatureCollection',
+        features: []
+      });
+    }
+    if (map && map.getSource('alt-routes-source')) {
+      map.getSource('alt-routes-source').setData({
         type: 'FeatureCollection',
         features: []
       });
@@ -495,7 +567,9 @@
       origin: { lng: originCoord.lng, lat: originCoord.lat },
       destination: { lng: destCoord.lng, lat: destCoord.lat },
       profile: selectedProfile,
-      engine_override: elSelectEngine.value || undefined
+      engine_override: elSelectEngine.value || undefined,
+      alternatives: elToggleAlternatives ? elToggleAlternatives.checked : true,
+      max_alternatives: 2
     };
 
     const startTime = performance.now();
@@ -531,20 +605,98 @@
   function renderRoute(data) {
     if (!data) return;
 
-    // 1. Metrics
-    const totalDist = data.total_distance_meters ?? data.distance_meters ?? 0;
-    const totalDur = data.total_duration_seconds ?? data.duration_seconds ?? 0;
+    calculatedRoutes = [
+      { ...data, isPrimary: true, routeLabel: 'Route 1 (Fastest)' }
+    ];
+
+    if (Array.isArray(data.alternatives)) {
+      data.alternatives.forEach((alt, idx) => {
+        calculatedRoutes.push({
+          ...alt,
+          isPrimary: false,
+          routeLabel: `Route ${idx + 2} (Alternative)`
+        });
+      });
+    }
+
+    selectedRouteIdx = 0;
+    renderRouteCards();
+    displayActiveRoute(0, true);
+  }
+
+  function renderRouteCards() {
+    if (!elAltRoutesContainer) return;
+    elAltRoutesContainer.innerHTML = '';
+
+    if (calculatedRoutes.length <= 1) {
+      if (elAltRoutesSection) elAltRoutesSection.style.display = 'none';
+      return;
+    }
+
+    if (elAltRoutesSection) elAltRoutesSection.style.display = 'flex';
+
+    calculatedRoutes.forEach((r, idx) => {
+      const card = document.createElement('div');
+      card.className = `alt-route-card ${idx === selectedRouteIdx ? 'active' : ''}`;
+      card.onclick = () => switchActiveRoute(idx);
+
+      const distKm = (Number(r.total_distance_meters || 0) / 1000).toFixed(1);
+      const durMin = Math.round(Number(r.total_duration_seconds || 0) / 60);
+
+      let deltaText = '';
+      if (!r.isPrimary && r.delta_duration_seconds !== undefined) {
+        const deltaMin = Math.round(r.delta_duration_seconds / 60);
+        const deltaKm = (r.delta_distance_meters / 1000).toFixed(1);
+        const signMin = deltaMin >= 0 ? `+${deltaMin}` : `${deltaMin}`;
+        const signKm = Number(deltaKm) >= 0 ? `+${deltaKm}` : `${deltaKm}`;
+        deltaText = `${signMin} min, ${signKm} km`;
+      } else {
+        deltaText = 'Fastest route';
+      }
+
+      card.innerHTML = `
+        <div class="alt-route-info">
+          <div class="alt-route-title">
+            <span>${r.routeLabel}</span>
+            <span class="alt-route-badge ${r.isPrimary ? 'primary' : 'alt'}">${r.isPrimary ? 'Primary' : 'Alt'}</span>
+          </div>
+          <div class="alt-route-desc">${r.summary || 'Standard road network'}</div>
+        </div>
+        <div class="alt-route-metrics">
+          <div class="alt-route-time mono">${durMin} min • ${distKm} km</div>
+          <div class="alt-route-delta mono">${deltaText}</div>
+        </div>
+      `;
+      elAltRoutesContainer.appendChild(card);
+    });
+  }
+
+  function switchActiveRoute(index) {
+    if (index < 0 || index >= calculatedRoutes.length) return;
+    selectedRouteIdx = index;
+    renderRouteCards();
+    displayActiveRoute(index, false);
+    showToast(`Switched to ${calculatedRoutes[index].routeLabel}`);
+  }
+
+  function displayActiveRoute(index, fitBounds = false) {
+    const route = calculatedRoutes[index];
+    if (!route) return;
+
+    // 1. Update Metrics
+    const totalDist = route.total_distance_meters ?? 0;
+    const totalDur = route.total_duration_seconds ?? 0;
     const distKm = (Number(totalDist) / 1000).toFixed(1);
     const durMin = Math.round(Number(totalDur) / 60);
-    const engineUsed = (data.engine_used || data.engine || 'default').toUpperCase();
+    const engineUsed = (route.engine_used || 'default').toUpperCase();
 
     elResDistance.textContent = `${distKm} km`;
     elResDuration.textContent = `${durMin} min`;
     elResEngine.textContent = engineUsed;
 
-    if (data.cost_overlay) {
-      const fuelInr = data.cost_overlay.fuel_cost_inr ? `₹${Math.round(data.cost_overlay.fuel_cost_inr)}` : '';
-      const fuelL = data.cost_overlay.fuel_liters ? `${data.cost_overlay.fuel_liters.toFixed(1)}L` : '';
+    if (route.cost_overlay) {
+      const fuelInr = route.cost_overlay.fuel_cost_inr ? `₹${Math.round(route.cost_overlay.fuel_cost_inr)}` : '';
+      const fuelL = route.cost_overlay.fuel_liters ? `${route.cost_overlay.fuel_liters.toFixed(1)}L` : '';
       elResCostLine.textContent = `Fuel Cost: ${fuelInr} (${fuelL}) • Profile: ${selectedProfile.toUpperCase()}`;
     } else {
       elResCostLine.textContent = `Profile: ${selectedProfile.toUpperCase()}`;
@@ -553,7 +705,7 @@
     // 2. Turn-by-Turn Steps
     elStepsContainer.innerHTML = '';
     const steps = [];
-    (data.legs || []).forEach((leg) => {
+    (route.legs || []).forEach((leg) => {
       (leg.steps || []).forEach((s) => steps.push(s));
     });
 
@@ -575,26 +727,52 @@
 
     elRouteResultsCard.style.display = 'flex';
 
-    // 3. Draw GeoJSON polyline
-    if (data.geojson && map.getSource('route-line-source')) {
-      currentRouteGeoJson = data.geojson;
+    // 3. Update Map Polylines
+    // Primary / Active Route
+    if (route.geojson && map.getSource('route-line-source')) {
+      currentRouteGeoJson = route.geojson;
       map.getSource('route-line-source').setData({
         type: 'FeatureCollection',
         features: [
           {
             type: 'Feature',
-            geometry: data.geojson,
-            properties: {}
+            geometry: route.geojson,
+            properties: { active: true }
           }
         ]
       });
+    }
 
-      // Fit map bounds to route coordinates
-      if (data.geojson.coordinates && data.geojson.coordinates.length > 0) {
-        const bounds = new maplibregl.LngLatBounds();
-        data.geojson.coordinates.forEach((c) => bounds.extend(c));
-        map.fitBounds(bounds, { padding: 80, duration: 600 });
-      }
+    // Inactive Alternative Routes
+    if (map.getSource('alt-routes-source')) {
+      const altFeatures = [];
+      calculatedRoutes.forEach((r, idx) => {
+        if (idx !== index && r.geojson) {
+          altFeatures.push({
+            type: 'Feature',
+            geometry: r.geojson,
+            properties: {
+              routeIndex: idx,
+              summary: r.summary || ''
+            }
+          });
+        }
+      });
+      map.getSource('alt-routes-source').setData({
+        type: 'FeatureCollection',
+        features: altFeatures
+      });
+    }
+
+    // 4. Fit Bounds if requested
+    if (fitBounds && route.geojson && route.geojson.coordinates && route.geojson.coordinates.length > 0) {
+      const bounds = new maplibregl.LngLatBounds();
+      calculatedRoutes.forEach((r) => {
+        if (r.geojson && r.geojson.coordinates) {
+          r.geojson.coordinates.forEach((c) => bounds.extend(c));
+        }
+      });
+      map.fitBounds(bounds, { padding: 80, duration: 600 });
     }
   }
 
