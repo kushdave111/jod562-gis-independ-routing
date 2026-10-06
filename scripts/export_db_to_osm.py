@@ -27,7 +27,7 @@ from typing import Any
 from xml.sax import saxutils
 
 from geoalchemy2.shape import to_shape
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -37,7 +37,6 @@ if str(ROOT_DIR) not in sys.path:
 from jod562_gis_backend.core.config import get_settings
 from jod562_gis_backend.models.transportation import (
     RoadNetwork,
-    TurnRestrictionRuleLine,
 )
 
 logging.basicConfig(
@@ -295,7 +294,10 @@ async def export_postgis_to_osm(
                 )
 
     node_id_counter = 1
-    node_cache: dict[int, int] = {}
+    # Cache mapping bitpacked (lon, lat) key -> list of (node_id, vertical_level, is_link)
+    node_cache: dict[int, list[tuple[int, float, bool]]] = {}
+    road_to_ways: dict[str, list[int]] = {}
+    way_endpoints: dict[int, tuple[int, int]] = {}
     total_ways = 0
     total_nodes = 0
     start_time = time.time()
@@ -304,19 +306,24 @@ async def export_postgis_to_osm(
         # Build base streaming query selecting raw column tuples
         query = select(
             RoadNetwork.id,
+            RoadNetwork.road_id,
             RoadNetwork.road_class,
             RoadNetwork.road_name,
             RoadNetwork.ref,
             RoadNetwork.oneway,
             RoadNetwork.max_speed_kmh,
+            RoadNetwork.vertical_level,
             RoadNetwork.lane_count,
             RoadNetwork.surface,
             RoadNetwork.bridge,
             RoadNetwork.tunnel,
             RoadNetwork.toll,
             RoadNetwork.access,
-            RoadNetwork.max_speed_hgv_kmh,
+            RoadNetwork.max_speed_walk_kmh,
+            RoadNetwork.max_speed_bicycle_kmh,
             RoadNetwork.max_speed_motorcycle_kmh,
+            RoadNetwork.max_speed_car_kmh,
+            RoadNetwork.max_speed_hgv_kmh,
             RoadNetwork.geom,
         ).where(RoadNetwork.status != "inactive")
 
@@ -348,20 +355,25 @@ async def export_postgis_to_osm(
             stream = await session.stream(query)
 
             async for (
+                _db_id,
                 road_id,
                 road_class,
                 road_name,
                 ref,
                 oneway,
                 max_speed_kmh,
+                vertical_level,
                 lane_count,
                 surface,
                 bridge,
                 tunnel,
                 toll,
                 access,
-                max_speed_hgv_kmh,
+                max_speed_walk_kmh,
+                max_speed_bicycle_kmh,
                 max_speed_motorcycle_kmh,
+                max_speed_car_kmh,
+                max_speed_hgv_kmh,
                 geom_element,
             ) in stream:
                 if not geom_element:
@@ -371,6 +383,39 @@ async def export_postgis_to_osm(
                     geom = to_shape(geom_element)
                 except Exception:  # noqa: BLE001, S112
                     continue
+
+                # Parse vertical level and link status
+                v_lvl = 0.0
+                if vertical_level is not None:
+                    try:
+                        v_lvl = float(vertical_level)
+                    except ValueError, TypeError:
+                        v_lvl = 0.0
+
+                r_class = (road_class or "").strip().lower()
+                is_link = r_class.endswith("_link") or (
+                    "ramp" in (road_name or "").lower()
+                )
+
+                if r_class.startswith("track_grade"):
+                    highway_tag = "track"
+                    tracktype_val = f"grade{r_class.replace('track_grade', '')}"
+                elif r_class == "unknown" or not r_class:
+                    highway_tag = "unclassified"
+                    tracktype_val = None
+                else:
+                    highway_tag = r_class
+                    tracktype_val = None
+
+                # Normalize oneway tag (standard OSM values: 'yes', '-1', or omitted for two-way)
+                oneway_tag_val: str | None = None
+                if oneway:
+                    ow_str = str(oneway).strip().lower()
+                    if ow_str in ("forward", "f", "y", "yes", "1", "true"):
+                        oneway_tag_val = "yes"
+                    elif ow_str in ("backward", "against", "r", "reverse", "-1"):
+                        oneway_tag_val = "-1"
+                    # 'both', 'b', 'n', 'no', '0', 'false' remain None (two-way standard)
 
                 # Decompose MultiLineString or LineString
                 lines = geom.geoms if hasattr(geom, "geoms") else [geom]
@@ -382,34 +427,67 @@ async def export_postgis_to_osm(
                         continue
 
                     way_node_refs: list[int] = []
-                    for pt in coords:
+                    for c_idx, pt in enumerate(coords):
                         lon_deg = pt[0]
                         lat_deg = pt[1]
+                        is_endpoint = c_idx == 0 or c_idx == num_coords - 1
 
-                        # 64-bit bitpacked key for extreme RAM efficiency
+                        # 64-bit bitpacked key for fast spatial hashing
                         lon_int = round(lon_deg * 1e6) & 0xFFFFFFFF
                         lat_int = round(lat_deg * 1e6) & 0xFFFFFFFF
                         coord_key = (lon_int << 32) | lat_int
 
-                        nid = node_cache.get(coord_key)
-                        if nid is None:
+                        # Vertical-level aware node deduplication:
+                        # Flyovers and surface streets only connect via ramps or same-level junctions.
+                        entries = node_cache.get(coord_key)
+                        matched_nid: int | None = None
+                        if entries:
+                            for exist_nid, exist_lvl, exist_is_link in entries:
+                                # Segments connect if on the exact same vertical level
+                                if abs(v_lvl - exist_lvl) < 1e-3:
+                                    matched_nid = exist_nid
+                                    break
+                                # Link connector ramps bridge different vertical levels
+                                if is_link or exist_is_link:
+                                    matched_nid = exist_nid
+                                    break
+                                # Ramp endpoints connect to ground level
+                                if (
+                                    is_endpoint
+                                    and (abs(v_lvl) < 1e-3 or abs(exist_lvl) < 1e-3)
+                                    and (is_link or exist_is_link)
+                                ):
+                                    matched_nid = exist_nid
+                                    break
+
+                        if matched_nid is not None:
+                            nid = matched_nid
+                        else:
                             nid = node_id_counter
-                            node_cache[coord_key] = nid
-                            nodes_file.write(
-                                f'  <node id="{nid}" lat="{lat_deg:.6f}" lon="{lon_deg:.6f}" '
-                                f'version="1" timestamp="2026-01-01T00:00:00Z" />\n'
-                            )
                             node_id_counter += 1
                             total_nodes += 1
+                            if entries is None:
+                                node_cache[coord_key] = [(nid, v_lvl, is_link)]
+                            else:
+                                entries.append((nid, v_lvl, is_link))
+                            nodes_file.write(
+                                f'  <node id="{nid}" lat="{lat_deg:.7f}" lon="{lon_deg:.7f}" '
+                                f'version="1" timestamp="2026-01-01T00:00:00Z" />\n'
+                            )
+
                         if not way_node_refs or way_node_refs[-1] != nid:
                             way_node_refs.append(nid)
 
                     if len(way_node_refs) < 2:
                         continue
 
-                    # Build way entry (strictly sequential IDs to guarantee sorted OSM output)
+                    # Strictly sequential way ID
                     total_ways += 1
                     way_id = total_ways
+
+                    if road_id:
+                        road_to_ways.setdefault(str(road_id).strip(), []).append(way_id)
+                    way_endpoints[way_id] = (way_node_refs[0], way_node_refs[-1])
 
                     ways_file.write(
                         f'  <way id="{way_id}" version="1" timestamp="2026-01-01T00:00:00Z">\n'
@@ -419,54 +497,186 @@ async def export_postgis_to_osm(
                     )
 
                     # Inject highway tags
-                    r_class = road_class or "unclassified"
                     ways_file.write(
-                        f'    <tag k="highway" v="{_xml_escape(r_class)}" />\n'
+                        f'    <tag k="highway" v="{_xml_escape(highway_tag)}" />\n'
                     )
+                    if tracktype_val:
+                        ways_file.write(
+                            f'    <tag k="tracktype" v="{_xml_escape(tracktype_val)}" />\n'
+                        )
 
                     if road_name:
                         ways_file.write(
-                            f'    <tag k="name" v="{_xml_escape(road_name)}" />\n'
+                            f'    <tag k="name" v="{_xml_escape(road_name.strip())}" />\n'
                         )
                     if ref:
-                        ways_file.write(f'    <tag k="ref" v="{_xml_escape(ref)}" />\n')
-                    if oneway and oneway != "no":
                         ways_file.write(
-                            f'    <tag k="oneway" v="{_xml_escape(oneway)}" />\n'
+                            f'    <tag k="ref" v="{_xml_escape(ref.strip())}" />\n'
                         )
-                    if max_speed_kmh and max_speed_kmh > 0:
+
+                    if oneway_tag_val:
                         ways_file.write(
-                            f'    <tag k="maxspeed" v="{max_speed_kmh}" />\n'
+                            f'    <tag k="oneway" v="{oneway_tag_val}" />\n'
                         )
-                    if lane_count and lane_count > 1:
-                        ways_file.write(f'    <tag k="lanes" v="{lane_count}" />\n')
+
+                    # Roundabout / Circle detection
+                    is_roundabout = False
+                    if road_name:
+                        rname_lower = road_name.lower()
+                        if "circle" in rname_lower or "roundabout" in rname_lower:
+                            is_roundabout = True
+                    if (
+                        not is_roundabout
+                        and (coords[0] == coords[-1])
+                        and oneway_tag_val == "yes"
+                    ):
+                        is_roundabout = True
+
+                    if is_roundabout:
+                        ways_file.write('    <tag k="junction" v="roundabout" />\n')
+
+                    # Layer (vertical grade separation)
+                    if abs(v_lvl) >= 1e-3:
+                        ways_file.write(
+                            f'    <tag k="layer" v="{int(round(v_lvl))}" />\n'
+                        )
+
+                    # Car speed and urban defaults
+                    has_car_speed = False
+                    if max_speed_car_kmh is not None:
+                        try:
+                            val = int(float(max_speed_car_kmh))
+                            if val > 0:
+                                ways_file.write(f'    <tag k="maxspeed" v="{val}" />\n')
+                                ways_file.write(
+                                    '    <tag k="source:maxspeed" v="database:car" />\n'
+                                )
+                                has_car_speed = True
+                            elif val == 0:
+                                ways_file.write('    <tag k="motorcar" v="no" />\n')
+                                has_car_speed = True
+                        except ValueError, TypeError:
+                            pass
+
+                    if not has_car_speed and max_speed_kmh:
+                        try:
+                            val = int(float(max_speed_kmh))
+                            if val > 0:
+                                ways_file.write(f'    <tag k="maxspeed" v="{val}" />\n')
+                                ways_file.write(
+                                    '    <tag k="source:maxspeed" v="database:generic" />\n'
+                                )
+                                has_car_speed = True
+                        except ValueError, TypeError:
+                            pass
+
+                    if not has_car_speed:
+                        urban_classes = {
+                            "residential",
+                            "living_street",
+                            "service",
+                            "unclassified",
+                            "tertiary",
+                            "tertiary_link",
+                        }
+                        if r_class in urban_classes:
+                            ways_file.write(
+                                '    <tag k="source:maxspeed" v="IN:urban" />\n'
+                            )
+                        else:
+                            ways_file.write(
+                                '    <tag k="source:maxspeed" v="IN:rural" />\n'
+                            )
+
+                    # Motorcycle speed & access
+                    if max_speed_motorcycle_kmh is not None:
+                        try:
+                            val = int(float(max_speed_motorcycle_kmh))
+                            if val > 0:
+                                ways_file.write(
+                                    f'    <tag k="maxspeed:motorcycle" v="{val}" />\n'
+                                )
+                            elif val == 0:
+                                ways_file.write('    <tag k="motorcycle" v="no" />\n')
+                        except ValueError, TypeError:
+                            pass
+
+                    # HGV speed & access
+                    if max_speed_hgv_kmh is not None:
+                        try:
+                            val = int(float(max_speed_hgv_kmh))
+                            if val > 0:
+                                ways_file.write(
+                                    f'    <tag k="maxspeed:hgv" v="{val}" />\n'
+                                )
+                            elif val == 0:
+                                ways_file.write('    <tag k="hgv" v="no" />\n')
+                        except ValueError, TypeError:
+                            pass
+
+                    # Foot speed & access
+                    if max_speed_walk_kmh is not None:
+                        try:
+                            val = int(float(max_speed_walk_kmh))
+                            if val > 0:
+                                ways_file.write(
+                                    f'    <tag k="maxspeed:foot" v="{val}" />\n'
+                                )
+                            elif val == 0:
+                                ways_file.write('    <tag k="foot" v="no" />\n')
+                        except ValueError, TypeError:
+                            pass
+
+                    # Bicycle speed & access
+                    if max_speed_bicycle_kmh is not None:
+                        try:
+                            val = int(float(max_speed_bicycle_kmh))
+                            if val > 0:
+                                ways_file.write(
+                                    f'    <tag k="maxspeed:bicycle" v="{val}" />\n'
+                                )
+                            elif val == 0:
+                                ways_file.write('    <tag k="bicycle" v="no" />\n')
+                        except ValueError, TypeError:
+                            pass
+
+                    # Lanes
+                    if lane_count:
+                        try:
+                            l_cnt = int(float(lane_count))
+                            if l_cnt > 1:
+                                ways_file.write(f'    <tag k="lanes" v="{l_cnt}" />\n')
+                        except ValueError, TypeError:
+                            pass
+
+                    # Surface
                     if surface:
                         ways_file.write(
-                            f'    <tag k="surface" v="{_xml_escape(surface)}" />\n'
+                            f'    <tag k="surface" v="{_xml_escape(str(surface).strip().lower())}" />\n'
                         )
-                    if bridge and bridge != "no":
+
+                    # Bridge
+                    if bridge:
+                        b_str = str(bridge).strip().lower()
+                        if b_str in ("y", "yes", "1", "true", "t"):
+                            ways_file.write('    <tag k="bridge" v="yes" />\n')
+
+                    # Tunnel
+                    if tunnel:
+                        t_str = str(tunnel).strip().lower()
+                        if t_str in ("y", "yes", "1", "true", "t"):
+                            ways_file.write('    <tag k="tunnel" v="yes" />\n')
+
+                    # Toll
+                    if toll:
+                        tl_str = str(toll).strip().lower()
+                        if tl_str in ("y", "yes", "1", "true", "t"):
+                            ways_file.write('    <tag k="toll" v="yes" />\n')
+
+                    # Access
+                    if access and str(access).strip().lower() != "yes":
                         ways_file.write(
-                            f'    <tag k="bridge" v="{_xml_escape(bridge)}" />\n'
-                        )
-                    if tunnel and tunnel != "no":
-                        ways_file.write(
-                            f'    <tag k="tunnel" v="{_xml_escape(tunnel)}" />\n'
-                        )
-                    if toll and toll != "no":
-                        ways_file.write(
-                            f'    <tag k="toll" v="{_xml_escape(toll)}" />\n'
-                        )
-                    if access and access != "yes":
-                        ways_file.write(
-                            f'    <tag k="access" v="{_xml_escape(access)}" />\n'
-                        )
-                    if max_speed_hgv_kmh:
-                        ways_file.write(
-                            f'    <tag k="maxspeed:hgv" v="{max_speed_hgv_kmh}" />\n'
-                        )
-                    if max_speed_motorcycle_kmh:
-                        ways_file.write(
-                            f'    <tag k="maxspeed:motorcycle" v="{max_speed_motorcycle_kmh}" />\n'
+                            f'    <tag k="access" v="{_xml_escape(str(access).strip().lower())}" />\n'
                         )
 
                     ways_file.write("  </way>\n")
@@ -488,13 +698,71 @@ async def export_postgis_to_osm(
                     logger.info("Reached road export limit of %d records", limit)
                     break
 
-        # Check turn restrictions
-        logger.info("Checking turn restrictions from turn_restriction_rules_lines...")
-        turn_query = select(TurnRestrictionRuleLine).where(
-            TurnRestrictionRuleLine.status == "active"
+        # Check and resolve turn restrictions
+        logger.info("Resolving turn restrictions from database...")
+        compiled_turn_restrictions: list[dict[str, Any]] = []
+        turn_tables = [
+            "turn_restriction_rules_lines",
+            "turn_restriction_rules_points",
+            "turn_restriction_rules_polygons",
+        ]
+        for tbl in turn_tables:
+            try:
+                t_check = await session.execute(
+                    text(
+                        "SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = :t LIMIT 1;"
+                    ),
+                    {"t": tbl},
+                )
+                if not t_check.scalar():
+                    continue
+
+                rules_query = text(
+                    f"SELECT from_road_id, to_road_id, restriction FROM public.{tbl} "
+                    f"WHERE from_road_id IS NOT NULL AND to_road_id IS NOT NULL "
+                    f"AND (status IS NULL OR status = 'active');"
+                )
+                rule_rows = (await session.execute(rules_query)).fetchall()
+                for from_r, to_r, restr in rule_rows:
+                    f_key = str(from_r).strip()
+                    t_key = str(to_r).strip()
+                    restr_val = str(restr).strip().lower()
+                    f_wids = road_to_ways.get(f_key, [])
+                    t_wids = road_to_ways.get(t_key, [])
+                    if not f_wids or not t_wids:
+                        continue
+
+                    found = False
+                    for f_wid in f_wids:
+                        f_ends = way_endpoints.get(f_wid)
+                        if not f_ends:
+                            continue
+                        for t_wid in t_wids:
+                            t_ends = way_endpoints.get(t_wid)
+                            if not t_ends:
+                                continue
+                            shared = set(f_ends) & set(t_ends)
+                            if shared:
+                                via_nid = next(iter(shared))
+                                compiled_turn_restrictions.append(
+                                    {
+                                        "from_way_id": f_wid,
+                                        "via_node_id": via_nid,
+                                        "to_way_id": t_wid,
+                                        "restriction": restr_val,
+                                    }
+                                )
+                                found = True
+                                break
+                        if found:
+                            break
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Error fetching turn restrictions from %s: %s", tbl, exc)
+
+        logger.info(
+            "Compiled %d valid turn restrictions with via nodes.",
+            len(compiled_turn_restrictions),
         )
-        turn_res = await session.execute(turn_query)
-        turn_rules = turn_res.scalars().all()
 
     await engine.dispose()
 
@@ -517,17 +785,17 @@ async def export_postgis_to_osm(
         shutil.copyfileobj(wf, out, length=16 * 1024 * 1024)
 
         # Write turn restriction relations if present
-        for rule_idx, rule in enumerate(turn_rules):
-            if rule.from_road_id and rule.to_road_id and rule.restriction:
-                rel_bytes = (
-                    f'  <relation id="{1000000 + rule_idx}" version="1">\n'
-                    f'    <member type="way" ref="{rule.from_road_id}" role="from" />\n'
-                    f'    <member type="way" ref="{rule.to_road_id}" role="to" />\n'
-                    f'    <tag k="type" v="restriction" />\n'
-                    f'    <tag k="restriction" v="{_xml_escape(rule.restriction)}" />\n'
-                    f"  </relation>\n"
-                ).encode()
-                out.write(rel_bytes)
+        for rule_idx, rule in enumerate(compiled_turn_restrictions):
+            rel_bytes = (
+                f'  <relation id="{1000000 + rule_idx}" version="1">\n'
+                f'    <member type="way" ref="{rule["from_way_id"]}" role="from" />\n'
+                f'    <member type="node" ref="{rule["via_node_id"]}" role="via" />\n'
+                f'    <member type="way" ref="{rule["to_way_id"]}" role="to" />\n'
+                f'    <tag k="type" v="restriction" />\n'
+                f'    <tag k="restriction" v="{_xml_escape(rule["restriction"])}" />\n'
+                f"  </relation>\n"
+            ).encode()
+            out.write(rel_bytes)
 
         out.write(b"</osm>\n")
 

@@ -192,8 +192,9 @@ class ValhallaClient(BaseHTTPClient):
         elif costing == "motorcycle":
             moto_opts: dict[str, Any] = {
                 # In India, 2-wheelers are prohibited on certain controlled expressways
-                "use_highways": 0.0 if avoid_highways else 0.5,
+                "use_highways": 0.0 if avoid_highways else 0.2,
                 "use_trails": 0.3,  # Allow narrow alleys and shortcuts
+                "top_speed": 50,  # Indian city 2-wheeler speed limit (prevents flyover detours)
             }
             if avoid_tolls:
                 moto_opts["use_tolls"] = 0.0
@@ -202,7 +203,9 @@ class ValhallaClient(BaseHTTPClient):
             options["motorcycle"] = moto_opts
 
         elif costing == "auto":
-            auto_opts: dict[str, Any] = {}
+            auto_opts: dict[str, Any] = {
+                "top_speed": 50,  # Indian city speed limit (prevents unnecessary flyover detours)
+            }
             if avoid_tolls:
                 auto_opts["use_tolls"] = 0.0
             if avoid_highways:
