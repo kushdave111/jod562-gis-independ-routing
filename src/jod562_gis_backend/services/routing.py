@@ -73,23 +73,13 @@ class RoutingService(BaseGISService):
         engine_override: EnginePreference = EnginePreference.AUTO,
     ) -> str:
         """Intelligently determine which engine to dispatch to based on the decision matrix."""
-        if engine_override == EnginePreference.VALHALLA:
-            return "valhalla"
         if engine_override == EnginePreference.OSRM:
             return "osrm"
-
-        profile_str = str(profile).lower()
-
-        # Valhalla: Commercial Truck, Motorcycle, Bus, Bicycle, Pedestrian, or 3D HUD Lane Guidance
-        if (
-            profile_str in ("truck", "motorcycle", "bus", "bicycle", "pedestrian")
-            or need_lane_guidance
-            or has_truck_attributes
-        ):
+        if engine_override == EnginePreference.VALHALLA:
             return "valhalla"
 
-        # OSRM: Consumer Car default (sub-50ms throughput)
-        return "osrm"
+        # Valhalla is the default routing engine for car and all multi-modal vehicle profiles
+        return "valhalla"
 
     async def calculate_directions(
         self,
@@ -807,13 +797,8 @@ class RoutingService(BaseGISService):
             except (json.JSONDecodeError, ValueError, TypeError) as exc:
                 logger.warning("Failed to deserialize cached matrix: %s", exc)
 
-        # Prefer OSRM for high-throughput table API, Valhalla for truck or explicit override
-        if request.engine_override == EnginePreference.VALHALLA or (
-            request.profile == VehicleProfileType.TRUCK
-            and request.engine_override != EnginePreference.OSRM
-        ):
-            response = await self._matrix_with_valhalla(request)
-        else:
+        # Dispatch to OSRM if explicitly requested via engine_override
+        if request.engine_override == EnginePreference.OSRM:
             try:
                 response = await self._matrix_with_osrm(request)
             except UpstreamServiceError as exc:
@@ -822,6 +807,26 @@ class RoutingService(BaseGISService):
                 )
                 response = await self._matrix_with_valhalla(
                     request, engine_label="valhalla_fallback"
+                )
+        else:
+            # Default to Valhalla matrix for car and all profiles
+            try:
+                response = await self._matrix_with_valhalla(request)
+            except UpstreamServiceError as exc:
+                if request.profile == VehicleProfileType.TRUCK:
+                    logger.error(
+                        "Valhalla truck matrix failed. Refusing OSRM fallback for commercial trucks."
+                    )
+                    raise UpstreamServiceError(
+                        "Valhalla truck matrix unavailable and fallback to OSRM is prohibited for heavy commercial vehicles."
+                    ) from exc
+
+                logger.warning(
+                    "Valhalla matrix failed (%s). Triggering fallback to OSRM table.",
+                    exc,
+                )
+                response = await self._matrix_with_osrm(
+                    request, engine_label="osrm_fallback"
                 )
 
         # Cache matrix (TTL 600s)

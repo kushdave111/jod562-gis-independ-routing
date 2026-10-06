@@ -19,6 +19,7 @@ from jod562_gis_backend.main import app
 from jod562_gis_backend.schemas.common import Coordinate
 from jod562_gis_backend.schemas.routing import (
     CostOverlaySummary,
+    DistanceMatrixRequest,
     DualCoordinatePUDO,
     EnginePreference,
     FuelType,
@@ -341,9 +342,15 @@ async def test_routing_service_decision_matrix_classification():
         service.classify_engine(VehicleProfileType.CAR, has_truck_attributes=True)
         == "valhalla"
     )
-    assert service.classify_engine(VehicleProfileType.CAR) == "osrm"
+    assert service.classify_engine(VehicleProfileType.CAR) == "valhalla"
 
-    # Explicit override
+    # Explicit override to OSRM
+    assert (
+        service.classify_engine(
+            VehicleProfileType.CAR, engine_override=EnginePreference.OSRM
+        )
+        == "osrm"
+    )
     assert (
         service.classify_engine(
             VehicleProfileType.TRUCK, engine_override=EnginePreference.OSRM
@@ -400,6 +407,7 @@ async def test_routing_service_osrm_fallback_to_valhalla_for_car():
         origin=Coordinate(lat=28.6139, lng=77.2090),
         destination=Coordinate(lat=28.6239, lng=77.2190),
         profile=VehicleProfileType.CAR,
+        engine_override=EnginePreference.OSRM,
     )
 
     resp = await service.calculate_directions(req)
@@ -407,6 +415,59 @@ async def test_routing_service_osrm_fallback_to_valhalla_for_car():
     assert resp.total_distance_meters == 10000.0
     mock_osrm.route.assert_awaited_once()
     mock_valhalla.route.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_routing_service_valhalla_fallback_to_osrm_for_car():
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None  # Cache miss
+
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    mock_valhalla.route.side_effect = UpstreamServiceError(
+        "Valhalla connection refused"
+    )
+
+    mock_osrm = AsyncMock(spec=OSRMClient)
+    mock_osrm.route.return_value = {
+        "code": "Ok",
+        "routes": [
+            {
+                "distance": 8500.0,
+                "duration": 510.0,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[77.2090, 28.6139], [77.2190, 28.6239]],
+                },
+                "legs": [
+                    {
+                        "distance": 8500.0,
+                        "duration": 510.0,
+                        "summary": "Ring Road",
+                        "steps": [],
+                    }
+                ],
+            }
+        ],
+    }
+
+    service = RoutingService(
+        db=mock_db,
+        redis=mock_redis,
+        valhalla_client=mock_valhalla,
+        osrm_client=mock_osrm,
+    )
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lat=28.6139, lng=77.2090),
+        destination=Coordinate(lat=28.6239, lng=77.2190),
+        profile=VehicleProfileType.CAR,
+    )
+
+    resp = await service.calculate_directions(req)
+    assert resp.engine_used == "osrm_fallback"
+    assert resp.total_distance_meters == 8500.0
+    mock_valhalla.route.assert_awaited_once()
+    mock_osrm.route.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -684,6 +745,7 @@ async def test_routing_service_multi_leg_waypoint_mapping():
         destination=p3,
         waypoints=[p2],
         profile=VehicleProfileType.CAR,
+        engine_override=EnginePreference.OSRM,
     )
     resp_osrm = await service_osrm.calculate_directions(req_osrm)
     assert len(resp_osrm.legs) == 2
@@ -1090,6 +1152,7 @@ async def test_osrm_alternative_routes_parsing():
         profile=VehicleProfileType.CAR,
         alternatives=True,
         max_alternatives=2,
+        engine_override=EnginePreference.OSRM,
     )
 
     resp = await service.calculate_directions(req)
@@ -1242,6 +1305,7 @@ async def test_alternative_routes_disabled_flag():
         destination=Coordinate(lat=28.623, lng=77.219),
         profile=VehicleProfileType.CAR,
         alternatives=False,
+        engine_override=EnginePreference.OSRM,
     )
 
     resp = await service.calculate_directions(req)
@@ -1398,3 +1462,104 @@ async def test_api_directions_endpoint_with_alternatives():
         assert alt["delta_duration_seconds"] == 240.0
 
     app.dependency_overrides.pop(get_routing_service, None)
+
+
+@pytest.mark.asyncio
+async def test_calculate_matrix_defaults_to_valhalla_for_car():
+    """Verify calculate_matrix defaults to Valhalla for car profile."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    mock_valhalla.matrix.return_value = {
+        "sources_to_targets": [[{"distance": 5.2, "time": 320.0}]]
+    }
+    mock_osrm = AsyncMock(spec=OSRMClient)
+
+    service = RoutingService(
+        db=mock_db,
+        redis=mock_redis,
+        valhalla_client=mock_valhalla,
+        osrm_client=mock_osrm,
+    )
+    req = DistanceMatrixRequest(
+        origins=[Coordinate(lat=28.6139, lng=77.2090)],
+        destinations=[Coordinate(lat=28.6239, lng=77.2190)],
+        profile=VehicleProfileType.CAR,
+    )
+
+    resp = await service.calculate_matrix(req)
+    assert resp.engine_used == "valhalla"
+    assert resp.matrix[0][0].duration_seconds == 320.0
+    mock_valhalla.matrix.assert_awaited_once()
+    mock_osrm.table.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_calculate_matrix_valhalla_fallback_to_osrm_for_car():
+    """Verify calculate_matrix falls back to OSRM table when Valhalla fails for car profile."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    mock_valhalla.matrix.side_effect = UpstreamServiceError("Valhalla matrix timeout")
+
+    mock_osrm = AsyncMock(spec=OSRMClient)
+    mock_osrm.table.return_value = {
+        "durations": [[300.0]],
+        "distances": [[5000.0]],
+    }
+
+    service = RoutingService(
+        db=mock_db,
+        redis=mock_redis,
+        valhalla_client=mock_valhalla,
+        osrm_client=mock_osrm,
+    )
+    req = DistanceMatrixRequest(
+        origins=[Coordinate(lat=28.6139, lng=77.2090)],
+        destinations=[Coordinate(lat=28.6239, lng=77.2190)],
+        profile=VehicleProfileType.CAR,
+    )
+
+    resp = await service.calculate_matrix(req)
+    assert resp.engine_used == "osrm_fallback"
+    assert resp.matrix[0][0].duration_seconds == 300.0
+    mock_valhalla.matrix.assert_awaited_once()
+    mock_osrm.table.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_calculate_matrix_explicit_osrm_override():
+    """Verify calculate_matrix dispatches to OSRM when engine_override=OSRM."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    mock_osrm = AsyncMock(spec=OSRMClient)
+    mock_osrm.table.return_value = {
+        "durations": [[250.0]],
+        "distances": [[4200.0]],
+    }
+
+    service = RoutingService(
+        db=mock_db,
+        redis=mock_redis,
+        valhalla_client=mock_valhalla,
+        osrm_client=mock_osrm,
+    )
+    req = DistanceMatrixRequest(
+        origins=[Coordinate(lat=28.6139, lng=77.2090)],
+        destinations=[Coordinate(lat=28.6239, lng=77.2190)],
+        profile=VehicleProfileType.CAR,
+        engine_override=EnginePreference.OSRM,
+    )
+
+    resp = await service.calculate_matrix(req)
+    assert resp.engine_used == "osrm"
+    assert resp.matrix[0][0].duration_seconds == 250.0
+    mock_osrm.table.assert_awaited_once()
+    mock_valhalla.matrix.assert_not_called()

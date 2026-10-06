@@ -337,7 +337,7 @@ class DistanceMatrixResponse(BaseModel):
     origins: list[Coordinate]
     destinations: list[Coordinate]
     matrix: list[list[MatrixElement]]
-    engine_used: str = Field("osrm", description="Engine used for calculation")
+    engine_used: str = Field("valhalla", description="Engine used for calculation")
 
 
 class IsochroneRequest(BaseModel):
