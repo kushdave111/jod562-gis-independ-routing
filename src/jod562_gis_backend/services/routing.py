@@ -240,10 +240,27 @@ class RoutingService(BaseGISService):
                         )
                     )
 
-                step_coord = Coordinate(
-                    lat=float(m.get("lat", coordinates[0].lat)),
-                    lng=float(m.get("lon", coordinates[0].lng)),
-                )
+                begin_idx = m.get("begin_shape_index")
+                if (
+                    begin_idx is not None
+                    and isinstance(begin_idx, int)
+                    and 0 <= begin_idx < len(leg_coords)
+                ):
+                    # leg_coords is in GeoJSON format: [lon, lat]
+                    m_lng, m_lat = leg_coords[begin_idx]
+                    step_coord = Coordinate(lat=m_lat, lng=m_lng)
+                elif "lat" in m and "lon" in m:
+                    step_coord = Coordinate(
+                        lat=float(m["lat"]),
+                        lng=float(m["lon"]),
+                    )
+                else:
+                    default_c = (
+                        coordinates[leg_idx]
+                        if leg_idx < len(coordinates)
+                        else coordinates[0]
+                    )
+                    step_coord = default_c
                 maneuver = Maneuver(
                     type=str(m.get("type", "turn")),
                     modifier=m.get("verbal_transition_alert"),

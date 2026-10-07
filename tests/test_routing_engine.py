@@ -1563,3 +1563,84 @@ async def test_calculate_matrix_explicit_osrm_override():
     assert resp.matrix[0][0].duration_seconds == 250.0
     mock_osrm.table.assert_awaited_once()
     mock_valhalla.matrix.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_valhalla_maneuver_begin_shape_index_mapping():
+    """Verify Valhalla maneuvers using begin_shape_index map to the decoded polyline geometry."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+
+    p1 = Coordinate(lat=22.3173, lng=73.1682)
+    p2 = Coordinate(lat=22.3164, lng=73.1610)
+
+    # 3-point polyline: [lon, lat]
+    shape_points = [
+        [73.1682, 22.3173],
+        [73.1650, 22.3168],
+        [73.1610, 22.3164],
+    ]
+    encoded_shape = encode_polyline6(shape_points)
+
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    mock_valhalla.route.return_value = {
+        "trip": {
+            "summary": {"length": 1.37, "time": 180.0},
+            "legs": [
+                {
+                    "shape": encoded_shape,
+                    "summary": {"length": 1.37, "time": 180.0},
+                    "maneuvers": [
+                        {
+                            "type": 1,
+                            "instruction": "Drive southeast",
+                            "begin_shape_index": 0,
+                            "street_names": ["K10 Grand"],
+                        },
+                        {
+                            "type": 15,
+                            "instruction": "Turn left onto Sarabhai Road",
+                            "begin_shape_index": 1,
+                            "street_names": ["Sarabhai Road"],
+                        },
+                        {
+                            "type": 6,
+                            "instruction": "Destination reached",
+                            "begin_shape_index": 2,
+                        },
+                    ],
+                }
+            ],
+        }
+    }
+
+    service = RoutingService(
+        db=mock_db,
+        redis=mock_redis,
+        valhalla_client=mock_valhalla,
+    )
+    service.road_repo.find_active_truck_restrictions = AsyncMock(return_value=[])
+
+    req = RouteDirectionsRequest(
+        origin=p1,
+        destination=p2,
+        profile=VehicleProfileType.CAR,
+    )
+
+    resp = await service.calculate_directions(req)
+    assert len(resp.legs) == 1
+    steps = resp.legs[0].steps
+    assert len(steps) == 3
+
+    # Step 0 should correspond to shape_points[0]
+    assert steps[0].maneuver.location.lat == 22.3173
+    assert steps[0].maneuver.location.lng == 73.1682
+
+    # Step 1 should correspond to shape_points[1]
+    assert steps[1].maneuver.location.lat == 22.3168
+    assert steps[1].maneuver.location.lng == 73.1650
+
+    # Step 2 should correspond to shape_points[2]
+    assert steps[2].maneuver.location.lat == 22.3164
+    assert steps[2].maneuver.location.lng == 73.1610
