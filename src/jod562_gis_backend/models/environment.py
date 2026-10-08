@@ -1,6 +1,7 @@
 from geoalchemy2 import Geometry
 from geoalchemy2.elements import WKBElement
 from sqlalchemy import (
+    Float,
     Index,
     Integer,
     String,
@@ -36,6 +37,7 @@ class WaterbodyPolygon(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
         Index("idx_waterbody_poly_osm_id", "osm_id"),
         Index("idx_waterbody_poly_fclass", "fclass"),
         Index("idx_waterbody_poly_name", "name"),
+        Index("idx_waterbody_poly_area", "area_sq_m"),
         Index("idx_waterbody_poly_geom", "geom", postgresql_using="gist"),
         {"comment": "Areal water features: lakes, reservoirs, ponds, and basins"},
     )
@@ -44,6 +46,7 @@ class WaterbodyPolygon(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
     code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     fclass: Mapped[str | None] = mapped_column(String(50), nullable=True)
     name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    area_sq_m: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
     geom: Mapped[WKBElement] = mapped_column(
         Geometry("MULTIPOLYGON", srid=4326, spatial_index=False), nullable=False
     )

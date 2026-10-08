@@ -1095,10 +1095,36 @@ def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                 "source-layer": "waterbody_polygon",
                 "minzoom": 8,
                 "maxzoom": 20,
+                "filter": [
+                    "all",
+                    ["has", "name"],
+                    ["!=", ["get", "name"], ""],
+                    [
+                        "any",
+                        [">=", ["zoom"], 15],
+                        [
+                            "all",
+                            [">=", ["zoom"], 13],
+                            [">=", ["coalesce", ["get", "area_sq_m"], 0], 10000],
+                        ],
+                        [
+                            "all",
+                            [">=", ["zoom"], 11],
+                            [">=", ["coalesce", ["get", "area_sq_m"], 0], 100000],
+                        ],
+                        [
+                            "all",
+                            [">=", ["zoom"], 8],
+                            [">=", ["coalesce", ["get", "area_sq_m"], 0], 500000],
+                        ],
+                    ],
+                ],
                 "layout": {
                     "text-field": "{name}",
                     "text-font": ["Open Sans Italic"],
                     "text-size": 11,
+                    "text-padding": 4,
+                    "symbol-placement": "point",
                 },
                 "paint": {
                     "text-color": "#0077b6",
@@ -1280,10 +1306,36 @@ def _build_dark_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                 "source-layer": "waterbody_polygon",
                 "minzoom": 8,
                 "maxzoom": 20,
+                "filter": [
+                    "all",
+                    ["has", "name"],
+                    ["!=", ["get", "name"], ""],
+                    [
+                        "any",
+                        [">=", ["zoom"], 15],
+                        [
+                            "all",
+                            [">=", ["zoom"], 13],
+                            [">=", ["coalesce", ["get", "area_sq_m"], 0], 10000],
+                        ],
+                        [
+                            "all",
+                            [">=", ["zoom"], 11],
+                            [">=", ["coalesce", ["get", "area_sq_m"], 0], 100000],
+                        ],
+                        [
+                            "all",
+                            [">=", ["zoom"], 8],
+                            [">=", ["coalesce", ["get", "area_sq_m"], 0], 500000],
+                        ],
+                    ],
+                ],
                 "layout": {
                     "text-field": "{name}",
                     "text-font": ["Open Sans Italic"],
                     "text-size": 11,
+                    "text-padding": 4,
+                    "symbol-placement": "point",
                 },
                 "paint": {
                     "text-color": "#38bdf8",

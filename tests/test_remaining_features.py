@@ -52,6 +52,10 @@ def test_get_mapbox_style_light():
     assert style["metadata"]["style_id"] == "light"
     bg = next(lyr for lyr in style["layers"] if lyr["id"] == "background")
     assert bg["paint"]["background-color"] == "#f5f5f5"
+    w_label = next(lyr for lyr in style["layers"] if lyr["id"] == "waterbodies-label")
+    assert w_label["layout"]["text-padding"] == 4
+    assert "filter" in w_label
+    assert any("area_sq_m" in str(sub) for sub in w_label["filter"])
 
 
 def test_get_mapbox_style_dark():
@@ -64,6 +68,10 @@ def test_get_mapbox_style_dark():
     assert style["metadata"]["style_id"] == "dark"
     bg = next(lyr for lyr in style["layers"] if lyr["id"] == "background")
     assert bg["paint"]["background-color"] == "#0b0f19"
+    w_label = next(lyr for lyr in style["layers"] if lyr["id"] == "waterbodies-label")
+    assert w_label["layout"]["text-padding"] == 4
+    assert "filter" in w_label
+    assert any("area_sq_m" in str(sub) for sub in w_label["filter"])
 
 
 def test_get_mapbox_style_satellite_hybrid():
