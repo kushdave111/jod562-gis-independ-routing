@@ -68,26 +68,80 @@ if not DOCKER_CONFIG_FILE.is_file():
     )
 
 
-def run_command(cmd: list[str], description: str) -> None:
-    """Execute a shell command with real-time logging and failure handling."""
+def run_command(cmd: list[str], description: str, show_output: bool = True) -> None:
+    """Execute a shell command with real-time streaming Docker logs and failure handling."""
     import os
 
     logger.info("Executing: %s", description)
     logger.debug("Command: %s", " ".join(cmd))
     env = os.environ.copy()
     env["DOCKER_CONFIG"] = str(DOCKER_CONFIG_DIR.resolve())
-    res = subprocess.run(
-        cmd, cwd=str(ROOT_DIR), capture_output=True, text=True, check=False, env=env
+
+    process = subprocess.Popen(
+        cmd,
+        cwd=str(ROOT_DIR),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        universal_newlines=True,
+        errors="replace",
+        env=env,
     )
-    if res.returncode != 0:
+
+    output_lines: list[str] = []
+    if process.stdout:
+        for raw_line in iter(process.stdout.readline, ""):
+            line = raw_line.rstrip()
+            if not line:
+                continue
+            output_lines.append(line)
+            if show_output:
+                logger.info("  [docker] %s", line)
+        process.stdout.close()
+
+    return_code = process.wait()
+    if return_code != 0:
         logger.error(
-            "Command failed: %s\nSTDERR:\n%s\nSTDOUT:\n%s",
+            "Command failed: %s (exit code %d)\nRecent output:\n%s",
             description,
-            res.stderr,
-            res.stdout,
+            return_code,
+            "\n".join(output_lines[-40:]),
         )
-        raise RuntimeError(f"Step failed: {description}")
+        raise RuntimeError(f"Step failed: {description} (exit code {return_code})")
     logger.info("Successfully completed: %s", description)
+
+
+def show_docker_service_logs(services: list[str] | None = None, tail: int = 30) -> None:
+    """Fetch and print recent Docker container logs for routing services."""
+    try:
+        cmd = [
+            "docker",
+            "compose",
+            "-f",
+            str(COMPOSE_FILE),
+            "logs",
+            f"--tail={tail}",
+        ]
+        if services:
+            cmd.extend(services)
+        res = subprocess.run(
+            cmd,
+            cwd=str(ROOT_DIR),
+            capture_output=True,
+            text=True,
+            check=False,
+            errors="replace",
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            logger.info("==========================================")
+            logger.info("DOCKER CONTAINER LOGS (Recent %d lines)", tail)
+            logger.info("==========================================")
+            for line in res.stdout.splitlines():
+                logger.info("  %s", line)
+            logger.info("==========================================")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Could not fetch docker service logs: %s", exc)
 
 
 async def check_service_health(
@@ -117,6 +171,8 @@ async def check_service_health(
         name,
         int(max_retries * delay_s),
     )
+    # Automatically show Docker container logs on health check failure
+    show_docker_service_logs(services=[name.lower()], tail=50)
     return False
 
 
@@ -189,25 +245,34 @@ def get_default_threads() -> int:
     return max(1, cpus - 1)
 
 
-def build_osrm_graph(osm_xml_path: Path, threads: int = 4) -> None:
+def build_osrm_graph(
+    osm_xml_path: Path,
+    osm_pbf_path: Path | None = None,
+    threads: int = 4,
+    clean_stale: bool = False,
+) -> None:
     """Extract and contract OSRM CH graph files using official OSRM container."""
     logger.info("==========================================")
     logger.info("BUILDING OSRM CONTRACTION HIERARCHIES GRAPH (Threads: %d)", threads)
     logger.info("==========================================")
     OSRM_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Prefer high-speed binary PBF if available (4x faster parsing than text XML)
+    if clean_stale:
+        logger.info("Cleaning up previous OSRM graph files in %s...", OSRM_DATA_DIR)
+        for f in OSRM_DATA_DIR.glob("network.osrm*"):
+            try:
+                f.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    # Prefer the current exported PBF
     target_pbf = OSRM_DATA_DIR / "network.osm.pbf"
-    source_pbf = None
-    for pbf_candidate in [
-        VALHALLA_DATA_DIR / "network_sorted.osm.pbf",
-        VALHALLA_DATA_DIR / "network.osm.pbf",
-        ROUTING_DATA_DIR / "network_sorted.osm.pbf",
-        ROUTING_DATA_DIR / "network.osm.pbf",
-    ]:
-        if pbf_candidate.is_file():
-            source_pbf = pbf_candidate
-            break
+    if osm_pbf_path and osm_pbf_path.is_file():
+        source_pbf = osm_pbf_path
+    elif (ROUTING_DATA_DIR / "network.osm.pbf").is_file():
+        source_pbf = ROUTING_DATA_DIR / "network.osm.pbf"
+    else:
+        source_pbf = None
 
     if source_pbf:
         _link_or_copy(source_pbf, target_pbf)
@@ -220,6 +285,9 @@ def build_osrm_graph(osm_xml_path: Path, threads: int = 4) -> None:
 
     osrm_mount = OSRM_DATA_DIR.resolve().as_posix()
     osrm_image = get_osrm_image()
+
+    # Pre-create network.osrm.fileIndex to prevent Windows Docker mmap iostream errors
+    (OSRM_DATA_DIR / "network.osrm.fileIndex").touch(exist_ok=True)
 
     # 1. osrm-extract
     run_command(
@@ -258,12 +326,30 @@ def build_osrm_graph(osm_xml_path: Path, threads: int = 4) -> None:
     )
 
 
-def build_valhalla_tiles(osm_xml_path: Path, osm_pbf_path: Path | None = None) -> None:
+def build_valhalla_tiles(
+    osm_xml_path: Path,
+    osm_pbf_path: Path | None = None,
+    clean_stale: bool = False,
+) -> None:
     """Build multi-modal Valhalla routing tiles using official Valhalla container."""
     logger.info("==========================================")
     logger.info("BUILDING VALHALLA MULTI-MODAL TILES")
     logger.info("==========================================")
     VALHALLA_DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    if clean_stale:
+        logger.info(
+            "Cleaning up previous Valhalla tile files in %s...", VALHALLA_DATA_DIR
+        )
+        for p in [
+            VALHALLA_DATA_DIR / "network_sorted.osm.pbf",
+            VALHALLA_DATA_DIR / "network.osm.pbf",
+            VALHALLA_DATA_DIR / "valhalla_tiles.tar",
+        ]:
+            try:
+                p.unlink(missing_ok=True)
+            except Exception:
+                pass
 
     # Copy custom valhalla.json into valhalla data directory if not present
     valhalla_conf_src = ROOT_DIR / "docker" / "routing" / "valhalla.json"
@@ -311,12 +397,10 @@ def build_valhalla_tiles(osm_xml_path: Path, osm_pbf_path: Path | None = None) -
             "Valhalla Config Generation",
         )
 
-    # Clean up any partial previous valhalla_tiles directory from interrupted builds
+    # Clean up any partial previous valhalla_tiles directory only if clean_stale requested
     tiles_dir = VALHALLA_DATA_DIR / "valhalla_tiles"
-    if tiles_dir.is_dir() and not (VALHALLA_DATA_DIR / "valhalla_tiles.tar").is_file():
-        logger.info(
-            "Cleaning up partial previous valhalla_tiles directory: %s", tiles_dir
-        )
+    if clean_stale and tiles_dir.is_dir():
+        logger.info("Cleaning up previous valhalla_tiles directory: %s", tiles_dir)
         shutil.rmtree(tiles_dir, ignore_errors=True)
 
     # 2. Sort OSM PBF to guarantee sorted node and way IDs (required by Valhalla mjolnir)
@@ -327,35 +411,23 @@ def build_valhalla_tiles(osm_xml_path: Path, osm_pbf_path: Path | None = None) -
         logger.info("==========================================")
         logger.info("SORTING OSM PBF FOR VALHALLA COMPLIANCE")
         logger.info("==========================================")
-        sorted_success = False
-        try:
-            run_command(
-                [
-                    "docker",
-                    "run",
-                    "--rm",
-                    "--entrypoint",
-                    "",
-                    "-v",
-                    f"{valhalla_mount}:/custom_files",
-                    valhalla_image,
-                    "osmium",
-                    "sort",
-                    f"/custom_files/{target_osm.name}",
-                    "-o",
-                    f"/custom_files/{sorted_pbf.name}",
-                    "--overwrite",
-                ],
-                "OSM PBF Sort (via Valhalla container)",
-            )
-            sorted_success = True
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "osmium sort via Valhalla container failed: %s; trying osmium-tool...",
-                exc,
-            )
+        if shutil.which("osmium"):
+            try:
+                run_command(
+                    [
+                        "osmium",
+                        "sort",
+                        str(target_osm),
+                        "-o",
+                        str(sorted_pbf),
+                        "--overwrite",
+                    ],
+                    "OSM PBF Sort (via host CLI osmium)",
+                )
+            except Exception:
+                pass
 
-        if not sorted_success:
+        if not sorted_pbf.is_file():
             run_command(
                 [
                     "docker",
@@ -381,30 +453,52 @@ def build_valhalla_tiles(osm_xml_path: Path, osm_pbf_path: Path | None = None) -
     )
 
     # 3. Build Valhalla tiles from sorted OSM PBF
-    run_command(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--entrypoint",
-            "",
-            "-v",
-            f"{valhalla_mount}:/custom_files",
-            valhalla_image,
-            "valhalla_build_tiles",
-            "-c",
-            "/custom_files/valhalla.json",
-            tiles_input_pbf,
-        ],
-        "Valhalla Build Tiles",
-    )
+    tiles_dir = VALHALLA_DATA_DIR / "valhalla_tiles"
+    tiles_dir.mkdir(parents=True, exist_ok=True)
 
-    # 3. Build tile extract tar archive for memory-mapped instant lookups
+    # If tiles are already present on disk from a previous run, avoid 15+ minute re-run
+    has_tiles = any(tiles_dir.iterdir()) if tiles_dir.is_dir() else False
+    if not has_tiles or clean_stale:
+        run_command(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--user",
+                "0:0",
+                "--entrypoint",
+                "",
+                "-v",
+                f"{valhalla_mount}:/custom_files",
+                valhalla_image,
+                "valhalla_build_tiles",
+                "-c",
+                "/custom_files/valhalla.json",
+                tiles_input_pbf,
+            ],
+            "Valhalla Build Tiles",
+        )
+    else:
+        logger.info(
+            "Valhalla tiles directory already contains built tiles: %s. Proceeding directly to archive extraction.",
+            tiles_dir,
+        )
+
+    # 4. Build tile extract tar archive for memory-mapped instant lookups
+    tar_file = VALHALLA_DATA_DIR / "valhalla_tiles.tar"
+    if tar_file.is_file():
+        try:
+            tar_file.unlink()
+        except Exception as exc:
+            logger.warning("Could not unlink existing valhalla_tiles.tar: %s", exc)
+
     run_command(
         [
             "docker",
             "run",
             "--rm",
+            "--user",
+            "0:0",
             "--entrypoint",
             "",
             "-v",
@@ -414,9 +508,52 @@ def build_valhalla_tiles(osm_xml_path: Path, osm_pbf_path: Path | None = None) -
             "-c",
             "/custom_files/valhalla.json",
             "-v",
+            "--overwrite",
         ],
         "Valhalla Build Tile Extract (.tar)",
     )
+
+    # Ensure permissive file permissions across generated tiles
+    try:
+        subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--user",
+                "0:0",
+                "--entrypoint",
+                "chmod",
+                "-v",
+                f"{valhalla_mount}:/custom_files",
+                valhalla_image,
+                "-R",
+                "a+rw",
+                "/custom_files",
+            ],
+            cwd=str(ROOT_DIR),
+            capture_output=True,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def stop_routing_containers() -> None:
+    """Stop running Docker Compose routing services to release file locks on graphs."""
+    logger.info(
+        "Ensuring running routing containers are stopped to release file locks..."
+    )
+    try:
+        subprocess.run(
+            ["docker", "compose", "-f", str(COMPOSE_FILE), "stop", "valhalla", "osrm"],
+            cwd=str(ROOT_DIR),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Could not stop routing containers: %s", exc)
 
 
 def start_routing_containers() -> None:
@@ -428,14 +565,22 @@ def start_routing_containers() -> None:
         ["docker", "compose", "-f", str(COMPOSE_FILE), "up", "-d", "--remove-orphans"],
         "Docker Compose Up (Valhalla & OSRM)",
     )
+    import time
+
+    time.sleep(2.0)
+    show_docker_service_logs(tail=20)
 
 
 async def main_pipeline(
     state_code: str | None = None,
+    states: str | list[str] | None = None,
+    exclude_states: str | list[str] | None = None,
+    full: bool = False,
     limit: int | None = None,
     skip_export: bool = False,
     export_format: str = "pbf",
     threads: int = 4,
+    force_export: bool = False,
     rebuild_osrm: bool = False,
     rebuild_valhalla: bool = False,
 ) -> None:
@@ -444,15 +589,19 @@ async def main_pipeline(
     osm_xml_path = ROUTING_DATA_DIR / "network.osm.xml"
 
     # Step 1: Export from PostGIS
-    export_needed = not skip_export and not (
-        (export_format == "pbf" and osm_pbf_path.is_file())
-        or (export_format == "xml" and osm_xml_path.is_file())
-        or (
-            export_format == "both"
-            and osm_pbf_path.is_file()
-            and osm_xml_path.is_file()
+    has_filter = bool(state_code or states or exclude_states or full)
+    if force_export or has_filter:
+        export_needed = not skip_export
+    else:
+        export_needed = not skip_export and not (
+            (export_format == "pbf" and osm_pbf_path.is_file())
+            or (export_format == "xml" and osm_xml_path.is_file())
+            or (
+                export_format == "both"
+                and osm_pbf_path.is_file()
+                and osm_xml_path.is_file()
+            )
         )
-    )
 
     if export_needed:
         logger.info(
@@ -463,6 +612,9 @@ async def main_pipeline(
         ways = await export_postgis_to_osm(
             output_path=target_path,
             state_code=state_code,
+            states=states,
+            exclude_states=exclude_states,
+            full=full,
             limit=limit,
             export_format=export_format,
         )
@@ -475,6 +627,9 @@ async def main_pipeline(
             ROUTING_DATA_DIR,
         )
 
+    # Ensure existing containers are stopped so graph files are not locked
+    stop_routing_containers()
+
     # Step 2: Build OSRM Contraction Hierarchies graph
     osrm_ch_file = OSRM_DATA_DIR / "network.osrm.hsgr"
     if osrm_ch_file.is_file() and not rebuild_osrm:
@@ -484,7 +639,12 @@ async def main_pipeline(
         )
     else:
         input_data_path = osm_pbf_path if osm_pbf_path.is_file() else osm_xml_path
-        build_osrm_graph(input_data_path, threads=threads)
+        build_osrm_graph(
+            input_data_path,
+            osm_pbf_path=osm_pbf_path,
+            threads=threads,
+            clean_stale=rebuild_osrm,
+        )
 
     # Step 3: Build Valhalla multi-modal tiles
     valhalla_tar_file = VALHALLA_DATA_DIR / "valhalla_tiles.tar"
@@ -494,17 +654,26 @@ async def main_pipeline(
             valhalla_tar_file.name,
         )
     else:
-        build_valhalla_tiles(osm_xml_path, osm_pbf_path=osm_pbf_path)
+        build_valhalla_tiles(
+            osm_xml_path,
+            osm_pbf_path=osm_pbf_path,
+            clean_stale=rebuild_valhalla,
+        )
 
     # Step 4: Launch routing containers
     start_routing_containers()
 
-    # Step 5: Validate health
+    # Step 5: Validate health with state-appropriate coordinate
+    if state_code and state_code.upper() == "GJ":
+        ping_coords = "72.5714,23.0225;72.5724,23.0235"
+    else:
+        ping_coords = "77.2090,28.6139;77.2100,28.6140"
+
     valhalla_healthy = await check_service_health(
         "http://localhost:8012/status", "Valhalla"
     )
     osrm_healthy = await check_service_health(
-        "http://localhost:5005/route/v1/driving/77.2090,28.6139;77.2100,28.6140", "OSRM"
+        f"http://localhost:5005/route/v1/driving/{ping_coords}", "OSRM"
     )
 
     logger.info("==========================================")
@@ -531,7 +700,24 @@ def main() -> None:
         "--state",
         type=str,
         default=None,
-        help="Optional state code to build graph for (e.g. RJ, DL, MH)",
+        help="Optional single state code to build graph for (e.g. GJ, RJ, DL, MH)",
+    )
+    parser.add_argument(
+        "--states",
+        type=str,
+        default=None,
+        help="Optional comma-separated state codes to build graph for (e.g. 'GJ,RJ')",
+    )
+    parser.add_argument(
+        "--exclude-states",
+        type=str,
+        default=None,
+        help="Optional comma-separated state codes to exclude (e.g. 'RJ,MH')",
+    )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="Build routing graphs for all states in the database without state filtering",
     )
     parser.add_argument(
         "--limit",
@@ -543,6 +729,11 @@ def main() -> None:
         "--skip-export",
         action="store_true",
         help="Skip database export and build graphs using existing data in docker/routing/data",
+    )
+    parser.add_argument(
+        "--force-export",
+        action="store_true",
+        help="Force fresh database export even if existing network.osm.pbf or network.osm.xml exists",
     )
     parser.add_argument(
         "--format",
@@ -580,10 +771,14 @@ def main() -> None:
     asyncio.run(
         main_pipeline(
             state_code=args.state,
+            states=args.states,
+            exclude_states=args.exclude_states,
+            full=args.full,
             limit=args.limit,
             skip_export=args.skip_export,
             export_format=args.format,
             threads=args.threads,
+            force_export=args.force_export,
             rebuild_osrm=args.rebuild_osrm,
             rebuild_valhalla=args.rebuild_valhalla,
         )

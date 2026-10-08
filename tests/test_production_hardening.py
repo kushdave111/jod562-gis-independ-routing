@@ -238,3 +238,21 @@ def test_sensitive_credential_redaction():
     assert "api_key=jod...456" in raw_console
     assert "password=MyS...123" in raw_console
     assert "short_token=***REDACTED***" in raw_console
+
+
+def test_cli_version_command(capsys):
+    from jod562_gis_backend.main import cli
+
+    cli(["version"])
+    captured = capsys.readouterr()
+    assert "jod562-gis-backend v0.1.0" in captured.out
+
+
+def test_cli_serve_command():
+    from jod562_gis_backend.main import cli
+
+    with patch("uvicorn.run") as mock_run:
+        cli(["serve", "--port", "9000", "--host", "127.0.0.1"])
+        mock_run.assert_called_once_with(
+            "jod562_gis_backend.main:app", host="127.0.0.1", port=9000, reload=False
+        )

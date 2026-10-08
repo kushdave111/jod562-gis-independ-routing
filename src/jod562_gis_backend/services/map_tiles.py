@@ -1,5 +1,8 @@
+import asyncio
 import base64
+import enum
 import logging
+import time
 from typing import Annotated, Any
 
 import httpx
@@ -16,18 +19,130 @@ from jod562_gis_backend.schemas.map_tiles import (
     VectorLayerSchema,
 )
 from jod562_gis_backend.services.base import BaseGISService
+from jod562_gis_backend.services.map_styles import get_mapbox_style
 
 logger = logging.getLogger(__name__)
 
+
+class CircuitBreakerState(enum.StrEnum):
+    CLOSED = "closed"
+    OPEN = "open"
+    HALF_OPEN = "half_open"
+
+
+class MartinCircuitBreaker:
+    """Enterprise-grade Circuit Breaker for upstream Martin tile engine.
+
+    Protects backend and database connection pool from cascading timeouts and
+    thundering herds during rapid map panning or high concurrency.
+    """
+
+    def __init__(
+        self,
+        failure_threshold: int = 3,
+        cooldown_seconds: float = 15.0,
+    ) -> None:
+        self.failure_threshold = failure_threshold
+        self.cooldown_seconds = cooldown_seconds
+        self.state: CircuitBreakerState = CircuitBreakerState.CLOSED
+        self.consecutive_failures: int = 0
+        self.cooldown_until: float = 0.0
+
+    def should_attempt(self) -> bool:
+        """Return True if Martin should be attempted, False to immediately bypass to PostGIS."""
+        if self.state == CircuitBreakerState.CLOSED:
+            return True
+        now = time.monotonic()
+        if self.state == CircuitBreakerState.OPEN:
+            if now >= self.cooldown_until:
+                self.state = CircuitBreakerState.HALF_OPEN
+                logger.info(
+                    "Martin circuit breaker probe: entering HALF_OPEN state after cooldown"
+                )
+                return True
+            return False
+        # In HALF_OPEN, allow 1 probe request through; subsequent concurrent requests route to PostGIS
+        return False
+
+    def record_success(self) -> None:
+        """Record successful response (200/204) from Martin, closing the breaker."""
+        if self.state != CircuitBreakerState.CLOSED or self.consecutive_failures > 0:
+            logger.info("Martin circuit breaker recovered: state reset to CLOSED")
+        self.consecutive_failures = 0
+        self.state = CircuitBreakerState.CLOSED
+
+    def record_failure(self, reason: str = "") -> None:
+        """Record upstream error or timeout from Martin. Trips breaker to OPEN after threshold."""
+        self.consecutive_failures += 1
+        now = time.monotonic()
+        if (
+            self.state == CircuitBreakerState.HALF_OPEN
+            or self.consecutive_failures >= self.failure_threshold
+        ):
+            self.state = CircuitBreakerState.OPEN
+            self.cooldown_until = now + self.cooldown_seconds
+            logger.warning(
+                f"Martin circuit breaker tripped: OPEN for {self.cooldown_seconds:.1f}s "
+                f"(consecutive failures: {self.consecutive_failures}, reason: {reason})"
+            )
+
+    def reset(self) -> None:
+        """Reset circuit breaker to clean CLOSED state."""
+        self.state = CircuitBreakerState.CLOSED
+        self.consecutive_failures = 0
+        self.cooldown_until = 0.0
+
+
 _martin_http_client: httpx.AsyncClient | None = None
+_martin_circuit_breaker: MartinCircuitBreaker | None = None
+_martin_semaphore: asyncio.Semaphore | None = None
+_in_flight_tasks: dict[str, asyncio.Task[tuple[bytes, str, bool]]] = {}
+_in_flight_lock: asyncio.Lock | None = None
 
 
-def get_martin_http_client(timeout: float = 10.0) -> httpx.AsyncClient:
+def get_martin_circuit_breaker() -> MartinCircuitBreaker:
+    """Return shared Martin circuit breaker singleton."""
+    global _martin_circuit_breaker
+    if _martin_circuit_breaker is None:
+        cfg = get_settings()
+        _martin_circuit_breaker = MartinCircuitBreaker(
+            failure_threshold=cfg.MARTIN_CIRCUIT_BREAKER_FAILURES,
+            cooldown_seconds=cfg.MARTIN_CIRCUIT_BREAKER_COOLDOWN_SECONDS,
+        )
+    return _martin_circuit_breaker
+
+
+def reset_martin_circuit_breaker() -> None:
+    """Reset Martin circuit breaker state (useful for tests and maintenance)."""
+    global _martin_circuit_breaker
+    if _martin_circuit_breaker is not None:
+        _martin_circuit_breaker.reset()
+
+
+def get_martin_semaphore(max_concurrent: int | None = None) -> asyncio.Semaphore:
+    """Return shared semaphore bounding concurrent outbound requests to Martin."""
+    global _martin_semaphore
+    if _martin_semaphore is None:
+        cfg = get_settings()
+        limit = max_concurrent or cfg.MARTIN_MAX_CONCURRENT_REQUESTS
+        _martin_semaphore = asyncio.Semaphore(limit)
+    return _martin_semaphore
+
+
+def get_in_flight_lock() -> asyncio.Lock:
+    """Return shared lock for in-flight task deduplication."""
+    global _in_flight_lock
+    if _in_flight_lock is None:
+        _in_flight_lock = asyncio.Lock()
+    return _in_flight_lock
+
+
+def get_martin_http_client(timeout: float = 3.0) -> httpx.AsyncClient:
     """Return a shared, connection-pooled AsyncClient for Martin tile requests."""
     global _martin_http_client
     if _martin_http_client is None or _martin_http_client.is_closed:
         _martin_http_client = httpx.AsyncClient(
-            timeout=httpx.Timeout(timeout, connect=5.0),
+            timeout=httpx.Timeout(timeout, connect=1.5),
             limits=httpx.Limits(
                 max_keepalive_connections=50,
                 max_connections=100,
@@ -39,10 +154,11 @@ def get_martin_http_client(timeout: float = 10.0) -> httpx.AsyncClient:
 
 async def close_martin_http_client() -> None:
     """Gracefully close the shared Martin HTTP client pool on shutdown."""
-    global _martin_http_client
+    global _martin_http_client, _in_flight_tasks
     if _martin_http_client is not None and not _martin_http_client.is_closed:
         await _martin_http_client.aclose()
         _martin_http_client = None
+    _in_flight_tasks.clear()
 
 
 class MapTileService(BaseGISService):
@@ -103,162 +219,218 @@ class MapTileService(BaseGISService):
             except Exception:  # noqa: BLE001
                 await self.redis.delete(cache_key)
 
-        martin_url = self.settings.MARTIN_URL
-
-        if martin_url:
-            try:
-                if layer == "all":
-                    active_tables = [
-                        v["table"]
-                        for k, v in LAYER_MAPPINGS.items()
-                        if v["minzoom"] <= z <= v["maxzoom"]
-                    ]
-                    seen = set()
-                    unique_tables = []
-                    for t in active_tables:
-                        if t not in seen:
-                            seen.add(t)
-                            unique_tables.append(t)
-                    upstream_layer = ",".join(unique_tables)
-                else:
-                    upstream_layer = LAYER_MAPPINGS.get(layer, {}).get("table", layer)
-
-                if upstream_layer:
-                    client = get_martin_http_client(
-                        self.settings.MARTIN_TIMEOUT_SECONDS
+        flight_key = f"{layer}:{z}:{x}:{y}:{watermarked}"
+        lock = get_in_flight_lock()
+        async with lock:
+            if flight_key in _in_flight_tasks:
+                existing_task = _in_flight_tasks[flight_key]
+            else:
+                existing_task = None
+                new_task = asyncio.create_task(
+                    self._generate_and_cache_tile(
+                        layer, z, x, y, watermarked, cache_key, flight_key
                     )
-                    resp = await client.get(
-                        f"{martin_url.rstrip('/')}/{upstream_layer}/{z}/{x}/{y}"
+                )
+                _in_flight_tasks[flight_key] = new_task
+
+        if existing_task is not None:
+            return await asyncio.shield(existing_task)
+
+        return await new_task
+
+    async def _generate_and_cache_tile(
+        self,
+        layer: str,
+        z: int,
+        x: int,
+        y: int,
+        watermarked: bool,
+        cache_key: str,
+        flight_key: str,
+    ) -> tuple[bytes, str, bool]:
+        try:
+            martin_url = self.settings.MARTIN_URL
+            cb = get_martin_circuit_breaker()
+
+            if martin_url and cb.should_attempt():
+                try:
+                    if layer == "all":
+                        active_tables = [
+                            v["table"]
+                            for k, v in LAYER_MAPPINGS.items()
+                            if v["minzoom"] <= z <= v["maxzoom"]
+                        ]
+                        seen = set()
+                        unique_tables = []
+                        for t in active_tables:
+                            if t not in seen:
+                                seen.add(t)
+                                unique_tables.append(t)
+                        upstream_layer = ",".join(unique_tables)
+                    else:
+                        upstream_layer = LAYER_MAPPINGS.get(layer, {}).get(
+                            "table", layer
+                        )
+
+                    if upstream_layer:
+                        client = get_martin_http_client(
+                            self.settings.MARTIN_TIMEOUT_SECONDS
+                        )
+                        sem = get_martin_semaphore(
+                            self.settings.MARTIN_MAX_CONCURRENT_REQUESTS
+                        )
+                        async with sem:
+                            resp = await client.get(
+                                f"{martin_url.rstrip('/')}/{upstream_layer}/{z}/{x}/{y}"
+                            )
+                        if resp.status_code == 204 or (
+                            resp.status_code == 200 and not resp.content
+                        ):
+                            cb.record_success()
+                            tile_bytes = b""
+                            if self.redis:
+                                try:
+                                    await self.redis.set(
+                                        cache_key,
+                                        "martin:",
+                                        ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
+                                    )
+                                except Exception as e:  # noqa: BLE001
+                                    logger.warning(
+                                        f"Failed to cache empty Martin tile in Redis: {e}"
+                                    )
+                            logger.info(
+                                "Tile served from Martin",
+                                extra={
+                                    "layer": layer,
+                                    "z": z,
+                                    "x": x,
+                                    "y": y,
+                                    "engine": "martin",
+                                    "watermarked": watermarked,
+                                    "size_bytes": 0,
+                                },
+                            )
+                            return tile_bytes, "martin", False
+
+                        if resp.status_code == 200 and resp.content:
+                            cb.record_success()
+                            tile_bytes = resp.content
+                            if watermarked:
+                                wm_bytes = await self.repo.get_mvt_watermark_tile(
+                                    z, x, y
+                                )
+                                if wm_bytes:
+                                    tile_bytes = (
+                                        b"".join([tile_bytes, wm_bytes])
+                                        if tile_bytes
+                                        else wm_bytes
+                                    )
+
+                            if self.redis and tile_bytes:
+                                try:
+                                    b64_str = base64.b64encode(tile_bytes).decode(
+                                        "ascii"
+                                    )
+                                    await self.redis.set(
+                                        cache_key,
+                                        f"martin:{b64_str}",
+                                        ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
+                                    )
+                                except Exception as e:  # noqa: BLE001
+                                    logger.warning(
+                                        f"Failed to cache Martin tile in Redis: {e}"
+                                    )
+                            logger.info(
+                                "Tile served from Martin",
+                                extra={
+                                    "layer": layer,
+                                    "z": z,
+                                    "x": x,
+                                    "y": y,
+                                    "engine": "martin",
+                                    "watermarked": watermarked,
+                                    "size_bytes": len(tile_bytes),
+                                },
+                            )
+                            return tile_bytes, "martin", False
+
+                        if resp.status_code not in (200, 204):
+                            body_snippet = (
+                                resp.text[:150].strip() if resp.text else "No content"
+                            )
+                            cb.record_failure(f"HTTP {resp.status_code}")
+                            logger.warning(
+                                f"Martin upstream error: HTTP {resp.status_code} ({body_snippet})",
+                                extra={
+                                    "layer": layer,
+                                    "z": z,
+                                    "x": x,
+                                    "y": y,
+                                },
+                            )
+                except Exception as e:  # noqa: BLE001
+                    error_detail = (
+                        f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
                     )
-                    if resp.status_code == 204 or (
-                        resp.status_code == 200 and not resp.content
-                    ):
-                        tile_bytes = b""
-                        if self.redis:
-                            try:
-                                await self.redis.set(
-                                    cache_key,
-                                    "martin:",
-                                    ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
-                                )
-                            except Exception as e:  # noqa: BLE001
-                                logger.warning(
-                                    f"Failed to cache empty Martin tile in Redis: {e}"
-                                )
-                        logger.info(
-                            "Tile served from Martin",
-                            extra={
-                                "layer": layer,
-                                "z": z,
-                                "x": x,
-                                "y": y,
-                                "engine": "martin",
-                                "watermarked": watermarked,
-                                "size_bytes": 0,
-                            },
-                        )
-                        return tile_bytes, "martin", False
-
-                    if resp.status_code == 200 and resp.content:
-                        tile_bytes = resp.content
-                        if watermarked:
-                            wm_bytes = await self.repo.get_mvt_watermark_tile(z, x, y)
-                            if wm_bytes:
-                                tile_bytes = (
-                                    b"".join([tile_bytes, wm_bytes])
-                                    if tile_bytes
-                                    else wm_bytes
-                                )
-
-                        if self.redis and tile_bytes:
-                            try:
-                                b64_str = base64.b64encode(tile_bytes).decode("ascii")
-                                await self.redis.set(
-                                    cache_key,
-                                    f"martin:{b64_str}",
-                                    ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
-                                )
-                            except Exception as e:  # noqa: BLE001
-                                logger.warning(
-                                    f"Failed to cache Martin tile in Redis: {e}"
-                                )
-                        logger.info(
-                            "Tile served from Martin",
-                            extra={
-                                "layer": layer,
-                                "z": z,
-                                "x": x,
-                                "y": y,
-                                "engine": "martin",
-                                "watermarked": watermarked,
-                                "size_bytes": len(tile_bytes),
-                            },
-                        )
-                        return tile_bytes, "martin", False
-
-                    if resp.status_code not in (200, 204):
-                        body_snippet = (
-                            resp.text[:150].strip() if resp.text else "No content"
-                        )
-                        logger.warning(
-                            f"Martin upstream error: HTTP {resp.status_code} ({body_snippet})",
-                            extra={
-                                "layer": layer,
-                                "z": z,
-                                "x": x,
-                                "y": y,
-                            },
-                        )
-            except Exception as e:  # noqa: BLE001
-                error_detail = (
-                    f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
-                )
-                logger.warning(
-                    f"Failed to get tile from Martin: {error_detail}",
-                    extra={
-                        "layer": layer,
-                        "z": z,
-                        "x": x,
-                        "y": y,
-                    },
+                    cb.record_failure(error_detail)
+                    logger.warning(
+                        f"Failed to get tile from Martin: {error_detail}",
+                        extra={
+                            "layer": layer,
+                            "z": z,
+                            "x": x,
+                            "y": y,
+                        },
+                    )
+            elif martin_url and not cb.should_attempt():
+                logger.debug(
+                    "Martin circuit breaker is OPEN, bypassing upstream to PostGIS (0ms delay)",
+                    extra={"layer": layer, "z": z, "x": x, "y": y},
                 )
 
-        if layer == "all":
-            tile_bytes = await self.repo.get_composite_mvt_tile(z, x, y)
-        else:
-            tile_bytes = await self.repo.get_mvt_tile(layer, z, x, y)
+            if layer == "all":
+                tile_bytes = await self.repo.get_composite_mvt_tile(z, x, y)
+            else:
+                tile_bytes = await self.repo.get_mvt_tile(layer, z, x, y)
 
-        if watermarked and tile_bytes:
-            wm_bytes = await self.repo.get_mvt_watermark_tile(z, x, y)
-            if wm_bytes:
-                tile_bytes = b"".join([tile_bytes, wm_bytes])
+            if watermarked and tile_bytes:
+                wm_bytes = await self.repo.get_mvt_watermark_tile(z, x, y)
+                if wm_bytes:
+                    tile_bytes = b"".join([tile_bytes, wm_bytes])
 
-        if self.redis:
-            try:
-                b64_str = (
-                    base64.b64encode(tile_bytes).decode("ascii") if tile_bytes else ""
-                )
-                await self.redis.set(
-                    cache_key,
-                    f"postgis:{b64_str}",
-                    ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
-                )
-            except Exception as e:  # noqa: BLE001
-                logger.warning(f"Failed to cache PostGIS tile in Redis: {e}")
+            if self.redis:
+                try:
+                    b64_str = (
+                        base64.b64encode(tile_bytes).decode("ascii")
+                        if tile_bytes
+                        else ""
+                    )
+                    await self.redis.set(
+                        cache_key,
+                        f"postgis:{b64_str}",
+                        ex=self.settings.MAP_TILE_CACHE_TTL_SECONDS,
+                    )
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(f"Failed to cache PostGIS tile in Redis: {e}")
 
-        logger.info(
-            "Tile served from PostGIS",
-            extra={
-                "layer": layer,
-                "z": z,
-                "x": x,
-                "y": y,
-                "engine": "postgis",
-                "watermarked": watermarked,
-                "size_bytes": len(tile_bytes) if tile_bytes else 0,
-            },
-        )
-        return tile_bytes or b"", "postgis", False
+            logger.info(
+                "Tile served from PostGIS",
+                extra={
+                    "layer": layer,
+                    "z": z,
+                    "x": x,
+                    "y": y,
+                    "engine": "postgis",
+                    "watermarked": watermarked,
+                    "size_bytes": len(tile_bytes) if tile_bytes else 0,
+                },
+            )
+            return tile_bytes or b"", "postgis", False
+        finally:
+            lock = get_in_flight_lock()
+            async with lock:
+                _in_flight_tasks.pop(flight_key, None)
 
     async def get_layer_geojson(
         self,
@@ -328,345 +500,219 @@ class MapTileService(BaseGISService):
         )
 
     def get_style_json(
-        self, base_url: str, api_key: str | None = None
+        self,
+        base_url: str,
+        api_key: str | None = None,
+        style_id: str = "light",
     ) -> dict[str, Any]:
         clean_base = base_url.rstrip("/")
         tile_url = f"{clean_base}/{{z}}/{{x}}/{{y}}.pbf"
         if api_key:
             tile_url = f"{tile_url}?api_key={api_key}"
 
+        return get_mapbox_style(
+            style_id=style_id,
+            clean_base=clean_base,
+            tile_url=tile_url,
+        )
+
+    async def purge_tile_cache(
+        self,
+        purge_all: bool = False,
+        layer: str | None = None,
+        z: int | None = None,
+        x: int | None = None,
+        y: int | None = None,
+        bbox: tuple[float, float, float, float] | None = None,
+        min_zoom: int = 0,
+        max_zoom: int = 16,
+    ) -> int:
+        """Purge cached vector tiles from Redis by layer, coordinate, bbox, or global flush."""
+        if not self.redis:
+            return 0
+
+        keys_to_delete: set[str] = set()
+
+        if purge_all:
+            cursor = 0
+            while True:
+                cursor, keys = await self.redis.scan(
+                    cursor=cursor, match="map:tile:*", count=500
+                )
+                for k in keys:
+                    keys_to_delete.add(k.decode("utf-8") if isinstance(k, bytes) else k)
+                if cursor == 0:
+                    break
+        elif bbox is not None:
+            min_lng, min_lat, max_lng, max_lat = bbox
+            for zoom in range(max(0, min_zoom), min(23, max_zoom + 1)):
+                min_x, max_y_t = self._lng_lat_to_tile(min_lng, max_lat, zoom)
+                max_x, min_y_t = self._lng_lat_to_tile(max_lng, min_lat, zoom)
+                for tx in range(min(min_x, max_x), max(min_x, max_x) + 1):
+                    for ty in range(min(min_y_t, max_y_t), max(min_y_t, max_y_t) + 1):
+                        cursor = 0
+                        target_pattern = f"map:tile:{layer or '*'}:{zoom}:{tx}:{ty}*"
+                        while True:
+                            cursor, keys = await self.redis.scan(
+                                cursor=cursor, match=target_pattern, count=100
+                            )
+                            for k in keys:
+                                keys_to_delete.add(
+                                    k.decode("utf-8") if isinstance(k, bytes) else k
+                                )
+                            if cursor == 0:
+                                break
+        elif z is not None and x is not None and y is not None:
+            target_pattern = f"map:tile:{layer or '*'}:{z}:{x}:{y}*"
+            cursor = 0
+            while True:
+                cursor, keys = await self.redis.scan(
+                    cursor=cursor, match=target_pattern, count=100
+                )
+                for k in keys:
+                    keys_to_delete.add(k.decode("utf-8") if isinstance(k, bytes) else k)
+                if cursor == 0:
+                    break
+        elif layer:
+            cursor = 0
+            while True:
+                cursor, keys = await self.redis.scan(
+                    cursor=cursor, match=f"map:tile:{layer}:*", count=500
+                )
+                for k in keys:
+                    keys_to_delete.add(k.decode("utf-8") if isinstance(k, bytes) else k)
+                if cursor == 0:
+                    break
+
+        if keys_to_delete:
+            key_list = list(keys_to_delete)
+            for i in range(0, len(key_list), 500):
+                chunk = key_list[i : i + 500]
+                await self.redis.delete(*chunk)
+
+        return len(keys_to_delete)
+
+    async def inspect_tile_cache(self) -> dict[str, Any]:
+        """Return cache health, key count, and memory statistics for map tiles."""
+        if not self.redis:
+            return {"status": "redis_unavailable", "total_cached_tiles": 0}
+
+        total_keys = 0
+        cursor = 0
+        while True:
+            cursor, keys = await self.redis.scan(
+                cursor=cursor, match="map:tile:*", count=1000
+            )
+            total_keys += len(keys)
+            if cursor == 0:
+                break
+
+        info: dict[str, Any] = {}
+        try:
+            info = await self.redis.info(section="memory")
+        except Exception as e:
+            logger.debug("Failed to retrieve redis memory section: %s", e)
+
+        used_memory_human = info.get("used_memory_human", "unknown")
+        used_memory_bytes = info.get("used_memory", 0)
+
         return {
-            "version": 8,
-            "name": "JOD562 Basemap",
-            "metadata": {
-                "description": "Consolidated vector map style for JOD562 GIS Platform",
-            },
-            "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
-            "sources": {
-                "jod562": {
-                    "type": "vector",
-                    "tiles": [tile_url],
-                    "minzoom": 0,
-                    "maxzoom": 20,
-                }
-            },
-            "layers": [
-                {
-                    "id": "background",
-                    "type": "background",
-                    "paint": {"background-color": "#f8f9fa"},
-                },
-                {
-                    "id": "lulc",
-                    "type": "fill",
-                    "source": "jod562",
-                    "source-layer": "lulc",
-                    "minzoom": 6,
-                    "maxzoom": 20,
-                    "paint": {
-                        "fill-color": "#d8f3dc",
-                        "fill-opacity": 0.6,
-                    },
-                },
-                {
-                    "id": "transport_areas",
-                    "type": "fill",
-                    "source": "jod562",
-                    "source-layer": "transport_areas",
-                    "minzoom": 8,
-                    "maxzoom": 20,
-                    "paint": {
-                        "fill-color": "#ffe8d6",
-                        "fill-outline-color": "#cb997e",
-                        "fill-opacity": 0.7,
-                    },
-                },
-                {
-                    "id": "waterbodies",
-                    "type": "fill",
-                    "source": "jod562",
-                    "source-layer": "waterbody_polygon",
-                    "minzoom": 6,
-                    "maxzoom": 20,
-                    "paint": {
-                        "fill-color": "#bde0fe",
-                        "fill-outline-color": "#0077b6",
-                        "fill-opacity": 0.8,
-                    },
-                },
-                {
-                    "id": "waterways",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "waterbody_line",
-                    "minzoom": 7,
-                    "maxzoom": 20,
-                    "paint": {
-                        "line-color": "#0077b6",
-                        "line-width": 1.5,
-                    },
-                },
-                {
-                    "id": "states-fill",
-                    "type": "fill",
-                    "source": "jod562",
-                    "source-layer": "state_boundary",
-                    "minzoom": 0,
-                    "maxzoom": 14,
-                    "paint": {
-                        "fill-color": "#ffffff",
-                        "fill-opacity": 0.2,
-                    },
-                },
-                {
-                    "id": "districts-border",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "district_boundary",
-                    "minzoom": 4,
-                    "maxzoom": 16,
-                    "paint": {
-                        "line-color": "#6c757d",
-                        "line-width": 0.8,
-                        "line-dasharray": [3, 2],
-                    },
-                },
-                {
-                    "id": "states-border",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "state_boundary",
-                    "minzoom": 0,
-                    "maxzoom": 14,
-                    "paint": {
-                        "line-color": "#1d3557",
-                        "line-width": 1.5,
-                    },
-                },
-                {
-                    "id": "railways",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "rail_networks",
-                    "minzoom": 6,
-                    "maxzoom": 20,
-                    "paint": {
-                        "line-color": "#475569",
-                        "line-width": 1.2,
-                    },
-                },
-                {
-                    "id": "roads-local",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "road_networks",
-                    "minzoom": 12,
-                    "maxzoom": 22,
-                    "paint": {
-                        "line-color": "#cbd5e1",
-                        "line-width": [
-                            "interpolate",
-                            ["linear"],
-                            ["zoom"],
-                            12,
-                            0.8,
-                            16,
-                            2.5,
-                        ],
-                        "line-opacity": 0.85,
-                    },
-                },
-                {
-                    "id": "roads-secondary",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "road_networks",
-                    "minzoom": 10,
-                    "maxzoom": 22,
-                    "paint": {
-                        "line-color": "#94a3b8",
-                        "line-width": [
-                            "interpolate",
-                            ["linear"],
-                            ["zoom"],
-                            10,
-                            1.2,
-                            16,
-                            4.0,
-                        ],
-                    },
-                },
-                {
-                    "id": "roads-expressway-casing",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "road_networks",
-                    "minzoom": 7,
-                    "maxzoom": 22,
-                    "paint": {
-                        "line-color": "#ea580c",
-                        "line-width": [
-                            "interpolate",
-                            ["linear"],
-                            ["zoom"],
-                            7,
-                            1.8,
-                            12,
-                            4.2,
-                            16,
-                            6.5,
-                        ],
-                    },
-                },
-                {
-                    "id": "roads-expressway-core",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "road_networks",
-                    "minzoom": 7,
-                    "maxzoom": 22,
-                    "paint": {
-                        "line-color": "#f97316",
-                        "line-width": [
-                            "interpolate",
-                            ["linear"],
-                            ["zoom"],
-                            7,
-                            1.0,
-                            12,
-                            2.8,
-                            16,
-                            4.8,
-                        ],
-                    },
-                },
-                {
-                    "id": "roads-label",
-                    "type": "symbol",
-                    "source": "jod562",
-                    "source-layer": "road_networks",
-                    "minzoom": 12,
-                    "maxzoom": 22,
-                    "layout": {
-                        "symbol-placement": "line",
-                        "text-field": [
-                            "coalesce",
-                            ["get", "road_name"],
-                            ["get", "ref"],
-                            "",
-                        ],
-                        "text-font": ["Open Sans Regular"],
-                        "text-size": 10,
-                    },
-                    "paint": {
-                        "text-color": "#334155",
-                        "text-halo-color": "#ffffff",
-                        "text-halo-width": 1.5,
-                    },
-                },
-                {
-                    "id": "states-label",
-                    "type": "symbol",
-                    "source": "jod562",
-                    "source-layer": "state_boundary",
-                    "minzoom": 3,
-                    "maxzoom": 7,
-                    "layout": {
-                        "text-field": [
-                            "coalesce",
-                            ["get", "state"],
-                            ["get", "state_name"],
-                            "",
-                        ],
-                        "text-font": ["Open Sans Bold"],
-                        "text-size": 12,
-                        "text-transform": "uppercase",
-                        "text-letter-spacing": 0.1,
-                    },
-                    "paint": {
-                        "text-color": "#1d3557",
-                        "text-halo-color": "#ffffff",
-                        "text-halo-width": 1.5,
-                    },
-                },
-                {
-                    "id": "districts-label",
-                    "type": "symbol",
-                    "source": "jod562",
-                    "source-layer": "district_boundary",
-                    "minzoom": 7,
-                    "maxzoom": 12,
-                    "layout": {
-                        "text-field": [
-                            "coalesce",
-                            ["get", "district"],
-                            ["get", "district_name"],
-                            "",
-                        ],
-                        "text-font": ["Open Sans Regular"],
-                        "text-size": 11,
-                    },
-                    "paint": {
-                        "text-color": "#495057",
-                        "text-halo-color": "#ffffff",
-                        "text-halo-width": 1.2,
-                    },
-                },
-                {
-                    "id": "waterbodies-label",
-                    "type": "symbol",
-                    "source": "jod562",
-                    "source-layer": "waterbody_polygon",
-                    "minzoom": 8,
-                    "maxzoom": 20,
-                    "layout": {
-                        "text-field": "{name}",
-                        "text-font": ["Open Sans Italic"],
-                        "text-size": 11,
-                    },
-                    "paint": {
-                        "text-color": "#0077b6",
-                        "text-halo-color": "#ffffff",
-                        "text-halo-width": 1.2,
-                    },
-                },
-                {
-                    "id": "watermark-lines",
-                    "type": "line",
-                    "source": "jod562",
-                    "source-layer": "watermark",
-                    "minzoom": 0,
-                    "maxzoom": 22,
-                    "paint": {
-                        "line-color": "#dc2626",
-                        "line-width": 1.5,
-                        "line-dasharray": [4, 4],
-                        "line-opacity": 0.4,
-                    },
-                },
-                {
-                    "id": "watermark-labels",
-                    "type": "symbol",
-                    "source": "jod562",
-                    "source-layer": "watermark",
-                    "minzoom": 0,
-                    "maxzoom": 22,
-                    "layout": {
-                        "text-field": "{text}",
-                        "text-font": ["Open Sans Bold"],
-                        "text-size": 14,
-                        "text-transform": "uppercase",
-                        "text-rotate": -35,
-                        "text-keep-upright": False,
-                    },
-                    "paint": {
-                        "text-color": "#dc2626",
-                        "text-opacity": 0.65,
-                        "text-halo-color": "#ffffff",
-                        "text-halo-width": 1.0,
-                    },
-                },
-            ],
+            "status": "online",
+            "cache_prefix": "map:tile:*",
+            "total_cached_tiles": total_keys,
+            "redis_used_memory": used_memory_human,
+            "redis_used_memory_bytes": used_memory_bytes,
+        }
+
+    @staticmethod
+    def _lng_lat_to_tile(lng: float, lat: float, zoom: int) -> tuple[int, int]:
+        import math
+
+        lat_rad = math.radians(lat)
+        n = 1 << zoom
+        x = int((lng + 180.0) / 360.0 * n)
+        # Clamp latitude within standard Mercator limits (-85.0511 to 85.0511)
+        lat_rad = max(-1.4844, min(1.4844, lat_rad))
+        y = int((1.0 - math.asinh(math.tan(lat_rad)) / math.pi) / 2.0 * n)
+        return max(0, min(n - 1, x)), max(0, min(n - 1, y))
+
+    def estimate_offline_pack(
+        self,
+        base_url: str,
+        bbox: tuple[float, float, float, float],
+        min_zoom: int = 0,
+        max_zoom: int = 14,
+        style_id: str = "light",
+        name: str = "offline_pack",
+        include_tile_list: bool = False,
+    ) -> dict[str, Any]:
+        """Calculate tile count, estimated pack size in MB, and URLs for offline caching.
+
+        Enforces the TIL-4 platform limit of 500 MB per pack.
+        """
+        min_lng, min_lat, max_lng, max_lat = bbox
+        if min_lng > max_lng or min_lat > max_lat:
+            raise ValueError(
+                "Invalid bounding box: min coordinates must not exceed max coordinates"
+            )
+
+        if min_zoom > max_zoom:
+            raise ValueError(
+                f"min_zoom ({min_zoom}) cannot be greater than max_zoom ({max_zoom})"
+            )
+
+        total_tiles = 0
+        zoom_breakdown: dict[int, int] = {}
+        tile_list: list[dict[str, Any]] = []
+
+        clean_base = base_url.rstrip("/")
+
+        for z in range(min_zoom, max_zoom + 1):
+            x1, y1 = self._lng_lat_to_tile(min_lng, max_lat, z)
+            x2, y2 = self._lng_lat_to_tile(max_lng, min_lat, z)
+
+            x_min, x_max = min(x1, x2), max(x1, x2)
+            y_min, y_max = min(y1, y2), max(y1, y2)
+
+            count_z = (x_max - x_min + 1) * (y_max - y_min + 1)
+            zoom_breakdown[z] = count_z
+            total_tiles += count_z
+
+            if include_tile_list and total_tiles <= 2500:
+                for x in range(x_min, x_max + 1):
+                    for y in range(y_min, y_max + 1):
+                        tile_list.append(
+                            {
+                                "z": z,
+                                "x": x,
+                                "y": y,
+                                "url": f"{clean_base}/{z}/{x}/{y}.pbf",
+                            }
+                        )
+
+        # Average MVT tile size ~25 KB
+        estimated_bytes = total_tiles * 25600
+        estimated_mb = round(estimated_bytes / (1024 * 1024), 2)
+        max_size_mb = 500.0
+        exceeds_limit = estimated_mb > max_size_mb
+
+        return {
+            "name": name,
+            "bbox": [min_lng, min_lat, max_lng, max_lat],
+            "min_zoom": min_zoom,
+            "max_zoom": max_zoom,
+            "style_id": style_id,
+            "total_tile_count": total_tiles,
+            "zoom_breakdown": zoom_breakdown,
+            "estimated_size_mb": estimated_mb,
+            "max_pack_size_mb": max_size_mb,
+            "exceeds_limit": exceeds_limit,
+            "style_url": f"{clean_base}/styles/{style_id}.json",
+            "tile_url_template": f"{clean_base}/{{z}}/{{x}}/{{y}}.pbf",
+            "glyphs_url_template": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
+            "tile_list": tile_list
+            if (include_tile_list and total_tiles <= 2500)
+            else None,
         }
 
 

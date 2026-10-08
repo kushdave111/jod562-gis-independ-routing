@@ -139,7 +139,7 @@ class PointOfInterest(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
     place_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     full_address: Mapped[str | None] = mapped_column(Text, nullable=True)
     contact_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    website: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    website: Mapped[str | None] = mapped_column(Text, nullable=True)
     category_group: Mapped[str | None] = mapped_column(String(100), nullable=True)
     geom: Mapped[WKBElement] = mapped_column(
         Geometry("POINT", srid=4326, spatial_index=False), nullable=False
@@ -176,7 +176,7 @@ class PoiBuilding(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
     place_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     full_address: Mapped[str | None] = mapped_column(Text, nullable=True)
     contact_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    website: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    website: Mapped[str | None] = mapped_column(Text, nullable=True)
     geom: Mapped[WKBElement] = mapped_column(
         Geometry("POINT", srid=4326, spatial_index=False), nullable=False
     )

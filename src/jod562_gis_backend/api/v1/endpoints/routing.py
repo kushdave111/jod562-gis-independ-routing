@@ -1,21 +1,32 @@
+import asyncio
+import json
+import logging
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, Request
+from fastapi import (
+    APIRouter,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
+from fastapi.responses import StreamingResponse
 
+from jod562_gis_backend.api.deps import RedisDep
 from jod562_gis_backend.auth.dependencies import CurrentPrincipal
-from jod562_gis_backend.core.exceptions import NotFoundError
 from jod562_gis_backend.core.responses import success_response
-from jod562_gis_backend.schemas.common import Coordinate
 from jod562_gis_backend.schemas.fleet import RouteOptimizeRequest
 from jod562_gis_backend.schemas.routing import (
     DistanceMatrixRequest,
     IsochroneRequest,
-    NearestRoadRequest,
     RouteDirectionsRequest,
     TraceMatchRequest,
 )
 from jod562_gis_backend.services.fleet.optimizer import RouteOptimizerService
 from jod562_gis_backend.services.routing import RoutingServiceDep
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -24,8 +35,7 @@ def _serialize(data: Any) -> Any:
     return data.model_dump() if hasattr(data, "model_dump") else data
 
 
-@router.post("", summary="Calculate route directions")
-@router.post("/directions", summary="Calculate route directions (alias)")
+@router.post("/directions", summary="Calculate route directions")
 async def calculate_route_directions(
     request: Request,
     body: RouteDirectionsRequest,
@@ -84,29 +94,6 @@ async def match_gps_trace(
     return success_response(_serialize(response), request_id=request_id).model_dump()
 
 
-@router.get("/nearest-road")
-async def snap_nearest_road(
-    request: Request,
-    service: RoutingServiceDep,
-    principal: CurrentPrincipal,
-    lat: Annotated[float, Query(ge=-90.0, le=90.0, description="Latitude")],
-    lng: Annotated[float, Query(ge=-180.0, le=180.0, description="Longitude")],
-    radius: Annotated[
-        float, Query(ge=1.0, le=1000.0, description="Search radius in meters")
-    ] = 100.0,
-) -> dict:
-    """Snap a GPS coordinate to the closest PostGIS road network edge within search radius."""
-    req_dto = NearestRoadRequest(
-        coordinate=Coordinate(lat=lat, lng=lng), radius_meters=radius
-    )
-    response = await service.find_nearest_road(req_dto)
-    if not response:
-        raise NotFoundError(f"No road segment found within {radius}m of ({lat}, {lng})")
-
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(_serialize(response), request_id=request_id).model_dump()
-
-
 @router.post("/optimize", summary="Multi-Stop Route Optimizer (CVRP/VRPTW)")
 async def optimize_multi_stop_route(
     request: Request,
@@ -118,6 +105,276 @@ async def optimize_multi_stop_route(
     result = await service.optimize(body)
     request_id = getattr(request.state, "request_id", None)
     return success_response(_serialize(result), request_id=request_id).model_dump()
+
+
+# ==============================================================================
+# Real-Time Consumer Turn-by-Turn Navigation Stream & Telemetry
+# ==============================================================================
+
+
+@router.get(
+    "/navigation/{session_id}/live",
+    summary="Get live navigation session state",
+)
+async def get_navigation_session_live(
+    request: Request,
+    session_id: str,
+    redis: RedisDep,
+) -> dict:
+    """Retrieve the latest real-time GPS telemetry and navigation state for a session."""
+    key = f"route:nav:{session_id}:state"
+    raw_data = await redis.get(key)
+    if not raw_data:
+        data = {
+            "session_id": session_id,
+            "status": "idle",
+            "message": "No active telemetry recorded for this session yet",
+        }
+    else:
+        text_data = (
+            raw_data.decode("utf-8") if isinstance(raw_data, bytes) else str(raw_data)
+        )
+        try:
+            data = json.loads(text_data)
+        except Exception:  # noqa: BLE001
+            data = {"session_id": session_id, "raw": text_data}
+
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(data, request_id=request_id).model_dump()
+
+
+@router.post(
+    "/navigation/{session_id}/alert",
+    summary="Push live traffic or hazard alert to navigation session",
+)
+async def push_navigation_alert(
+    request: Request,
+    session_id: str,
+    body: dict[str, Any],
+    redis: RedisDep,
+) -> dict:
+    """Broadcast an upstream/traffic/hazard alert into the navigation session WebSocket."""
+    alert_payload = {
+        "type": "alert",
+        "session_id": session_id,
+        "category": body.get("category", "traffic"),
+        "title": body.get("title", "Traffic Update"),
+        "message": body.get("message", "Conditions ahead updated"),
+        "severity": body.get("severity", "info"),
+        "timestamp": body.get("timestamp"),
+    }
+    channel = f"route:nav:{session_id}"
+    await redis.publish(channel, json.dumps(alert_payload))
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        {"status": "published", "alert": alert_payload}, request_id=request_id
+    ).model_dump()
+
+
+@router.get(
+    "/navigation/{session_id}/stream",
+    summary="Real-time Server-Sent Events (SSE) stream for navigation updates",
+)
+async def stream_navigation_events(
+    request: Request,
+    session_id: str,
+    redis: RedisDep,
+    limit: Annotated[
+        int | None,
+        Query(
+            description="Optional maximum number of events to stream before closing",
+            ge=1,
+        ),
+    ] = None,
+) -> StreamingResponse:
+    """Server-Sent Events (SSE) HTTP stream for real-time telemetry and hazard alerts.
+
+    Clients connect using standard browser EventSource:
+    const es = new EventSource('/v1/route/navigation/{session_id}/stream');
+    es.addEventListener('telemetry', (e) => ...);
+    es.addEventListener('alert', (e) => ...);
+    """
+    channel = f"route:nav:{session_id}"
+    pubsub = redis.pubsub()
+    await pubsub.subscribe(channel)
+
+    async def event_generator():
+        yielded_count = 0
+        try:
+            # 1. Yield initial cached position if available
+            cached = await redis.get(f"route:nav:{session_id}:state")
+            if cached:
+                cached_text = (
+                    cached.decode("utf-8") if isinstance(cached, bytes) else str(cached)
+                )
+                yield f"event: telemetry\ndata: {cached_text}\n\n"
+                yielded_count += 1
+                if limit is not None and yielded_count >= limit:
+                    return
+
+            # 2. Stream live events from Redis channel
+            while True:
+                if await request.is_disconnected():
+                    break
+                msg = await pubsub.get_message(
+                    ignore_subscribe_messages=True, timeout=1.0
+                )
+                if msg and msg.get("type") == "message":
+                    raw = msg.get("data")
+                    data_text = (
+                        raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+                    )
+                    try:
+                        parsed = json.loads(data_text)
+                        event_name = parsed.get("type", "message")
+                    except Exception:  # noqa: BLE001
+                        event_name = "message"
+                    yield f"event: {event_name}\ndata: {data_text}\n\n"
+                    yielded_count += 1
+                    if limit is not None and yielded_count >= limit:
+                        break
+                else:
+                    # Keep-alive heartbeat ping
+                    yield ": ping\n\n"
+                await asyncio.sleep(0.05)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("SSE stream error for session %s: %s", session_id, exc)
+        finally:
+            await pubsub.unsubscribe(channel)
+            await pubsub.close()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.websocket("/ws/navigation/{session_id}")
+async def websocket_navigation(
+    websocket: WebSocket,
+    session_id: str,
+    redis: RedisDep,
+    share: Annotated[
+        bool,
+        Query(
+            description="Set to true only if connecting via a 'Share Trip Progress' link to watch the live trip"
+        ),
+    ] = False,
+    role: Annotated[
+        str | None,
+        Query(description="Optional alias ('navigator', 'driver', or 'viewer')"),
+    ] = None,
+):
+    """Bidirectional real-time WebSocket for Google Maps-style turn-by-turn navigation.
+
+    - Normal User (Default, no params): Streams live GPS coordinates & receives traffic/hazard alerts.
+    - Shared Trip Viewer (?share=true): Companion/contact watching live trip progress in real-time.
+    """
+    is_viewer = share or (role in ("viewer", "watch"))
+    await websocket.accept()
+    pubsub = redis.pubsub()
+    channel = f"route:nav:{session_id}"
+    await pubsub.subscribe(channel)
+
+    logger.info(
+        "WS navigation connected: session=%s, is_viewer=%s", session_id, is_viewer
+    )
+
+    # If shared trip viewer connects, immediately send last cached location state
+    if is_viewer:
+        cached = await redis.get(f"route:nav:{session_id}:state")
+        if cached:
+            text_payload = (
+                cached.decode("utf-8") if isinstance(cached, bytes) else str(cached)
+            )
+            await websocket.send_text(text_payload)
+
+    stop_event = asyncio.Event()
+
+    async def receive_from_redis():
+        """Listen to Redis channel and forward relevant alerts/locations to client."""
+        try:
+            while not stop_event.is_set():
+                msg = await pubsub.get_message(
+                    ignore_subscribe_messages=True, timeout=0.5
+                )
+                if msg and msg.get("type") == "message":
+                    raw = msg.get("data")
+                    text_data = (
+                        raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+                    )
+                    # For shared viewers, forward user movement; for navigating user, forward alerts and reroutes
+                    if is_viewer:
+                        await websocket.send_text(text_data)
+                    else:
+                        try:
+                            parsed = json.loads(text_data)
+                            if parsed.get("type") in (
+                                "alert",
+                                "reroute",
+                                "hazard",
+                                "traffic",
+                            ):
+                                await websocket.send_text(text_data)
+                        except Exception:  # noqa: BLE001
+                            pass
+                await asyncio.sleep(0.01)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug(
+                "Redis receive loop stopped for session %s: %s", session_id, exc
+            )
+
+    async def receive_from_client():
+        """Read incoming GPS telemetry from navigating user and broadcast via Redis."""
+        try:
+            while not stop_event.is_set():
+                data_text = await websocket.receive_text()
+                try:
+                    payload = json.loads(data_text)
+                except Exception:  # noqa: BLE001
+                    continue
+
+                msg_type = payload.get("type", "telemetry")
+                if msg_type == "ping":
+                    await websocket.send_text(json.dumps({"type": "pong"}))
+                    continue
+
+                if msg_type in ("telemetry", "location", "reroute_event"):
+                    payload["session_id"] = session_id
+                    # Cache in Redis with 1-hour expiration
+                    await redis.setex(
+                        f"route:nav:{session_id}:state",
+                        3600,
+                        json.dumps(payload),
+                    )
+                    # Broadcast to viewers / listeners on channel
+                    await redis.publish(channel, json.dumps(payload))
+        except WebSocketDisconnect:
+            logger.info("WS client disconnected: session=%s", session_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Client receive loop error session %s: %s", session_id, exc)
+        finally:
+            stop_event.set()
+
+    task_redis = asyncio.create_task(receive_from_redis())
+    task_client = asyncio.create_task(receive_from_client())
+
+    try:
+        await stop_event.wait()
+    finally:
+        task_redis.cancel()
+        task_client.cancel()
+        await pubsub.unsubscribe(channel)
+        await pubsub.close()
+        try:
+            await websocket.close(code=status.WS_1000_NORMAL_CLOSURE)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 __all__ = ["router"]

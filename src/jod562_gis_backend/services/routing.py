@@ -1,7 +1,7 @@
 import hashlib
 import json
 import logging
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends
 from redis.asyncio import Redis
@@ -19,6 +19,7 @@ from jod562_gis_backend.core.exceptions import UpstreamServiceError
 from jod562_gis_backend.repositories.road_networks import RoadNetworkRepository
 from jod562_gis_backend.schemas.common import Coordinate
 from jod562_gis_backend.schemas.routing import (
+    CostOverlaySummary,
     DistanceMatrixRequest,
     DistanceMatrixResponse,
     EnginePreference,
@@ -31,6 +32,7 @@ from jod562_gis_backend.schemas.routing import (
     MatrixElement,
     NearestRoadRequest,
     NearestRoadResponse,
+    RouteAlternative,
     RouteDirectionsRequest,
     RouteDirectionsResponse,
     RouteLeg,
@@ -62,7 +64,6 @@ class RoutingService(BaseGISService):
         self.road_repo = RoadNetworkRepository(db)
         self.valhalla = valhalla_client or ValhallaClient()
         self.osrm = osrm_client or OSRMClient()
-        self.cost_engine = CostOverlayEngine
 
     def classify_engine(
         self,
@@ -72,23 +73,13 @@ class RoutingService(BaseGISService):
         engine_override: EnginePreference = EnginePreference.AUTO,
     ) -> str:
         """Intelligently determine which engine to dispatch to based on the decision matrix."""
-        if engine_override == EnginePreference.VALHALLA:
-            return "valhalla"
         if engine_override == EnginePreference.OSRM:
             return "osrm"
-
-        profile_str = str(profile).lower()
-
-        # Valhalla: Commercial Truck, Motorcycle, Bus, Bicycle, Pedestrian, or 3D HUD Lane Guidance
-        if (
-            profile_str in ("truck", "motorcycle", "bus", "bicycle", "pedestrian")
-            or need_lane_guidance
-            or has_truck_attributes
-        ):
+        if engine_override == EnginePreference.VALHALLA:
             return "valhalla"
 
-        # OSRM: Consumer Car default (sub-50ms throughput)
-        return "osrm"
+        # Valhalla is the default routing engine for car and all multi-modal vehicle profiles
+        return "valhalla"
 
     async def calculate_directions(
         self,
@@ -201,6 +192,167 @@ class RoutingService(BaseGISService):
                     engine_label="osrm_fallback",
                 )
 
+    def _parse_valhalla_trip_data(
+        self,
+        trip: dict[str, Any],
+        coordinates: list[Coordinate],
+        request: RouteDirectionsRequest,
+        leg_type: str = "public_network",
+        is_alternative: bool = False,
+    ) -> tuple[
+        str,
+        float,
+        float,
+        str,
+        dict[str, Any],
+        list[RouteLeg],
+        CostOverlaySummary | None,
+    ]:
+        """Parse raw Valhalla trip dictionary into standard routing geometry, legs, and metrics."""
+        summary_obj = trip.get("summary", {})
+        total_dist_m = (
+            float(summary_obj.get("length", 0.0)) * 1000.0
+        )  # Valhalla length is in km
+        total_dur_s = float(summary_obj.get("time", 0.0))
+
+        valhalla_legs = trip.get("legs", [])
+        combined_coords: list[list[float]] = []
+        parsed_legs: list[RouteLeg] = []
+
+        toll_dist_m, toll_booths = CostOverlayEngine.extract_toll_metrics_from_valhalla(
+            trip
+        )
+
+        for leg_idx, leg_data in enumerate(valhalla_legs):
+            leg_shape = leg_data.get("shape", "")
+            leg_coords = decode_polyline6(leg_shape) if leg_shape else []
+            combined_coords.extend(leg_coords)
+
+            leg_steps: list[RouteStep] = []
+            for m in leg_data.get("maneuvers", []):
+                lanes_list: list[LaneGuidance] = []
+                for lane in m.get("lanes", []):
+                    lanes_list.append(
+                        LaneGuidance(
+                            indications=lane.get("indications", []),
+                            valid=lane.get("valid", True),
+                            active=lane.get("active", False),
+                        )
+                    )
+
+                begin_idx = m.get("begin_shape_index")
+                if (
+                    begin_idx is not None
+                    and isinstance(begin_idx, int)
+                    and 0 <= begin_idx < len(leg_coords)
+                ):
+                    # leg_coords is in GeoJSON format: [lon, lat]
+                    m_lng, m_lat = leg_coords[begin_idx]
+                    step_coord = Coordinate(lat=m_lat, lng=m_lng)
+                elif "lat" in m and "lon" in m:
+                    step_coord = Coordinate(
+                        lat=float(m["lat"]),
+                        lng=float(m["lon"]),
+                    )
+                else:
+                    default_c = (
+                        coordinates[leg_idx]
+                        if leg_idx < len(coordinates)
+                        else coordinates[0]
+                    )
+                    step_coord = default_c
+                maneuver = Maneuver(
+                    type=str(m.get("type", "turn")),
+                    modifier=m.get("verbal_transition_alert"),
+                    location=step_coord,
+                    bearing_after=m.get("bearing_after"),
+                    bearing_before=m.get("bearing_before"),
+                )
+                leg_steps.append(
+                    RouteStep(
+                        instruction=m.get("instruction", ""),
+                        distance_meters=float(m.get("length", 0.0)) * 1000.0,
+                        duration_seconds=float(m.get("time", 0.0)),
+                        maneuver=maneuver,
+                        name=m.get("street_names", [None])[0]
+                        if m.get("street_names")
+                        else None,
+                        lanes=lanes_list,
+                    )
+                )
+
+            start_c = (
+                coordinates[leg_idx] if leg_idx < len(coordinates) else coordinates[0]
+            )
+            end_c = (
+                coordinates[leg_idx + 1]
+                if (leg_idx + 1) < len(coordinates)
+                else coordinates[-1]
+            )
+            parsed_legs.append(
+                RouteLeg(
+                    distance_meters=float(
+                        leg_data.get("summary", {}).get("length", 0.0)
+                    )
+                    * 1000.0,
+                    duration_seconds=float(
+                        leg_data.get("summary", {}).get("time", 0.0)
+                    ),
+                    start_location=start_c,
+                    end_location=end_c,
+                    leg_type=leg_type,
+                    steps=leg_steps,
+                )
+            )
+
+        if not combined_coords and coordinates:
+            combined_coords = [[c.lng, c.lat] for c in coordinates]
+
+        overview_polyline = encode_polyline6(combined_coords)
+        geojson_geom = {
+            "type": "LineString",
+            "coordinates": combined_coords,
+        }
+
+        gvw_class = (
+            request.truck_attributes.gvw_class if request.truck_attributes else None
+        )
+        cost_overlay = CostOverlayEngine.calculate_overlays(
+            distance_meters=total_dist_m,
+            profile=request.profile,
+            fuel_type=request.fuel_type,
+            fuel_economy_kml=request.fuel_economy_kml,
+            fuel_price_inr=request.fuel_price_inr,
+            gvw_class=str(gvw_class) if gvw_class else None,
+            toll_distance_meters=toll_dist_m,
+            toll_booths_count=toll_booths,
+            avoid_tolls=request.avoid_tolls,
+        )
+
+        road_name = (
+            parsed_legs[0].steps[0].name
+            if parsed_legs and parsed_legs[0].steps
+            else None
+        )
+        if is_alternative:
+            summary_text = (
+                f"Alternative route via {road_name}"
+                if road_name
+                else "Alternative route"
+            )
+        else:
+            summary_text = f"Route via {road_name}" if road_name else "Standard route"
+
+        return (
+            summary_text,
+            total_dist_m,
+            total_dur_s,
+            overview_polyline,
+            geojson_geom,
+            parsed_legs,
+            cost_overlay,
+        )
+
     async def _route_with_valhalla(
         self,
         coordinates: list[Coordinate],
@@ -231,6 +383,7 @@ class RoutingService(BaseGISService):
             except (ValueError, TypeError, OSError) as exc:
                 logger.warning("Could not query PostGIS truck restrictions: %s", exc)
 
+        alternates_count = request.max_alternatives if request.alternatives else 0
         data = await self.valhalla.route(
             locations=coordinates,
             profile=request.profile,
@@ -239,113 +392,61 @@ class RoutingService(BaseGISService):
             avoid_tolls=request.avoid_tolls,
             avoid_highways=request.avoid_highways,
             exclude_polygons=exclude_polygons or None,
+            alternates=alternates_count,
         )
 
         trip = data.get("trip", {})
-        summary_obj = trip.get("summary", {})
-        total_dist_m = (
-            float(summary_obj.get("length", 0.0)) * 1000.0
-        )  # Valhalla is in km
-        total_dur_s = float(summary_obj.get("time", 0.0))
-
-        # Extract polyline and decode into GeoJSON LineString
-        valhalla_legs = trip.get("legs", [])
-        combined_coords: list[list[float]] = []
-        parsed_legs: list[RouteLeg] = []
-
-        toll_dist_m, toll_booths = self.cost_engine.extract_toll_metrics_from_valhalla(
-            trip
+        (
+            summary_text,
+            total_dist_m,
+            total_dur_s,
+            overview_polyline,
+            geojson_geom,
+            parsed_legs,
+            cost_overlay,
+        ) = self._parse_valhalla_trip_data(
+            trip, coordinates, request, leg_type=leg_type, is_alternative=False
         )
 
-        for leg_data in valhalla_legs:
-            leg_shape = leg_data.get("shape", "")
-            leg_coords = decode_polyline6(leg_shape) if leg_shape else []
-            combined_coords.extend(leg_coords)
-
-            leg_steps: list[RouteStep] = []
-            for m in leg_data.get("maneuvers", []):
-                lanes_list: list[LaneGuidance] = []
-                for lane in m.get("lanes", []):
-                    lanes_list.append(
-                        LaneGuidance(
-                            indications=lane.get("indications", []),
-                            valid=lane.get("valid", True),
-                            active=lane.get("active", False),
-                        )
-                    )
-
-                step_coord = Coordinate(
-                    lat=float(m.get("lat", coordinates[0].lat)),
-                    lng=float(m.get("lon", coordinates[0].lng)),
+        # Parse alternatives if requested
+        alternatives_list: list[RouteAlternative] = []
+        if request.alternatives:
+            raw_alternates = data.get("alternates", [])
+            for alt_item in raw_alternates[: request.max_alternatives]:
+                alt_trip = (
+                    alt_item.get("trip", alt_item)
+                    if isinstance(alt_item, dict)
+                    else alt_item
                 )
-                maneuver = Maneuver(
-                    type=str(m.get("type", "turn")),
-                    modifier=m.get("verbal_transition_alert"),
-                    location=step_coord,
-                    bearing_after=m.get("bearing_after"),
-                    bearing_before=m.get("bearing_before"),
-                )
-                leg_steps.append(
-                    RouteStep(
-                        instruction=m.get("instruction", ""),
-                        distance_meters=float(m.get("length", 0.0)) * 1000.0,
-                        duration_seconds=float(m.get("time", 0.0)),
-                        maneuver=maneuver,
-                        name=m.get("street_names", [None])[0]
-                        if m.get("street_names")
-                        else None,
-                        lanes=lanes_list,
-                    )
-                )
-
-            start_c = coordinates[0]
-            end_c = coordinates[-1]
-            parsed_legs.append(
-                RouteLeg(
-                    distance_meters=float(
-                        leg_data.get("summary", {}).get("length", 0.0)
-                    )
-                    * 1000.0,
-                    duration_seconds=float(
-                        leg_data.get("summary", {}).get("time", 0.0)
-                    ),
-                    start_location=start_c,
-                    end_location=end_c,
+                (
+                    alt_summary,
+                    alt_dist_m,
+                    alt_dur_s,
+                    alt_polyline,
+                    alt_geojson,
+                    alt_legs,
+                    alt_cost,
+                ) = self._parse_valhalla_trip_data(
+                    alt_trip,
+                    coordinates,
+                    request,
                     leg_type=leg_type,
-                    steps=leg_steps,
+                    is_alternative=True,
                 )
-            )
-
-        if not combined_coords and coordinates:
-            combined_coords = [[c.lng, c.lat] for c in coordinates]
-
-        overview_polyline = encode_polyline6(combined_coords)
-        geojson_geom = {
-            "type": "LineString",
-            "coordinates": combined_coords,
-        }
-
-        # Calculate Indian fuel and FASTag toll cost overlays
-        gvw_class = (
-            request.truck_attributes.gvw_class if request.truck_attributes else None
-        )
-        cost_overlay = self.cost_engine.calculate_overlays(
-            distance_meters=total_dist_m,
-            profile=request.profile,
-            fuel_type=request.fuel_type,
-            fuel_economy_kml=request.fuel_economy_kml,
-            fuel_price_inr=request.fuel_price_inr,
-            gvw_class=str(gvw_class) if gvw_class else None,
-            toll_distance_meters=toll_dist_m,
-            toll_booths_count=toll_booths,
-            avoid_tolls=request.avoid_tolls,
-        )
-
-        summary_text = (
-            f"Route via {parsed_legs[0].steps[0].name or 'road network'}"
-            if parsed_legs and parsed_legs[0].steps
-            else "Standard route"
-        )
+                alternatives_list.append(
+                    RouteAlternative(
+                        summary=alt_summary,
+                        total_distance_meters=round(alt_dist_m, 1),
+                        total_duration_seconds=round(alt_dur_s, 1),
+                        delta_distance_meters=round(alt_dist_m - total_dist_m, 1),
+                        delta_duration_seconds=round(alt_dur_s - total_dur_s, 1),
+                        overview_polyline=alt_polyline,
+                        geojson=alt_geojson,
+                        legs=alt_legs,
+                        cost_overlay=alt_cost,
+                        engine_used=engine_label,
+                    )
+                )
 
         return RouteDirectionsResponse(
             summary=summary_text,
@@ -357,31 +458,26 @@ class RoutingService(BaseGISService):
             cost_overlay=cost_overlay,
             engine_used=engine_label,
             pudo_routing_applied=False,
+            alternatives=alternatives_list,
         )
 
-    async def _route_with_osrm(
+    def _parse_osrm_route_data(
         self,
+        route_data: dict[str, Any],
         coordinates: list[Coordinate],
         request: RouteDirectionsRequest,
         leg_type: str = "public_network",
-        engine_label: str = "osrm",
-    ) -> RouteDirectionsResponse:
-        """Route calculation and response formatting via OSRM."""
-        data = await self.osrm.route(
-            coordinates=coordinates,
-            profile=request.profile,
-            steps=True,
-            geometries="geojson",
-            overview="full",
-        )
-
-        routes = data.get("routes", [])
-        if not routes:
-            raise UpstreamServiceError(
-                "OSRM returned no route paths for the requested coordinates."
-            )
-
-        route_data = routes[0]
+        is_alternative: bool = False,
+    ) -> tuple[
+        str,
+        float,
+        float,
+        str,
+        dict[str, Any],
+        list[RouteLeg],
+        CostOverlaySummary | None,
+    ]:
+        """Parse raw OSRM route dictionary into standard routing geometry, legs, and metrics."""
         total_dist_m = float(route_data.get("distance", 0.0))
         total_dur_s = float(route_data.get("duration", 0.0))
         geojson_geom = route_data.get("geometry", {})
@@ -391,12 +487,12 @@ class RoutingService(BaseGISService):
             coords_list = [[c.lng, c.lat] for c in coordinates]
 
         overview_polyline = encode_polyline6(coords_list)
-        toll_dist_m, toll_booths = self.cost_engine.extract_toll_metrics_from_osrm(
+        toll_dist_m, toll_booths = CostOverlayEngine.extract_toll_metrics_from_osrm(
             route_data
         )
 
         parsed_legs: list[RouteLeg] = []
-        for leg_obj in route_data.get("legs", []):
+        for leg_idx, leg_obj in enumerate(route_data.get("legs", [])):
             leg_steps: list[RouteStep] = []
             for s in leg_obj.get("steps", []):
                 man_obj = s.get("maneuver", {})
@@ -420,8 +516,14 @@ class RoutingService(BaseGISService):
                     )
                 )
 
-            start_c = coordinates[0]
-            end_c = coordinates[-1]
+            start_c = (
+                coordinates[leg_idx] if leg_idx < len(coordinates) else coordinates[0]
+            )
+            end_c = (
+                coordinates[leg_idx + 1]
+                if (leg_idx + 1) < len(coordinates)
+                else coordinates[-1]
+            )
             parsed_legs.append(
                 RouteLeg(
                     distance_meters=float(leg_obj.get("distance", 0.0)),
@@ -433,7 +535,7 @@ class RoutingService(BaseGISService):
                 )
             )
 
-        cost_overlay = self.cost_engine.calculate_overlays(
+        cost_overlay = CostOverlayEngine.calculate_overlays(
             distance_meters=total_dist_m,
             profile=request.profile,
             fuel_type=request.fuel_type,
@@ -445,9 +547,89 @@ class RoutingService(BaseGISService):
         )
 
         summary_name = route_data.get("legs", [{}])[0].get("summary", "road network")
-        summary_text = (
-            f"Fastest route via {summary_name}" if summary_name else "Fastest route"
+        prefix = "Alternative route via" if is_alternative else "Fastest route via"
+        default_summary = "Alternative route" if is_alternative else "Fastest route"
+        summary_text = f"{prefix} {summary_name}" if summary_name else default_summary
+
+        return (
+            summary_text,
+            total_dist_m,
+            total_dur_s,
+            overview_polyline,
+            geojson_geom,
+            parsed_legs,
+            cost_overlay,
         )
+
+    async def _route_with_osrm(
+        self,
+        coordinates: list[Coordinate],
+        request: RouteDirectionsRequest,
+        leg_type: str = "public_network",
+        engine_label: str = "osrm",
+    ) -> RouteDirectionsResponse:
+        """Route calculation and response formatting via OSRM."""
+        osrm_alternatives = request.max_alternatives if request.alternatives else False
+        data = await self.osrm.route(
+            coordinates=coordinates,
+            profile=request.profile,
+            alternatives=osrm_alternatives,
+            steps=True,
+            geometries="geojson",
+            overview="full",
+        )
+
+        routes = data.get("routes", [])
+        if not routes:
+            raise UpstreamServiceError(
+                "OSRM returned no route paths for the requested coordinates."
+            )
+
+        (
+            summary_text,
+            total_dist_m,
+            total_dur_s,
+            overview_polyline,
+            geojson_geom,
+            parsed_legs,
+            cost_overlay,
+        ) = self._parse_osrm_route_data(
+            routes[0], coordinates, request, leg_type=leg_type, is_alternative=False
+        )
+
+        # Parse alternatives if requested
+        alternatives_list: list[RouteAlternative] = []
+        if request.alternatives and len(routes) > 1:
+            for alt_route in routes[1 : 1 + request.max_alternatives]:
+                (
+                    alt_summary,
+                    alt_dist_m,
+                    alt_dur_s,
+                    alt_polyline,
+                    alt_geojson,
+                    alt_legs,
+                    alt_cost,
+                ) = self._parse_osrm_route_data(
+                    alt_route,
+                    coordinates,
+                    request,
+                    leg_type=leg_type,
+                    is_alternative=True,
+                )
+                alternatives_list.append(
+                    RouteAlternative(
+                        summary=alt_summary,
+                        total_distance_meters=round(alt_dist_m, 1),
+                        total_duration_seconds=round(alt_dur_s, 1),
+                        delta_distance_meters=round(alt_dist_m - total_dist_m, 1),
+                        delta_duration_seconds=round(alt_dur_s - total_dur_s, 1),
+                        overview_polyline=alt_polyline,
+                        geojson=alt_geojson,
+                        legs=alt_legs,
+                        cost_overlay=alt_cost,
+                        engine_used=engine_label,
+                    )
+                )
 
         return RouteDirectionsResponse(
             summary=summary_text,
@@ -459,6 +641,7 @@ class RoutingService(BaseGISService):
             cost_overlay=cost_overlay,
             engine_used=engine_label,
             pudo_routing_applied=False,
+            alternatives=alternatives_list,
         )
 
     async def _handle_dual_coordinate_pudo(
@@ -474,7 +657,7 @@ class RoutingService(BaseGISService):
         assert request.pudo_destination is not None
         pudo = request.pudo_destination
 
-        # 1. Route Leg 1: Origin -> Curb Gate
+        # 1. Route Leg 1: Origin -> Curb Gate (with alternatives if requested)
         leg1_response = await self._calculate_route_segment(
             origin=request.origin,
             destination=pudo.curb_entry_point,
@@ -484,11 +667,11 @@ class RoutingService(BaseGISService):
         )
 
         # 2. Route Leg 2: Curb Gate -> Destination Door (Campus internal dock)
-        # Internal campus leg uses pedestrian/bicycle or light vehicle mode if truck, or car mode
         door_request = request.model_copy(deep=True)
         door_request.origin = pudo.curb_entry_point
         door_request.destination = pudo.destination_door_point
         door_request.waypoints = []
+        door_request.alternatives = False
 
         leg2_response = await self._calculate_route_segment(
             origin=pudo.curb_entry_point,
@@ -513,7 +696,7 @@ class RoutingService(BaseGISService):
         all_legs = leg1_response.legs + leg2_response.legs
 
         # Recalculate cost overlay across total combined distance
-        cost_overlay = self.cost_engine.calculate_overlays(
+        cost_overlay = CostOverlayEngine.calculate_overlays(
             distance_meters=combined_distance,
             profile=request.profile,
             fuel_type=request.fuel_type,
@@ -535,6 +718,58 @@ class RoutingService(BaseGISService):
             avoid_tolls=request.avoid_tolls,
         )
 
+        # 4. Composite Alternatives: stitch each Leg 1 alternative with Leg 2
+        composite_alternatives: list[RouteAlternative] = []
+        if request.alternatives and leg1_response.alternatives:
+            for alt1 in leg1_response.alternatives[: request.max_alternatives]:
+                alt_coords = alt1.geojson.get(
+                    "coordinates", []
+                ) + leg2_response.geojson.get("coordinates", [])
+                alt_dist = (
+                    alt1.total_distance_meters + leg2_response.total_distance_meters
+                )
+                alt_dur = (
+                    alt1.total_duration_seconds + leg2_response.total_duration_seconds
+                )
+                alt_polyline = encode_polyline6(alt_coords)
+                alt_legs = alt1.legs + leg2_response.legs
+                alt_cost = CostOverlayEngine.calculate_overlays(
+                    distance_meters=alt_dist,
+                    profile=request.profile,
+                    fuel_type=request.fuel_type,
+                    fuel_economy_kml=request.fuel_economy_kml,
+                    fuel_price_inr=request.fuel_price_inr,
+                    gvw_class=str(request.truck_attributes.gvw_class)
+                    if request.truck_attributes and request.truck_attributes.gvw_class
+                    else None,
+                    toll_distance_meters=(
+                        alt1.cost_overlay.toll_distance_meters
+                        if alt1.cost_overlay
+                        else 0.0
+                    ),
+                    toll_booths_count=(
+                        alt1.cost_overlay.toll_booths_count if alt1.cost_overlay else 0
+                    ),
+                    avoid_tolls=request.avoid_tolls,
+                )
+                composite_alternatives.append(
+                    RouteAlternative(
+                        summary=f"Dual-PUDO alternative via {alt1.summary}",
+                        total_distance_meters=round(alt_dist, 1),
+                        total_duration_seconds=round(alt_dur, 1),
+                        delta_distance_meters=round(alt_dist - combined_distance, 1),
+                        delta_duration_seconds=round(alt_dur - combined_duration, 1),
+                        overview_polyline=alt_polyline,
+                        geojson={
+                            "type": "LineString",
+                            "coordinates": alt_coords,
+                        },
+                        legs=alt_legs,
+                        cost_overlay=alt_cost,
+                        engine_used=f"{alt1.engine_used}+{leg2_response.engine_used}",
+                    )
+                )
+
         composite_response = RouteDirectionsResponse(
             summary=f"Dual-PUDO route to gate ({pudo.curb_entry_point.lat:.4f}, {pudo.curb_entry_point.lng:.4f}) and dock",
             total_distance_meters=round(combined_distance, 1),
@@ -548,6 +783,7 @@ class RoutingService(BaseGISService):
             cost_overlay=cost_overlay,
             engine_used=f"{leg1_response.engine_used}+{leg2_response.engine_used}",
             pudo_routing_applied=True,
+            alternatives=composite_alternatives,
         )
 
         # Cache composite response
@@ -578,13 +814,8 @@ class RoutingService(BaseGISService):
             except (json.JSONDecodeError, ValueError, TypeError) as exc:
                 logger.warning("Failed to deserialize cached matrix: %s", exc)
 
-        # Prefer OSRM for high-throughput table API, Valhalla for truck or explicit override
-        if request.engine_override == EnginePreference.VALHALLA or (
-            request.profile == VehicleProfileType.TRUCK
-            and request.engine_override != EnginePreference.OSRM
-        ):
-            response = await self._matrix_with_valhalla(request)
-        else:
+        # Dispatch to OSRM if explicitly requested via engine_override
+        if request.engine_override == EnginePreference.OSRM:
             try:
                 response = await self._matrix_with_osrm(request)
             except UpstreamServiceError as exc:
@@ -593,6 +824,26 @@ class RoutingService(BaseGISService):
                 )
                 response = await self._matrix_with_valhalla(
                     request, engine_label="valhalla_fallback"
+                )
+        else:
+            # Default to Valhalla matrix for car and all profiles
+            try:
+                response = await self._matrix_with_valhalla(request)
+            except UpstreamServiceError as exc:
+                if request.profile == VehicleProfileType.TRUCK:
+                    logger.error(
+                        "Valhalla truck matrix failed. Refusing OSRM fallback for commercial trucks."
+                    )
+                    raise UpstreamServiceError(
+                        "Valhalla truck matrix unavailable and fallback to OSRM is prohibited for heavy commercial vehicles."
+                    ) from exc
+
+                logger.warning(
+                    "Valhalla matrix failed (%s). Triggering fallback to OSRM table.",
+                    exc,
+                )
+                response = await self._matrix_with_osrm(
+                    request, engine_label="osrm_fallback"
                 )
 
         # Cache matrix (TTL 600s)

@@ -140,6 +140,39 @@ class AutocompleteResponse(BaseModel):
     suggestions: list[GeocodeCandidate]
 
 
+class PlaceSearchTextRequest(BaseModel):
+    """Request payload for structured text search across places."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    text_query: str = Field(..., min_length=1, description="Query text to search for")
+    location_bias: Coordinate | None = Field(
+        None, description="Center coordinate for proximity bias"
+    )
+    radius_meters: float = Field(
+        default=5000.0, ge=0.0, description="Search radius in meters"
+    )
+    category_group: str | None = Field(None, description="Category filter")
+    place_type: str | None = Field(None, description="Specific place type")
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+
+
+class PlaceSearchNearbyRequest(BaseModel):
+    """Request payload for structured nearby radial search across places."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    location: Coordinate = Field(..., description="Center coordinate for nearby search")
+    radius_meters: float = Field(
+        default=1000.0, ge=0.0, le=50000.0, description="Radial search radius in meters"
+    )
+    category_group: str | None = Field(None, description="Category filter")
+    place_type: str | None = Field(None, description="Specific place type")
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+
+
 __all__ = [
     "AutocompleteResponse",
     "GeocodeCandidate",
@@ -148,6 +181,8 @@ __all__ = [
     "POIResponse",
     "POISearchRequest",
     "PincodeLookupResponse",
+    "PlaceSearchNearbyRequest",
+    "PlaceSearchTextRequest",
     "ReverseGeocodeRequest",
     "ReverseGeocodeResponse",
 ]

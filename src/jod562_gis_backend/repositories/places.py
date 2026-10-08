@@ -57,16 +57,14 @@ class PlacesRepository(BaseRepository):
         total_count: int = (await self.session.execute(count_stmt)).scalar_one() or 0
 
         # Order by distance if location provided, otherwise by ID
-        if center_geom is not None:
-            distance_expr = func.ST_Distance(
-                cast(PointOfInterest.geom, Geography),
-                cast(center_geom, Geography),
-            )
-            data_stmt = base_stmt.order_by(distance_expr.asc())
-        else:
-            data_stmt = base_stmt.order_by(PointOfInterest.id.asc())
-
-        data_stmt = data_stmt.limit(limit).offset(offset)
+        order = (
+            func.ST_Distance(
+                cast(PointOfInterest.geom, Geography), cast(center_geom, Geography)
+            ).asc()
+            if center_geom is not None
+            else PointOfInterest.id.asc()
+        )
+        data_stmt = base_stmt.order_by(order).limit(limit).offset(offset)
         result = await self.session.execute(data_stmt)
         records = list(result.scalars().all())
 
@@ -147,27 +145,21 @@ class PlacesRepository(BaseRepository):
         )
         place = (await self.session.execute(place_stmt)).scalar_one_or_none()
 
-        address_parts: list[str] = []
-        if poi and poi.place_name:
-            address_parts.append(poi.place_name)
-        if road_name:
-            address_parts.append(road_name)
-        if place and place.text:
-            address_parts.append(place.text)
-        if not address_parts:
-            address_parts.append(f"{location.lat:.4f}, {location.lng:.4f}")
-        address_parts.append("India")
-
-        formatted_address = ", ".join(address_parts)
+        parts = [
+            p for p in (poi and poi.place_name, road_name, place and place.text) if p
+        ]
+        formatted_address = (
+            f"{', '.join(parts) or f'{location.lat:.4f}, {location.lng:.4f}'}, India"
+        )
 
         return ReverseGeocodeResponse(
             location=location,
             street=road_name,
             locality=place.text if place else None,
-            sub_district=poi.sub_district if poi else None,
-            district=poi.district if poi else None,
-            state=poi.state if poi else (place.state_code if place else None),
-            pincode=poi.pincode if poi else None,
+            sub_district=None,
+            district=None,
+            state=place.state_code if place else None,
+            pincode=None,
             country="India",
             formatted_address=formatted_address,
         )
@@ -200,20 +192,18 @@ class PlacesRepository(BaseRepository):
         poi_stmt = poi_stmt.limit(limit)
         pois = list((await self.session.execute(poi_stmt)).scalars().all())
 
-        for p in pois:
-            coords = Coordinate(lat=p.latitude or 0.0, lng=p.longitude or 0.0)
-            addr = p.formatted_address or f"{p.place_name}, {p.district or ''}, India"
-            candidates.append(
-                GeocodeCandidate(
-                    id=f"poi_{p.id}",
-                    name=p.place_name,
-                    formatted_address=addr,
-                    category=p.category_group,
-                    place_type=p.place_type,
-                    location=coords,
-                    confidence_score=0.9,
-                )
+        candidates = [
+            GeocodeCandidate(
+                id=f"poi_{p.id}",
+                name=p.place_name or "",
+                formatted_address=p.full_address or f"{p.place_name or ''}, India",
+                category=p.category_group,
+                place_type=p.place_type,
+                location=Coordinate(lat=p.latitude or 0.0, lng=p.longitude or 0.0),
+                confidence_score=0.9,
             )
+            for p in pois
+        ]
 
         # 2. Search Gazetteer PlaceNames if space remains
         remaining = limit - len(candidates)
@@ -227,19 +217,18 @@ class PlacesRepository(BaseRepository):
                 .limit(remaining)
             )
             places = list((await self.session.execute(place_stmt)).scalars().all())
-
-            for pl in places:
-                lat_c = location.lat if location else 28.6139
-                lng_c = location.lng if location else 77.2090
-                candidates.append(
-                    GeocodeCandidate(
-                        id=f"place_{pl.id}",
-                        name=pl.text or pl.roman or query,
-                        formatted_address=f"{pl.text or pl.roman}, {pl.state_code}, India",
-                        place_type="locality",
-                        location=Coordinate(lat=lat_c, lng=lng_c),
-                        confidence_score=0.75,
-                    )
+            lat_c = location.lat if location else 28.6139
+            lng_c = location.lng if location else 77.2090
+            candidates.extend(
+                GeocodeCandidate(
+                    id=f"place_{pl.id}",
+                    name=pl.text or pl.roman or query,
+                    formatted_address=f"{pl.text or pl.roman}, {pl.state_code}, India",
+                    place_type="locality",
+                    location=Coordinate(lat=lat_c, lng=lng_c),
+                    confidence_score=0.75,
                 )
+                for pl in places
+            )
 
         return candidates[:limit]

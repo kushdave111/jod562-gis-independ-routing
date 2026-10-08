@@ -1,13 +1,19 @@
 import json
 import logging
+import re
+import shutil
 import sys
+import threading
 from contextvars import ContextVar
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Any
 
 correlation_id_ctx: ContextVar[str | None] = ContextVar(
     "correlation_id_ctx", default=None
 )
+org_id_ctx: ContextVar[str | None] = ContextVar("org_id_ctx", default=None)
 
 _STANDARD_LOG_RECORD_ATTRS = frozenset(
     {
@@ -26,6 +32,7 @@ _STANDARD_LOG_RECORD_ATTRS = frozenset(
         "message",
         "msg",
         "name",
+        "org_id",
         "pathname",
         "process",
         "processName",
@@ -76,11 +83,15 @@ class JsonFormatter(logging.Formatter):
             "message": record.getMessage(),
             "request_id": correlation_id_ctx.get()
             or getattr(record, "request_id", None),
+            "org_id": org_id_ctx.get() or getattr(record, "org_id", None),
         }
 
         # Include custom extra fields if provided (with credential redaction)
         for key, value in record.__dict__.items():
-            if key not in _STANDARD_LOG_RECORD_ATTRS and key != "request_id":
+            if key not in _STANDARD_LOG_RECORD_ATTRS and key not in (
+                "request_id",
+                "org_id",
+            ):
                 sanitized = _sanitize_log_value(key, value)
                 try:
                     json.dumps(sanitized)
@@ -110,7 +121,7 @@ class ConsoleFormatter(logging.Formatter):
         extras = {
             k: _sanitize_log_value(k, v)
             for k, v in record.__dict__.items()
-            if k not in _STANDARD_LOG_RECORD_ATTRS and k != "request_id"
+            if k not in _STANDARD_LOG_RECORD_ATTRS and k not in ("request_id", "org_id")
         }
         extra_parts = [f"{k}={v}" for k, v in extras.items()]
         extra_str = f" | {' '.join(extra_parts)}" if extra_parts else ""
@@ -118,7 +129,10 @@ class ConsoleFormatter(logging.Formatter):
         req_id = correlation_id_ctx.get() or getattr(record, "request_id", None)
         req_str = f" [{req_id[:8]}]" if req_id else ""
 
-        message = f"[{time_str}] {level_padded} [{short_name}]{req_str} {record.getMessage()}{extra_str}"
+        org_id = org_id_ctx.get() or getattr(record, "org_id", None)
+        org_str = f" [org:{org_id}]" if org_id else ""
+
+        message = f"[{time_str}] {level_padded} [{short_name}]{req_str}{org_str} {record.getMessage()}{extra_str}"
 
         if record.exc_info:
             message += f"\n{self.formatException(record.exc_info)}"
@@ -128,33 +142,234 @@ class ConsoleFormatter(logging.Formatter):
         return message
 
 
+class DateFolderLogHandler(logging.Handler):
+    """Dispatches log records to date-wise folders and categorized files in JSON format:
+    logs/system/YYYY-MM-DD/app.log
+    logs/system/YYYY-MM-DD/error.log (warnings, errors, criticals)
+    logs/system/YYYY-MM-DD/scheduler.log (cron, background tasks, worker)
+    logs/system/YYYY-MM-DD/webhook.log (webhook dispatches, billing sync)
+    logs/system/YYYY-MM-DD/access.log (HTTP requests, access metrics)
+    logs/orgs/{org_id}/YYYY-MM-DD.log (tenant-scoped activity logs)
+    """
+
+    def __init__(
+        self,
+        base_dir: str | Path = "logs",
+        max_bytes: int = 50 * 1024 * 1024,
+        backup_count: int = 5,
+    ) -> None:
+        super().__init__()
+        self.base_dir = Path(base_dir).resolve()
+        self.max_bytes = max_bytes
+        self.backup_count = backup_count
+        self.formatter = JsonFormatter()
+        self._handlers: dict[str, RotatingFileHandler] = {}
+        self._lock = threading.Lock()
+        self._current_date: str = ""
+
+    def _evict_old_handlers(self, current_date: str) -> None:
+        to_remove: list[str] = []
+        for path_str, handler in self._handlers.items():
+            if current_date not in path_str:
+                try:
+                    handler.close()
+                except Exception:
+                    pass
+                to_remove.append(path_str)
+        for p in to_remove:
+            self._handlers.pop(p, None)
+
+    def _get_or_create_handler(
+        self, file_path: Path, current_date: str
+    ) -> RotatingFileHandler:
+        key = str(file_path)
+        with self._lock:
+            if self._current_date != current_date:
+                self._evict_old_handlers(current_date)
+                self._current_date = current_date
+
+            handler = self._handlers.get(key)
+            if handler is None:
+                file_path.parent.mkdir(parents=True, exist_ok=True)
+                handler = RotatingFileHandler(
+                    file_path,
+                    maxBytes=self.max_bytes,
+                    backupCount=self.backup_count,
+                    encoding="utf-8",
+                )
+                handler.setFormatter(self.formatter)
+                self._handlers[key] = handler
+            return handler
+
+    def _get_target_paths(self, record: logging.LogRecord, date_str: str) -> list[Path]:
+        system_dir = self.base_dir / "system" / date_str
+        targets: list[Path] = [system_dir / "app.log"]
+
+        # 1. Error log for warnings, errors, and critical exceptions
+        if record.levelno >= logging.WARNING:
+            targets.append(system_dir / "error.log")
+
+        rec_name = record.name.lower()
+
+        # 2. Scheduler & background worker log
+        if (
+            "scheduler" in rec_name
+            or "usage_reconciliation" in rec_name
+            or "usage_batch" in rec_name
+            or "usage_counter" in rec_name
+            or "key_replicator" in rec_name
+            or getattr(record, "is_scheduler_log", False)
+        ):
+            targets.append(system_dir / "scheduler.log")
+
+        # 3. Webhook & billing sync log
+        if (
+            "webhook" in rec_name
+            or "usage_tracking" in rec_name
+            or getattr(record, "is_webhook_log", False)
+        ):
+            targets.append(system_dir / "webhook.log")
+
+        # 4. HTTP access log
+        if "access" in rec_name or getattr(record, "is_access_log", False):
+            targets.append(system_dir / "access.log")
+
+        # 5. Organization-specific log
+        org_id = org_id_ctx.get() or getattr(record, "org_id", None)
+        if org_id:
+            safe_org_id = re.sub(r"[^a-zA-Z0-9_\-]", "", str(org_id))
+            if safe_org_id:
+                targets.append(self.base_dir / "orgs" / safe_org_id / f"{date_str}.log")
+
+        return targets
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            date_str = datetime.now(UTC).strftime("%Y-%m-%d")
+            targets = self._get_target_paths(record, date_str)
+            for target in targets:
+                handler = self._get_or_create_handler(target, date_str)
+                handler.emit(record)
+        except Exception:
+            self.handleError(record)
+
+    def close(self) -> None:
+        with self._lock:
+            for handler in self._handlers.values():
+                try:
+                    handler.close()
+                except Exception:
+                    pass
+            self._handlers.clear()
+        super().close()
+
+
+def cleanup_old_logs(log_dir: str | Path = "logs", retention_days: int = 30) -> int:
+    """Purge date folders in logs/system/ and date log files in logs/orgs/ older than retention_days.
+    Returns the total number of deleted files and directories.
+    """
+    base_path = Path(log_dir)
+    if not base_path.exists():
+        return 0
+
+    cutoff_date = (datetime.now(UTC) - timedelta(days=retention_days)).date()
+    deleted_count = 0
+
+    # 1. Clean system date folders: logs/system/YYYY-MM-DD
+    system_dir = base_path / "system"
+    if system_dir.is_dir():
+        for item in system_dir.iterdir():
+            if item.is_dir():
+                try:
+                    folder_date = datetime.strptime(item.name, "%Y-%m-%d").date()
+                    if folder_date < cutoff_date:
+                        shutil.rmtree(item, ignore_errors=True)
+                        deleted_count += 1
+                except ValueError:
+                    pass
+
+    # 2. Clean org date files: logs/orgs/{org_id}/YYYY-MM-DD*.log
+    orgs_dir = base_path / "orgs"
+    if orgs_dir.is_dir():
+        for org_folder in orgs_dir.iterdir():
+            if org_folder.is_dir():
+                for log_file in org_folder.iterdir():
+                    if log_file.is_file() and log_file.name.endswith(".log"):
+                        date_prefix = log_file.name[:10]
+                        try:
+                            file_date = datetime.strptime(
+                                date_prefix, "%Y-%m-%d"
+                            ).date()
+                            if file_date < cutoff_date:
+                                log_file.unlink(missing_ok=True)
+                                deleted_count += 1
+                        except ValueError:
+                            pass
+                try:
+                    if not any(org_folder.iterdir()):
+                        org_folder.rmdir()
+                except OSError:
+                    pass
+
+    return deleted_count
+
+
 class LoggingManager:
     """Class-based manager for application logging configuration."""
+
+    _file_handler: DateFolderLogHandler | None = None
 
     @classmethod
     def configure(
         cls,
         level: int | str = logging.INFO,
         log_format: str = "json",
+        file_logging_enabled: bool = False,
+        log_dir: str | Path = "logs",
+        retention_days: int = 30,
+        max_bytes: int = 50 * 1024 * 1024,
+        backup_count: int = 5,
     ) -> None:
-        """Configure structured application logging."""
+        """Configure structured application logging with console and date-wise file handlers."""
         root_logger = logging.getLogger()
         root_logger.setLevel(level)
+
+        # Close and release existing file handler if reconfiguring
+        if cls._file_handler is not None:
+            cls._file_handler.close()
+            cls._file_handler = None
 
         # Clear existing handlers to prevent duplicate lines
         root_logger.handlers.clear()
 
-        handler = logging.StreamHandler(sys.stdout)
-        handler.setLevel(level)
+        # 1. Console handler (always root_logger.handlers[0] for backward compatibility)
+        console_handler = logging.StreamHandler(sys.stdout)
+        console_handler.setLevel(level)
 
-        if log_format.lower() == "json":
-            handler.setFormatter(JsonFormatter())
+        if str(log_format).lower() == "json":
+            console_handler.setFormatter(JsonFormatter())
         else:
-            handler.setFormatter(ConsoleFormatter())
+            console_handler.setFormatter(ConsoleFormatter())
 
-        root_logger.addHandler(handler)
+        root_logger.addHandler(console_handler)
 
-        # Mute high-frequency HTTP client logs to keep terminals clean & reduce ingestion costs
+        # 2. Date-wise & Org-wise File Logging Handler
+        if file_logging_enabled:
+            cls._file_handler = DateFolderLogHandler(
+                base_dir=log_dir,
+                max_bytes=max_bytes,
+                backup_count=backup_count,
+            )
+            cls._file_handler.setLevel(level)
+            root_logger.addHandler(cls._file_handler)
+
+        # Route Uvicorn loggers to root logger handlers
+        for uvicorn_name in ("uvicorn", "uvicorn.access", "uvicorn.error"):
+            u_logger = logging.getLogger(uvicorn_name)
+            u_logger.handlers.clear()
+            u_logger.propagate = True
+
+        # Mute high-frequency HTTP client logs to keep terminals clean
         is_debug = (isinstance(level, str) and level.upper() == "DEBUG") or (
             isinstance(level, int) and level <= logging.DEBUG
         )
@@ -168,8 +383,11 @@ configure_logging = LoggingManager.configure
 
 __all__ = [
     "ConsoleFormatter",
+    "DateFolderLogHandler",
     "JsonFormatter",
     "LoggingManager",
+    "cleanup_old_logs",
     "configure_logging",
     "correlation_id_ctx",
+    "org_id_ctx",
 ]

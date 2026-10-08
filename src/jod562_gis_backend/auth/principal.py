@@ -5,6 +5,7 @@ from jod562_gis_backend.auth.api_key import ApiKeyContext
 
 class UserContext(BaseModel):
     user_id: str
+    token_type: str = "user"
     email: str | None = None
     role: str = "consumer"
     org_id: str | None = None
@@ -12,19 +13,12 @@ class UserContext(BaseModel):
     jti: str | None = None
     issued_at: int | None = None
     expires_at: int | None = None
+    kid: str | None = None
 
 
 class AuthPrincipal(BaseModel):
     user: UserContext | None = None
     api_key: ApiKeyContext | None = None
-
-    @property
-    def is_user(self) -> bool:
-        return self.user is not None
-
-    @property
-    def is_api_key(self) -> bool:
-        return self.api_key is not None
 
     @property
     def id(self) -> str:
@@ -52,4 +46,4 @@ class AuthPrincipal(BaseModel):
 
     @property
     def caller_type(self) -> str:
-        return "user" if self.is_user else "api_key"
+        return "user" if self.user else "api_key"

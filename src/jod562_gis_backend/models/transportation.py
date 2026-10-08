@@ -151,7 +151,7 @@ class BusStopUpbound(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
     road_id: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
     bus_stop_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     bus_route: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    bus_route_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    bus_route_number: Mapped[str | None] = mapped_column(String(255), nullable=True)
     ward: Mapped[str | None] = mapped_column(String(100), nullable=True)
     zone: Mapped[str | None] = mapped_column(String(100), nullable=True)
     geom: Mapped[WKBElement] = mapped_column(
@@ -172,7 +172,7 @@ class BusStopDownbound(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
     road_id: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
     bus_stop_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     bus_route: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    bus_route_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    bus_route_number: Mapped[str | None] = mapped_column(String(255), nullable=True)
     ward: Mapped[str | None] = mapped_column(String(100), nullable=True)
     zone: Mapped[str | None] = mapped_column(String(100), nullable=True)
     geom: Mapped[WKBElement] = mapped_column(

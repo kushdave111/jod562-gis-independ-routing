@@ -1,31 +1,7 @@
-import socket
 from functools import lru_cache
-from urllib.parse import urlparse, urlunparse
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-
-def _resolve_host_fallback(url_str: str) -> str:
-    if not url_str:
-        return url_str
-    try:
-        parsed = urlparse(url_str)
-        if (
-            parsed.hostname
-            and "." not in parsed.hostname
-            and parsed.hostname != "localhost"
-        ):
-            mdns_host = f"{parsed.hostname}.local"
-            try:
-                socket.getaddrinfo(mdns_host, parsed.port or 80)
-                netloc = parsed.netloc.replace(f"@{parsed.hostname}", f"@{mdns_host}")
-                return urlunparse(parsed._replace(netloc=netloc))
-            except socket.gaierror:
-                return url_str
-    except ValueError, socket.gaierror:
-        return url_str
-    return url_str
 
 
 class Settings(BaseSettings):
@@ -44,30 +20,33 @@ class Settings(BaseSettings):
     DATABASE_URL: str = Field(default="")
     REDIS_URL: str = Field(default="")
 
-    @field_validator(
-        "DATABASE_URL",
-        "REDIS_URL",
-        "MARTIN_URL",
-        "VALHALLA_URL",
-        "OSRM_URL",
-        "VROOM_URL",
-        mode="after",
-    )
-    @classmethod
-    def resolve_lan_host(cls, v: str | None) -> str | None:
-        if v is None:
-            return None
-        return _resolve_host_fallback(v)
-
     # Auth & JWT Configuration
     AUTH_JWKS_URL: str | None = None
+    AUTH_JWKS_CACHE_TTL_SECONDS: int = 86400
+    AUTH_JWKS_MAX_CACHED_KEYS: int = 32
     AUTH_PUBLIC_KEY: str | None = None
+    AUTH_PUBLIC_KEYS: dict[str, str] = Field(default_factory=dict)
+    INTERNAL_SERVICE_SECRET: str = "jod_internal_secret_change_in_prod"
     JWT_ALGORITHM: str = "RS256"
     JWT_AUDIENCE: str | None = None
     JWT_ISSUER: str | None = None
     DEV_API_KEYS: list[str] = Field(
         default=["jod_test_key_1", "jod_live_test_key_12345"]
     )
+
+    @field_validator("AUTH_PUBLIC_KEYS", mode="before")
+    @classmethod
+    def parse_auth_public_keys(cls, v: object) -> dict[str, str]:
+        if isinstance(v, str) and v.strip():
+            import json
+
+            try:
+                v = json.loads(v)
+            except ValueError, TypeError:
+                return {}
+        if isinstance(v, dict):
+            return {str(k): str(val).replace("\\n", "\n") for k, val in v.items()}
+        return {}
 
     # CORS Configuration
     CORS_ORIGINS: list[str] | str = Field(default=["*"])
@@ -101,6 +80,11 @@ class Settings(BaseSettings):
 
     # Logging Configuration
     LOG_FORMAT: str | None = None
+    FILE_LOGGING_ENABLED: bool = True
+    LOG_DIR: str = "logs"
+    LOG_RETENTION_DAYS: int = 30
+    LOG_MAX_BYTES: int = 52428800  # 50 MB
+    LOG_BACKUP_COUNT: int = 5
 
     @model_validator(mode="after")
     def set_default_log_format(self) -> Settings:
@@ -115,11 +99,15 @@ class Settings(BaseSettings):
     # Rate Limiting (Requests Per Minute)
     RATE_LIMIT_CONSUMER_RPM: int = 60
     RATE_LIMIT_DRIVER_RPM: int = 120
+    RATE_LIMIT_ORG_RPM: int = 600
     RATE_LIMIT_DEFAULT_RPM: int = 60
 
     # Martin Server Configuration
     MARTIN_URL: str | None = "http://gisserver:3001"
-    MARTIN_TIMEOUT_SECONDS: float = 10.0
+    MARTIN_TIMEOUT_SECONDS: float = 3.0
+    MARTIN_CIRCUIT_BREAKER_FAILURES: int = 3
+    MARTIN_CIRCUIT_BREAKER_COOLDOWN_SECONDS: float = 15.0
+    MARTIN_MAX_CONCURRENT_REQUESTS: int = 20
     MAP_TILE_CACHE_TTL_SECONDS: int = 86400  # 1 day
 
     # Routing Engine Configurations
@@ -131,6 +119,25 @@ class Settings(BaseSettings):
     MATRIX_CACHE_TTL_SECONDS: int = 600  # 10 minutes
     VROOM_URL: str | None = None
     VROOM_TIMEOUT_SECONDS: float = 30.0
+
+    # Usage Tracking & Billing Sync
+    APP_TEAM_USAGE_ENDPOINT: str | None = None
+    APP_TEAM_HMAC_SECRET: str = ""
+    USAGE_BATCH_INTERVAL_SECONDS: int = 30
+    USAGE_BATCH_RETRY_DELAYS: list[int] = Field(default_factory=lambda: [5, 15, 45])
+    USAGE_RECONCILIATION_CRON: str = "0 2 * * *"
+    USAGE_REDIS_KEY_PREFIX: str = "usage"
+    USAGE_DLQ_KEY: str = "usage:dlq"
+    USAGE_EVENTS_BUFFER_KEY: str = "usage:pending_events"
+    USAGE_EVENT_MAX_BATCH_SIZE: int = 500
+
+    # Redis Stream Key Replication Worker
+    KEY_REPLICATION_STREAM_ENABLED: bool = True
+    KEY_REPLICATION_STREAM_NAME: str = "events:api_keys"
+    KEY_REPLICATION_CONSUMER_GROUP: str = "gis-key-replicator"
+    KEY_REPLICATION_CONSUMER_NAME: str = "gis-worker-1"
+    KEY_REPLICATION_BATCH_SIZE: int = 50
+    KEY_REPLICATION_BLOCK_MS: int = 2000
 
 
 @lru_cache

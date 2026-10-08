@@ -1,6 +1,6 @@
 import time
 import uuid
-from typing import Any, Self, cast
+from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import jwt
@@ -20,100 +20,7 @@ from jod562_gis_backend.core.exceptions import (
     TokenRevokedError,
 )
 from jod562_gis_backend.main import app
-
-
-class InMemoryFakeRedis:
-    """Lightweight in-memory Redis mock for testing auth, revocation, and rate limiting."""
-
-    def __init__(self) -> None:
-        self.data: dict[str, Any] = {}
-        self.zsets: dict[str, dict[str, float]] = {}
-
-    async def get(self, key: str) -> Any:
-        return self.data.get(key)
-
-    async def set(self, key: str, val: Any, ex: int | None = None) -> bool:
-        self.data[key] = val
-        return True
-
-    async def exists(self, key: str) -> int:
-        return 1 if (key in self.data or key in self.zsets) else 0
-
-    async def ping(self) -> bool:
-        return True
-
-    def pipeline(self, transaction: bool = True) -> FakePipeline:
-        return FakePipeline(self)
-
-
-class FakePipeline:
-    def __init__(self, fake_redis: InMemoryFakeRedis) -> None:
-        self.fake_redis = fake_redis
-        self.commands: list[tuple[str, tuple]] = []
-
-    def zremrangebyscore(
-        self, key: str, min_score: float, max_score: float
-    ) -> FakePipeline:
-        self.commands.append(("zremrangebyscore", (key, min_score, max_score)))
-        return self
-
-    def zcard(self, key: str) -> FakePipeline:
-        self.commands.append(("zcard", (key,)))
-        return self
-
-    def zrange(
-        self, key: str, start: int, stop: int, withscores: bool = False
-    ) -> FakePipeline:
-        self.commands.append(("zrange", (key, start, stop, withscores)))
-        return self
-
-    def zadd(self, key: str, mapping: dict[str, float]) -> FakePipeline:
-        self.commands.append(("zadd", (key, mapping)))
-        return self
-
-    def expire(self, key: str, seconds: int) -> FakePipeline:
-        self.commands.append(("expire", (key, seconds)))
-        return self
-
-    async def execute(self) -> list[Any]:
-        results: list[Any] = []
-        for cmd, args in self.commands:
-            if cmd == "zremrangebyscore":
-                key, min_s, max_s = args
-                zset = self.fake_redis.zsets.get(key, {})
-                to_del = [m for m, s in zset.items() if min_s <= s <= max_s]
-                for m in to_del:
-                    del zset[m]
-                results.append(len(to_del))
-            elif cmd == "zcard":
-                key = args[0]
-                results.append(len(self.fake_redis.zsets.get(key, {})))
-            elif cmd == "zrange":
-                key, start, stop, withscores = args
-                zset = self.fake_redis.zsets.get(key, {})
-                sorted_items = sorted(zset.items(), key=lambda x: x[1])
-                if not sorted_items:
-                    results.append([])
-                else:
-                    end_idx = None if stop == -1 else stop + 1
-                    slice_items = sorted_items[start:end_idx]
-                    results.append(
-                        slice_items if withscores else [x[0] for x in slice_items]
-                    )
-            elif cmd == "zadd":
-                key, mapping = args
-                zset = self.fake_redis.zsets.setdefault(key, {})
-                zset.update(mapping)
-                results.append(len(mapping))
-            elif cmd == "expire":
-                results.append(True)
-        return results
-
-    async def __aenter__(self) -> Self:
-        return self
-
-    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
-        pass
+from tests.conftest import InMemoryFakeRedis
 
 
 def make_jwt(

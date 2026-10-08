@@ -1,0 +1,870 @@
+{
+ "pin-restaurant": {
+  "x": 0,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-cafe": {
+  "x": 52,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-bar": {
+  "x": 104,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-fastfood": {
+  "x": 156,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-bakery": {
+  "x": 208,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-cupcake": {
+  "x": 260,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-pizza": {
+  "x": 312,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-shopping": {
+  "x": 364,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-supermarket": {
+  "x": 416,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-store": {
+  "x": 468,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-mall": {
+  "x": 520,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-discount": {
+  "x": 572,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-gift": {
+  "x": 624,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-repair": {
+  "x": 676,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-salon": {
+  "x": 728,
+  "y": 0,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-bank": {
+  "x": 0,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-finance": {
+  "x": 52,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-atm": {
+  "x": 104,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-services": {
+  "x": 156,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-hotel": {
+  "x": 208,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-resort": {
+  "x": 260,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-motel": {
+  "x": 312,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-hostel": {
+  "x": 364,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-stay": {
+  "x": 416,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-reception": {
+  "x": 468,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-school": {
+  "x": 520,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-government": {
+  "x": 572,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-library": {
+  "x": 624,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-school-building": {
+  "x": 676,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-civic": {
+  "x": 728,
+  "y": 68,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-community": {
+  "x": 0,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-hospital": {
+  "x": 52,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-medicine": {
+  "x": 104,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-pharmacy": {
+  "x": 156,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-dentist": {
+  "x": 208,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-medical": {
+  "x": 260,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-ambulance": {
+  "x": 312,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-cinema": {
+  "x": 364,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-museum": {
+  "x": 416,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-photo": {
+  "x": 468,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-music": {
+  "x": 520,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-theater": {
+  "x": 572,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-ticket": {
+  "x": 624,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-park": {
+  "x": 676,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-hiking": {
+  "x": 728,
+  "y": 136,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-mountain": {
+  "x": 0,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-campsite": {
+  "x": 52,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-campfire": {
+  "x": 104,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-waterfall": {
+  "x": 156,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-bus": {
+  "x": 208,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-metro": {
+  "x": 260,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-airport": {
+  "x": 312,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-ferry": {
+  "x": 364,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-taxi": {
+  "x": 416,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-rail": {
+  "x": 468,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-fuel": {
+  "x": 520,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-ev": {
+  "x": 572,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-car-service": {
+  "x": 624,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-parking": {
+  "x": 676,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-garage": {
+  "x": 728,
+  "y": 204,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-car-repair": {
+  "x": 0,
+  "y": 272,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "pin-other": {
+  "x": 52,
+  "y": 272,
+  "width": 48,
+  "height": 64,
+  "pixelRatio": 2
+ },
+ "badge-restaurant": {
+  "x": 104,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-cafe": {
+  "x": 148,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-bar": {
+  "x": 192,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-fastfood": {
+  "x": 236,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-bakery": {
+  "x": 280,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-cupcake": {
+  "x": 324,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-pizza": {
+  "x": 368,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-shopping": {
+  "x": 412,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-supermarket": {
+  "x": 456,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-store": {
+  "x": 500,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-mall": {
+  "x": 544,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-discount": {
+  "x": 588,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-gift": {
+  "x": 632,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-repair": {
+  "x": 676,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-salon": {
+  "x": 720,
+  "y": 272,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-bank": {
+  "x": 0,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-finance": {
+  "x": 44,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-atm": {
+  "x": 88,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-services": {
+  "x": 132,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-hotel": {
+  "x": 176,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-resort": {
+  "x": 220,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-motel": {
+  "x": 264,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-hostel": {
+  "x": 308,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-stay": {
+  "x": 352,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-reception": {
+  "x": 396,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-school": {
+  "x": 440,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-government": {
+  "x": 484,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-library": {
+  "x": 528,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-school-building": {
+  "x": 572,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-civic": {
+  "x": 616,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-community": {
+  "x": 660,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-hospital": {
+  "x": 704,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-medicine": {
+  "x": 748,
+  "y": 340,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-pharmacy": {
+  "x": 0,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-dentist": {
+  "x": 44,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-medical": {
+  "x": 88,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-ambulance": {
+  "x": 132,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-cinema": {
+  "x": 176,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-museum": {
+  "x": 220,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-photo": {
+  "x": 264,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-music": {
+  "x": 308,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-theater": {
+  "x": 352,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-ticket": {
+  "x": 396,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-park": {
+  "x": 440,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-hiking": {
+  "x": 484,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-mountain": {
+  "x": 528,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-campsite": {
+  "x": 572,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-campfire": {
+  "x": 616,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-waterfall": {
+  "x": 660,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-bus": {
+  "x": 704,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-metro": {
+  "x": 748,
+  "y": 384,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-airport": {
+  "x": 0,
+  "y": 428,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-ferry": {
+  "x": 44,
+  "y": 428,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-taxi": {
+  "x": 88,
+  "y": 428,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-rail": {
+  "x": 132,
+  "y": 428,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-fuel": {
+  "x": 176,
+  "y": 428,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-ev": {
+  "x": 220,
+  "y": 428,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-car-service": {
+  "x": 264,
+  "y": 428,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-parking": {
+  "x": 308,
+  "y": 428,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-garage": {
+  "x": 352,
+  "y": 428,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-car-repair": {
+  "x": 396,
+  "y": 428,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "badge-other": {
+  "x": 440,
+  "y": 428,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ }
+}

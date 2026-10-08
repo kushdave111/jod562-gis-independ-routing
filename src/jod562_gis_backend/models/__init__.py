@@ -37,6 +37,7 @@ from jod562_gis_backend.models.transportation import (
     TurnRestrictionRulePoint,
     TurnRestrictionRulePolygon,
 )
+from jod562_gis_backend.models.usage_reconciliation_log import UsageReconciliationLog
 
 __all__ = [
     "ApiKey",
@@ -64,6 +65,7 @@ __all__ = [
     "TurnRestrictionRuleLine",
     "TurnRestrictionRulePoint",
     "TurnRestrictionRulePolygon",
+    "UsageReconciliationLog",
     "Vehicle",
     "WaterbodyLine",
     "WaterbodyPolygon",

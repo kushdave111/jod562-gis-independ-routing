@@ -27,53 +27,35 @@ def get_limit_for_role(role: str | None) -> int:
     return settings.RATE_LIMIT_DEFAULT_RPM
 
 
-async def check_user_rate_limit(
+async def _sliding_window_limiter(
     redis: Redis,
-    user_id: str,
-    role: str | None = None,
-    window_seconds: int = 60,
+    key: str,
+    limit: int,
+    window_seconds: int,
+    error_msg: str,
 ) -> RateLimitInfo:
-    """Sliding-window rate limiter using Redis sorted sets (ZSET).
-
-    Fails open if Redis encounters an operational error.
-    """
-    limit = get_limit_for_role(role)
     now = time.time()
     window_start = now - window_seconds
-    key = f"ratelimit:user:{user_id}"
 
     try:
         async with redis.pipeline(transaction=True) as pipe:
-            # 1. Purge requests outside the active sliding window
             pipe.zremrangebyscore(key, 0, window_start)
-            # 2. Count requests remaining in current window
             pipe.zcard(key)
-            # 3. Get oldest entry to calculate accurate reset epoch
             pipe.zrange(key, 0, 0, withscores=True)
             results = await pipe.execute()
 
         current_count = results[1]
         oldest_entries = results[2]
-
-        if oldest_entries:
-            oldest_timestamp = oldest_entries[0][1]
-            reset_at = int(oldest_timestamp + window_seconds)
-        else:
-            reset_at = int(now + window_seconds)
+        reset_at = int(
+            (oldest_entries[0][1] if oldest_entries else now) + window_seconds
+        )
 
         if current_count >= limit:
-            logger.warning(
-                "Rate limit exceeded for user %s (role=%s): %d/%d reqs",
-                user_id,
-                role,
-                current_count,
-                limit,
-            )
+            retry_after = max(1, reset_at - int(now))
             raise RateLimitExceededError(
-                f"Rate limit of {limit} requests per minute exceeded. Try again in {max(1, reset_at - int(now))} seconds."
+                f"{error_msg}. Try again in {retry_after} seconds."
             )
 
-        # Record this request
         member = f"{now}:{uuid.uuid4().hex[:8]}"
         async with redis.pipeline(transaction=True) as pipe:
             pipe.zadd(key, {member: now})
@@ -83,10 +65,46 @@ async def check_user_rate_limit(
         remaining = max(0, limit - (current_count + 1))
         return RateLimitInfo(limit=limit, remaining=remaining, reset=reset_at)
 
-    except RedisError as e:
+    except RateLimitExceededError:
+        raise
+    except (RedisError, OSError) as e:
         logger.warning(
-            "Redis error in rate limiter for user %s: %s (failing open)", user_id, e
+            "Redis error in rate limiter for key %s: %s (failing open)", key, e
         )
         return RateLimitInfo(
             limit=limit, remaining=limit - 1, reset=int(now + window_seconds)
         )
+
+
+async def check_user_rate_limit(
+    redis: Redis,
+    user_id: str,
+    role: str | None = None,
+    window_seconds: int = 60,
+) -> RateLimitInfo:
+    """Sliding-window rate limiter using Redis sorted sets (ZSET)."""
+    limit = get_limit_for_role(role)
+    return await _sliding_window_limiter(
+        redis=redis,
+        key=f"ratelimit:user:{user_id}",
+        limit=limit,
+        window_seconds=window_seconds,
+        error_msg=f"Rate limit of {limit} requests per minute exceeded",
+    )
+
+
+async def check_org_quota(
+    redis: Redis,
+    org_id: str,
+    limit: int | None = None,
+    window_seconds: int = 60,
+) -> RateLimitInfo:
+    """Sliding-window tenant quota limiter using Redis sorted sets (ZSET)."""
+    quota_limit = limit or settings.RATE_LIMIT_ORG_RPM
+    return await _sliding_window_limiter(
+        redis=redis,
+        key=f"quota:org:{org_id}:minute",
+        limit=quota_limit,
+        window_seconds=window_seconds,
+        error_msg=f"Organization rate quota of {quota_limit} req/min exceeded",
+    )

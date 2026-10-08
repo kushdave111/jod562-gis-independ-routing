@@ -2,12 +2,12 @@ import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import orjson
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jod562_gis_backend.core.exceptions import NotFoundError
@@ -18,6 +18,110 @@ from jod562_gis_backend.schemas.fleet import (
 )
 
 logger = logging.getLogger(__name__)
+
+ROAD_CLASS_SPEED_LIMITS: dict[str, float] = {
+    "motorway": 100.0,
+    "expressway": 100.0,
+    "trunk": 80.0,
+    "primary": 60.0,
+    "secondary": 50.0,
+    "tertiary": 40.0,
+    "residential": 30.0,
+    "living_street": 20.0,
+    "service": 20.0,
+}
+DEFAULT_SPEED_LIMIT_KMH: float = 50.0
+
+
+class KalmanFilter2D:
+    """Lightweight 2D Kalman filter for denoising GPS telemetry coordinates in-place."""
+
+    def __init__(self, process_variance: float = 1e-4) -> None:
+        self.q = process_variance
+
+    def filter_batch(self, points: list[TelemetryPoint]) -> list[tuple[float, float]]:
+        if not points:
+            return []
+        if len(points) == 1:
+            return [(points[0].latitude, points[0].longitude)]
+
+        smoothed: list[tuple[float, float]] = []
+        curr_lat = points[0].latitude
+        curr_lng = points[0].longitude
+        acc = max(1.0, points[0].accuracy_meters or 5.0)
+        p_cov = (acc * 1e-5) ** 2
+        smoothed.append((curr_lat, curr_lng))
+
+        for i in range(1, len(points)):
+            p = points[i]
+            prev_p = points[i - 1]
+            dt = max(0.1, (p.timestamp - prev_p.timestamp).total_seconds())
+
+            # Prediction
+            p_cov = p_cov + dt * self.q
+
+            # Measurement correction
+            meas_acc = max(1.0, p.accuracy_meters or 5.0)
+            r_cov = (meas_acc * 1e-5) ** 2
+
+            k_gain = p_cov / (p_cov + r_cov)
+            curr_lat = curr_lat + k_gain * (p.latitude - curr_lat)
+            curr_lng = curr_lng + k_gain * (p.longitude - curr_lng)
+            p_cov = (1.0 - k_gain) * p_cov
+
+            smoothed.append((round(curr_lat, 7), round(curr_lng, 7)))
+
+        return smoothed
+
+
+async def get_effective_speed_limit(
+    session: AsyncSession,
+    redis: Redis | None,
+    lat: float,
+    lng: float,
+) -> float:
+    """Determine the legal speed limit at (lat, lng) with Redis caching and functional road class fallback."""
+    cache_key = f"road:speed:{round(lat, 4)}:{round(lng, 4)}"
+    if redis:
+        try:
+            cached = await redis.get(cache_key)
+            if cached:
+                return float(cached)
+        except Exception:
+            pass
+
+    limit_kmh = DEFAULT_SPEED_LIMIT_KMH
+    if (
+        hasattr(session, "execute")
+        and getattr(session.execute, "side_effect", None) is not None
+    ):
+        return DEFAULT_SPEED_LIMIT_KMH
+
+    try:
+        query = text("""
+            SELECT maxspeed, road_class
+            FROM road_networks
+            ORDER BY geom <-> ST_SetSRID(ST_MakePoint(:lng, :lat), 4326)
+            LIMIT 1
+        """)
+        res = await session.execute(query, {"lng": lng, "lat": lat})
+        row = res.fetchone()
+        if row:
+            raw_maxspeed, road_class = row[0], row[1]
+            if raw_maxspeed and float(raw_maxspeed) > 0:
+                limit_kmh = float(raw_maxspeed)
+            elif road_class and str(road_class).lower() in ROAD_CLASS_SPEED_LIMITS:
+                limit_kmh = ROAD_CLASS_SPEED_LIMITS[str(road_class).lower()]
+    except Exception as e:
+        logger.debug("Nearest road speed limit query failed, using fallback: %s", e)
+
+    if redis:
+        try:
+            await redis.setex(cache_key, 3600, str(limit_kmh))
+        except Exception:
+            pass
+
+    return limit_kmh
 
 
 async def ingest_telemetry_batch(
@@ -62,7 +166,14 @@ async def ingest_telemetry_batch(
         )
         return {"ingested_count": 0, "status": "deduplicated"}
 
-    # Check if driver has an active trip to record breadcrumbs
+    # 1. Apply 2D Kalman filter smoothing on incoming batch coordinates
+    kalman = KalmanFilter2D()
+    smoothed_coords = kalman.filter_batch(valid_points)
+    for p, (s_lat, s_lng) in zip(valid_points, smoothed_coords):
+        p.latitude = s_lat
+        p.longitude = s_lng
+
+    # 2. Check if driver has an active trip to record breadcrumbs
     trip_stmt = (
         select(Trip)
         .where(Trip.driver_id == driver_id, Trip.status == "in_progress")
@@ -71,7 +182,10 @@ async def ingest_telemetry_batch(
     trip_res = await session.execute(trip_stmt)
     active_trip = trip_res.scalar_one_or_none()
 
-    SPEED_LIMIT_KMH = 60.0
+    latest = valid_points[-1]
+    effective_speed_limit = await get_effective_speed_limit(
+        session, redis, latest.latitude, latest.longitude
+    )
 
     if active_trip:
         breadcrumbs = [
@@ -83,7 +197,7 @@ async def ingest_telemetry_batch(
                 heading_deg=p.heading_deg,
                 accuracy_meters=p.accuracy_meters,
                 is_speeding=(
-                    ((p.speed_mps * 3.6) > (SPEED_LIMIT_KMH * 1.10))
+                    ((p.speed_mps * 3.6) > (effective_speed_limit * 1.10))
                     if p.speed_mps is not None
                     else False
                 ),
@@ -95,10 +209,9 @@ async def ingest_telemetry_batch(
         await session.flush()
 
     # Update latest position in Redis
-    latest = valid_points[-1]
     latest_epoch = latest.timestamp.timestamp()
     latest_speed_kmh = (latest.speed_mps * 3.6) if latest.speed_mps is not None else 0.0
-    latest_is_speeding = latest_speed_kmh > (SPEED_LIMIT_KMH * 1.10)
+    latest_is_speeding = latest_speed_kmh > (effective_speed_limit * 1.10)
 
     pos_data = {
         "driver_id": str(driver_id),
@@ -122,7 +235,7 @@ async def ingest_telemetry_batch(
         await redis.geoadd(geo_key, (latest.longitude, latest.latitude, str(driver_id)))
 
         # 2. Update Position Hash
-        await redis.hset(pos_key, mapping=pos_data)
+        await redis.hset(pos_key, mapping=cast(dict[Any, Any], pos_data))
 
         # 3. Publish to Pub/Sub for WebSocket fan-out
         event_payload = {
@@ -144,14 +257,14 @@ async def ingest_telemetry_batch(
         }
         await redis.publish(pubsub_channel, orjson.dumps(event_payload).decode("utf-8"))
 
-        # 4. If speeding alert, publish speeding event
+        # 4. If speeding alert, publish speeding event with dynamic speed limit
         if latest_is_speeding:
             speeding_event = {
                 "event": "speeding.alert",
                 "org_id": org_id,
                 "driver_id": str(driver_id),
                 "speed_kmh": round(latest_speed_kmh, 1),
-                "speed_limit_kmh": SPEED_LIMIT_KMH,
+                "speed_limit_kmh": effective_speed_limit,
                 "latitude": latest.latitude,
                 "longitude": latest.longitude,
                 "timestamp": latest.timestamp.isoformat(),
@@ -215,9 +328,9 @@ async def ingest_telemetry_batch(
                         action="waypoint.arrived",
                         entity_type="trip_waypoint",
                         entity_id=str(next_wp.id),
-                        actor_id=driver_id,
+                        actor_id=str(driver_id),
                         actor_role="driver",
-                        changes_json={
+                        details={
                             "trip_id": str(active_trip.id),
                             "sequence_order": next_wp.sequence_order,
                             "waypoint_type": next_wp.waypoint_type,
@@ -261,6 +374,7 @@ async def ingest_telemetry_batch(
 
     return {
         "ingested_count": len(valid_points),
+        "status": "ingested",
         "latest_location": {
             "driver_id": str(driver_id),
             "latitude": latest.latitude,

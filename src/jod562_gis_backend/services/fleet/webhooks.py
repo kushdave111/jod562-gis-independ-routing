@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from jod562_gis_backend.core.exceptions import NotFoundError
 from jod562_gis_backend.models.fleet import WebhookSubscription
-from jod562_gis_backend.schemas.fleet import WebhookCreate
+from jod562_gis_backend.schemas.fleet import WebhookCreate, WebhookUpdate
 from jod562_gis_backend.services.fleet.audit import record_audit_log
 
 logger = logging.getLogger(__name__)
@@ -67,6 +67,88 @@ async def get_webhook(
         raise NotFoundError(
             f"Webhook subscription {webhook_id} not found in this organization"
         )
+    return sub
+
+
+async def replace_webhook(
+    session: AsyncSession,
+    webhook_id: uuid.UUID,
+    data: WebhookCreate,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> WebhookSubscription:
+    """Full update / replace of webhook subscription."""
+    sub = await get_webhook(session, webhook_id)
+    old_state = {
+        "url": sub.url,
+        "events": sub.subscribed_events,
+        "is_active": sub.is_active,
+    }
+
+    sub.url = data.url.strip()
+    sub.secret_token = data.secret_token
+    sub.subscribed_events = data.subscribed_events
+    sub.description = data.description
+
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="webhook",
+        entity_id=str(sub.id),
+        action="replace",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        old_state=old_state,
+        new_state={
+            "url": sub.url,
+            "events": sub.subscribed_events,
+            "is_active": sub.is_active,
+        },
+    )
+    return sub
+
+
+async def update_webhook(
+    session: AsyncSession,
+    webhook_id: uuid.UUID,
+    data: WebhookUpdate,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> WebhookSubscription:
+    """Partial update of webhook subscription."""
+    sub = await get_webhook(session, webhook_id)
+    old_state = {
+        "url": sub.url,
+        "events": sub.subscribed_events,
+        "is_active": sub.is_active,
+    }
+
+    if data.url is not None:
+        sub.url = data.url.strip()
+    if data.secret_token is not None:
+        sub.secret_token = data.secret_token
+    if data.subscribed_events is not None:
+        sub.subscribed_events = data.subscribed_events
+    if data.is_active is not None:
+        sub.is_active = data.is_active
+    if data.description is not None:
+        sub.description = data.description
+
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="webhook",
+        entity_id=str(sub.id),
+        action="update",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        old_state=old_state,
+        new_state={
+            "url": sub.url,
+            "events": sub.subscribed_events,
+            "is_active": sub.is_active,
+        },
+    )
     return sub
 
 

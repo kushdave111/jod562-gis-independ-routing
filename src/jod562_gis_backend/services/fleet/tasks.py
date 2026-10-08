@@ -2,24 +2,44 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
+from redis.asyncio import Redis
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from jod562_gis_backend.core.exceptions import BadRequestError, NotFoundError
+from jod562_gis_backend.core.exceptions import (
+    BadRequestError,
+    ConflictError,
+    NotFoundError,
+)
 from jod562_gis_backend.models.fleet import (
+    AuditLog,
+    Driver,
     Task,
     Trip,
     TripBreadcrumb,
     TripWaypoint,
 )
 from jod562_gis_backend.schemas.fleet import (
+    DispatchMatchRequest,
+    DriverMatchCandidate,
+    DriverTrackingSummary,
+    LiveLocationPoint,
     TaskBatchCreate,
     TaskCreate,
     TaskTransitionRequest,
+    TaskUpdate,
+    TrackingInfoResponse,
+    TripCreate,
+    TripUpdate,
     TripWaypointUpdateRequest,
+    VehicleTrackingSummary,
 )
 from jod562_gis_backend.services.fleet.audit import record_audit_log
+from jod562_gis_backend.services.fleet.dispatch import (
+    haversine_distance_meters,
+    match_dispatch_drivers,
+)
 from jod562_gis_backend.services.fleet.registries import get_driver
 
 logger = logging.getLogger(__name__)
@@ -425,3 +445,516 @@ async def update_trip_waypoint(
         new_state={"status": waypoint.status},
     )
     return waypoint
+
+
+async def replace_task(
+    session: AsyncSession,
+    task_id: uuid.UUID,
+    data: TaskCreate,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Task:
+    """Full update of task parameters."""
+    task = await get_task(session, task_id)
+    old_state = {"status": task.status, "service_type": task.service_type}
+
+    task.service_type = data.service_type
+    task.pickup_latitude = data.pickup_latitude
+    task.pickup_longitude = data.pickup_longitude
+    task.pickup_address = data.pickup_address
+    task.dropoff_latitude = data.dropoff_latitude
+    task.dropoff_longitude = data.dropoff_longitude
+    task.dropoff_address = data.dropoff_address
+    task.pickup_window_start = data.pickup_window_start
+    task.pickup_window_end = data.pickup_window_end
+    task.dropoff_window_start = data.dropoff_window_start
+    task.dropoff_window_end = data.dropoff_window_end
+    task.metadata_json = data.metadata_json or {}
+
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="task",
+        entity_id=str(task.id),
+        action="replace",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        old_state=old_state,
+        new_state={"status": task.status, "service_type": task.service_type},
+    )
+    return task
+
+
+async def update_task_fields(
+    session: AsyncSession,
+    task_id: uuid.UUID,
+    data: TaskUpdate,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Task:
+    """Partial update of task fields."""
+    task = await get_task(session, task_id)
+    old_state = {"status": task.status}
+
+    if data.pickup_address is not None:
+        task.pickup_address = data.pickup_address
+    if data.dropoff_address is not None:
+        task.dropoff_address = data.dropoff_address
+    if data.pickup_window_start is not None:
+        task.pickup_window_start = data.pickup_window_start
+    if data.pickup_window_end is not None:
+        task.pickup_window_end = data.pickup_window_end
+    if data.dropoff_window_start is not None:
+        task.dropoff_window_start = data.dropoff_window_start
+    if data.dropoff_window_end is not None:
+        task.dropoff_window_end = data.dropoff_window_end
+    if data.metadata_json is not None:
+        task.metadata_json = data.metadata_json
+
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="task",
+        entity_id=str(task.id),
+        action="update_fields",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        old_state=old_state,
+        new_state={"status": task.status},
+    )
+    return task
+
+
+async def delete_task(
+    session: AsyncSession,
+    task_id: uuid.UUID,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Task:
+    """Cancel / soft-delete a task and unassign resources."""
+    task = await get_task(session, task_id)
+    if task.status in ("completed", "cancelled"):
+        return task
+
+    req = TaskTransitionRequest(status="cancelled", reason="Deleted by operator")
+    return await transition_task_status(
+        session, task_id, req, actor_id=actor_id, actor_role=actor_role
+    )
+
+
+async def mark_task_arrived(
+    session: AsyncSession,
+    task_id: uuid.UUID,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Task:
+    """Mark task as arrived at destination or pickup."""
+    task = await get_task(session, task_id)
+    if task.status == "created":
+        raise BadRequestError("Cannot mark unassigned task as arrived")
+
+    stmt = (
+        select(TripWaypoint)
+        .where(TripWaypoint.task_id == task_id, TripWaypoint.status == "pending")
+        .order_by(TripWaypoint.sequence_order)
+    )
+    res = await session.execute(stmt)
+    wp = res.scalars().first()
+    if wp:
+        wp.status = "arrived"
+        wp.actual_arrival = datetime.now(UTC)
+
+    if task.status == "assigned":
+        task.status = "en_route"
+
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="task",
+        entity_id=str(task.id),
+        action="mark_arrived",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        new_state={"status": task.status},
+    )
+    return task
+
+
+async def mark_task_completed(
+    session: AsyncSession,
+    task_id: uuid.UUID,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Task:
+    """Complete a task and its associated trip."""
+    task = await get_task(session, task_id)
+    if task.status == "completed":
+        return task
+    if task.status == "cancelled":
+        raise BadRequestError("Cannot complete a cancelled task")
+
+    req = TaskTransitionRequest(
+        status="completed", reason="Marked completed via action endpoint"
+    )
+    return await transition_task_status(
+        session, task_id, req, actor_id=actor_id, actor_role=actor_role
+    )
+
+
+async def auto_assign_task(
+    session: AsyncSession,
+    redis: Redis,
+    org_id: str,
+    task_id: uuid.UUID,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Task:
+    """Automatically find and assign the best available driver to a task."""
+    task = await get_task(session, task_id)
+    if task.status != "created":
+        raise ConflictError(
+            f"Task {task_id} is already in state '{task.status}' and cannot be auto-assigned"
+        )
+
+    req = DispatchMatchRequest(
+        task_id=task.id,
+        pickup_latitude=task.pickup_latitude,
+        pickup_longitude=task.pickup_longitude,
+        service_type=task.service_type,
+        max_candidates=5,
+    )
+    match_res = await match_dispatch_drivers(session, redis, org_id, req)
+    if not match_res.candidates:
+        raise NotFoundError(f"No available drivers found to auto-assign task {task_id}")
+
+    best = match_res.candidates[0]
+    trans_req = TaskTransitionRequest(
+        status="assigned",
+        driver_id=best.driver_id,
+        vehicle_id=best.vehicle_id,
+        reason=f"Auto-assigned (score: {best.match_score:.2f})",
+    )
+    return await transition_task_status(
+        session, task_id, trans_req, actor_id=actor_id, actor_role=actor_role
+    )
+
+
+async def suggest_vehicles_for_task(
+    session: AsyncSession,
+    redis: Redis,
+    org_id: str,
+    task_id: uuid.UUID,
+) -> list[DriverMatchCandidate]:
+    """Suggest ranked vehicles / drivers for a task based on proximity and ETA."""
+    task = await get_task(session, task_id)
+    req = DispatchMatchRequest(
+        task_id=task.id,
+        pickup_latitude=task.pickup_latitude,
+        pickup_longitude=task.pickup_longitude,
+        service_type=task.service_type,
+        max_candidates=10,
+    )
+    res = await match_dispatch_drivers(session, redis, org_id, req)
+    return res.candidates
+
+
+async def get_task_logs(
+    session: AsyncSession,
+    task_id: uuid.UUID,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[AuditLog]:
+    """Retrieve operational audit history for a specific task."""
+    stmt = (
+        select(AuditLog)
+        .where(AuditLog.entity_type == "task", AuditLog.entity_id == str(task_id))
+        .order_by(desc(AuditLog.created_at))
+        .limit(limit)
+        .offset(offset)
+    )
+    res = await session.execute(stmt)
+    return list(res.scalars().all())
+
+
+async def get_task_location_history(
+    session: AsyncSession,
+    task_id: uuid.UUID,
+) -> list[TripBreadcrumb]:
+    """Retrieve all GPS breadcrumbs recorded across trips executing this task."""
+    stmt = (
+        select(TripBreadcrumb)
+        .join(Trip, TripBreadcrumb.trip_id == Trip.id)
+        .where(Trip.task_id == task_id)
+        .order_by(TripBreadcrumb.recorded_at)
+    )
+    res = await session.execute(stmt)
+    return list(res.scalars().all())
+
+
+async def list_trips(
+    session: AsyncSession,
+    status: str | None = None,
+    driver_id: uuid.UUID | None = None,
+    vehicle_id: uuid.UUID | None = None,
+    task_id: uuid.UUID | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[Trip]:
+    """List trips matching optional filters with pagination."""
+    stmt = (
+        select(Trip)
+        .options(
+            selectinload(Trip.driver),
+            selectinload(Trip.vehicle),
+            selectinload(Trip.waypoints),
+        )
+        .order_by(desc(Trip.created_at))
+        .limit(limit)
+        .offset(offset)
+    )
+    if status:
+        stmt = stmt.where(Trip.status == status)
+    if driver_id:
+        stmt = stmt.where(Trip.driver_id == driver_id)
+    if vehicle_id:
+        stmt = stmt.where(Trip.vehicle_id == vehicle_id)
+    if task_id:
+        stmt = stmt.where(Trip.task_id == task_id)
+
+    res = await session.execute(stmt)
+    return list(res.scalars().all())
+
+
+async def create_trip_manual(
+    session: AsyncSession,
+    data: TripCreate,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Trip:
+    """Manually create a trip record."""
+    await get_driver(session, data.driver_id)
+    trip = Trip(
+        task_id=data.task_id,
+        driver_id=data.driver_id,
+        vehicle_id=data.vehicle_id,
+        status=data.status,
+        distance_meters=data.distance_meters,
+        duration_seconds=data.duration_seconds,
+        polyline=data.polyline,
+    )
+    session.add(trip)
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="trip",
+        entity_id=str(trip.id),
+        action="create_manual",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        new_state={"status": trip.status, "driver_id": str(trip.driver_id)},
+    )
+    return trip
+
+
+async def replace_trip(
+    session: AsyncSession,
+    trip_id: uuid.UUID,
+    data: TripCreate,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Trip:
+    """Full update of trip details."""
+    trip = await get_trip(session, trip_id)
+    old_state = {"status": trip.status, "driver_id": str(trip.driver_id)}
+
+    trip.task_id = data.task_id
+    trip.driver_id = data.driver_id
+    trip.vehicle_id = data.vehicle_id
+    trip.status = data.status
+    trip.distance_meters = data.distance_meters
+    trip.duration_seconds = data.duration_seconds
+    trip.polyline = data.polyline
+
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="trip",
+        entity_id=str(trip.id),
+        action="replace",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        old_state=old_state,
+        new_state={"status": trip.status, "driver_id": str(trip.driver_id)},
+    )
+    return trip
+
+
+async def update_trip(
+    session: AsyncSession,
+    trip_id: uuid.UUID,
+    data: TripUpdate,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Trip:
+    """Partial update of trip status or metrics."""
+    trip = await get_trip(session, trip_id)
+    old_state = {"status": trip.status}
+
+    if data.driver_id is not None:
+        trip.driver_id = data.driver_id
+    if data.vehicle_id is not None:
+        trip.vehicle_id = data.vehicle_id
+    if data.status is not None:
+        trip.status = data.status
+    if data.distance_meters is not None:
+        trip.distance_meters = data.distance_meters
+    if data.duration_seconds is not None:
+        trip.duration_seconds = data.duration_seconds
+    if data.polyline is not None:
+        trip.polyline = data.polyline
+    if data.end_time is not None:
+        trip.end_time = data.end_time
+
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="trip",
+        entity_id=str(trip.id),
+        action="update",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        old_state=old_state,
+        new_state={"status": trip.status},
+    )
+    return trip
+
+
+async def delete_trip(
+    session: AsyncSession,
+    trip_id: uuid.UUID,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> Trip:
+    """Cancel / soft delete a trip."""
+    trip = await get_trip(session, trip_id)
+    old_status = trip.status
+    trip.status = "cancelled"
+    trip.end_time = datetime.now(UTC)
+
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="trip",
+        entity_id=str(trip.id),
+        action="cancel",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        old_state={"status": old_status},
+        new_state={"status": "cancelled"},
+    )
+    return trip
+
+
+async def get_tracking_info(
+    session: AsyncSession,
+    redis: Redis,
+    org_id: str,
+    tracking_id: str,
+) -> TrackingInfoResponse:
+    """Retrieve unified customer tracking payload with driver details and live GPS telemetry."""
+    try:
+        task_uuid = uuid.UUID(tracking_id)
+    except ValueError:
+        raise BadRequestError(f"Invalid tracking ID format: {tracking_id}")
+
+    task = await get_task(session, task_uuid)
+
+    driver_summary: DriverTrackingSummary | None = None
+    vehicle_summary: VehicleTrackingSummary | None = None
+    live_loc: LiveLocationPoint | None = None
+    eta_mins: float | None = None
+    rem_dist_m: float | None = None
+
+    trip_stmt = (
+        select(Trip).where(Trip.task_id == task.id).order_by(Trip.created_at.desc())
+    )
+    trip_res = await session.execute(trip_stmt)
+    trip = trip_res.scalars().first()
+
+    driver_id = trip.driver_id if trip else None
+    if driver_id:
+        driver_stmt = (
+            select(Driver)
+            .options(selectinload(Driver.vehicle))
+            .where(Driver.id == driver_id)
+        )
+        d_res = await session.execute(driver_stmt)
+        driver = d_res.scalar_one_or_none()
+        if driver:
+            driver_summary = DriverTrackingSummary(
+                id=driver.id,
+                name=driver.name,
+                phone=driver.phone,
+            )
+            if driver.vehicle:
+                vehicle_summary = VehicleTrackingSummary(
+                    id=driver.vehicle.id,
+                    plate_number=driver.vehicle.plate_number,
+                    vehicle_class=driver.vehicle.vehicle_class,
+                    model=driver.vehicle.model,
+                )
+
+            pos_key = f"fleet:{org_id}:driver:{driver.id}:pos"
+            pos = await redis.hgetall(pos_key)
+            if pos:
+                d_lat = float(pos.get(b"latitude", pos.get("latitude", 0)))
+                d_lng = float(pos.get(b"longitude", pos.get("longitude", 0)))
+                raw_speed = pos.get(b"speed_mps", pos.get("speed_mps"))
+                raw_heading = pos.get(b"heading", pos.get("heading"))
+                raw_ts = pos.get(b"timestamp", pos.get("timestamp", ""))
+                speed = float(raw_speed) if raw_speed is not None else None
+                heading = float(raw_heading) if raw_heading is not None else None
+                ts = (
+                    raw_ts.decode("utf-8") if isinstance(raw_ts, bytes) else str(raw_ts)
+                )
+
+                live_loc = LiveLocationPoint(
+                    latitude=d_lat,
+                    longitude=d_lng,
+                    speed_mps=speed,
+                    heading=heading,
+                    timestamp=ts if ts else None,
+                )
+                target_lat = (
+                    task.dropoff_latitude
+                    if task.status in ("picked_up", "en_route")
+                    else task.pickup_latitude
+                )
+                target_lng = (
+                    task.dropoff_longitude
+                    if task.status in ("picked_up", "en_route")
+                    else task.pickup_longitude
+                )
+                rem_dist_m = round(
+                    haversine_distance_meters(d_lat, d_lng, target_lat, target_lng),
+                    1,
+                )
+                eta_mins = round(rem_dist_m / (8.33 * 60), 1)
+
+    return TrackingInfoResponse(
+        tracking_id=tracking_id,
+        task_id=task.id,
+        status=task.status,
+        service_type=task.service_type,
+        pickup_address=task.pickup_address,
+        dropoff_address=task.dropoff_address,
+        pickup_latitude=task.pickup_latitude,
+        pickup_longitude=task.pickup_longitude,
+        dropoff_latitude=task.dropoff_latitude,
+        dropoff_longitude=task.dropoff_longitude,
+        driver=driver_summary,
+        vehicle=vehicle_summary,
+        current_location=live_loc,
+        estimated_arrival_minutes=eta_mins,
+        remaining_distance_meters=rem_dist_m,
+    )

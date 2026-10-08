@@ -9,12 +9,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from jod562_gis_backend.models.fleet import (
     Driver,
     Task,
+    Trip,
     TripBreadcrumb,
     Vehicle,
 )
 from jod562_gis_backend.schemas.fleet import (
+    DriverPerformanceItem,
+    DriverPerformanceResponse,
     FleetAnalyticsSummary,
     FleetHeatmapResponse,
+    FleetMetricsResponse,
     HeatmapCell,
     TripReplayPoint,
     TripReplayResponse,
@@ -308,4 +312,85 @@ async def get_fleet_coverage_heatmap(
         total_drivers=len(driver_data),
         total_cells=len(cells),
         cells=cells,
+    )
+
+
+async def get_driver_performance(
+    session: AsyncSession,
+    driver_id: uuid.UUID | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> DriverPerformanceResponse:
+    """Retrieve operational performance analytics for drivers."""
+    stmt = select(Driver).order_by(Driver.name).limit(limit).offset(offset)
+    if driver_id:
+        stmt = stmt.where(Driver.id == driver_id)
+    d_res = await session.execute(stmt)
+    drivers = list(d_res.scalars().all())
+
+    items: list[DriverPerformanceItem] = []
+    for d in drivers:
+        t_stmt = select(Trip).where(Trip.driver_id == d.id)
+        t_res = await session.execute(t_stmt)
+        trips = list(t_res.scalars().all())
+
+        total_trips = len(trips)
+        completed_trips = sum(1 for t in trips if t.status == "completed")
+        cancelled_trips = sum(1 for t in trips if t.status == "cancelled")
+        total_dist_km = sum(t.distance_meters or 0.0 for t in trips) / 1000.0
+        total_dur_h = sum(t.duration_seconds or 0.0 for t in trips) / 3600.0
+        rate = round(
+            (completed_trips / total_trips * 100.0) if total_trips > 0 else 100.0, 1
+        )
+
+        items.append(
+            DriverPerformanceItem(
+                driver_id=d.id,
+                driver_name=d.name,
+                status=d.status,
+                total_trips=total_trips,
+                completed_trips=completed_trips,
+                cancelled_trips=cancelled_trips,
+                completion_rate=rate,
+                total_distance_km=round(total_dist_km, 2),
+                total_duration_hours=round(total_dur_h, 2),
+            )
+        )
+
+    return DriverPerformanceResponse(count=len(items), drivers=items)
+
+
+async def get_fleet_metrics(session: AsyncSession) -> FleetMetricsResponse:
+    """Aggregate fleet-wide operational counts and metrics."""
+    v_res = await session.execute(select(Vehicle.is_active))
+    v_rows = list(v_res.scalars().all())
+    total_vehicles = len(v_rows)
+    active_vehicles = sum(1 for a in v_rows if a)
+
+    d_res = await session.execute(select(Driver.status))
+    d_rows = list(d_res.scalars().all())
+    total_drivers = len(d_rows)
+    available_drivers = sum(1 for s in d_rows if s == "available")
+    busy_drivers = sum(1 for s in d_rows if s == "busy")
+
+    t_res = await session.execute(select(Trip.status))
+    t_rows = list(t_res.scalars().all())
+    active_trips = sum(1 for s in t_rows if s in ("initiated", "in_progress"))
+    completed_trips = sum(1 for s in t_rows if s == "completed")
+
+    tk_res = await session.execute(select(Task.status))
+    tk_rows = list(tk_res.scalars().all())
+    total_tasks = len(tk_rows)
+    completed_tasks = sum(1 for s in tk_rows if s == "completed")
+
+    return FleetMetricsResponse(
+        total_vehicles=total_vehicles,
+        active_vehicles=active_vehicles,
+        total_drivers=total_drivers,
+        available_drivers=available_drivers,
+        busy_drivers=busy_drivers,
+        active_trips=active_trips,
+        completed_trips=completed_trips,
+        total_tasks=total_tasks,
+        completed_tasks=completed_tasks,
     )

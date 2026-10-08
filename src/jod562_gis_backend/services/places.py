@@ -49,8 +49,7 @@ class PlacesService(BaseGISService):
             limit=params.limit,
             offset=params.offset,
         )
-        pois = [POIResponse.model_validate(rec) for rec in records]
-        return pois, total
+        return [POIResponse.model_validate(rec) for rec in records], total
 
     async def get_poi_by_id(self, poi_id: int) -> POIResponse:
         """Retrieve a single POI or raise NotFoundError."""
@@ -58,6 +57,27 @@ class PlacesService(BaseGISService):
         if record is None:
             raise NotFoundError(f"Point of interest with id {poi_id} not found")
         return POIResponse.model_validate(record)
+
+    async def get_place_by_id(self, place_id: int | str) -> POIResponse:
+        """Retrieve place details by integer or string identifier."""
+        clean_id: int | None = None
+        if isinstance(place_id, int):
+            clean_id = place_id
+        else:
+            s = str(place_id).strip()
+            if s.startswith("poi_") or s.startswith("place_"):
+                s = s.split("_", 1)[1]
+            try:
+                clean_id = int(s)
+            except ValueError:
+                clean_id = None
+
+        if clean_id is not None:
+            record = await self.repo.get_by_id(clean_id)
+            if record is not None:
+                return POIResponse.model_validate(record)
+
+        raise NotFoundError(f"Place with id '{place_id}' not found")
 
     async def reverse_geocode(
         self, location: Coordinate, radius_meters: float = 1000.0
@@ -74,10 +94,12 @@ class PlacesService(BaseGISService):
         limit: int = 10,
     ) -> GeocodeForwardResponse:
         """Forward geocode query text to matching candidates with proximity boost."""
-        candidates = await self.repo.forward_geocode_and_autocomplete(
-            query=query, location=location, limit=limit
+        return GeocodeForwardResponse(
+            query=query,
+            candidates=await self.repo.forward_geocode_and_autocomplete(
+                query=query, location=location, limit=limit
+            ),
         )
-        return GeocodeForwardResponse(query=query, candidates=candidates)
 
     async def autocomplete(
         self,
@@ -86,10 +108,12 @@ class PlacesService(BaseGISService):
         limit: int = 10,
     ) -> AutocompleteResponse:
         """Autocomplete suggestions for typeahead search with proximity bias."""
-        suggestions = await self.repo.forward_geocode_and_autocomplete(
-            query=query, location=location, limit=limit
+        return AutocompleteResponse(
+            query=query,
+            suggestions=await self.repo.forward_geocode_and_autocomplete(
+                query=query, location=location, limit=limit
+            ),
         )
-        return AutocompleteResponse(query=query, suggestions=suggestions)
 
 
 PlacesServiceDep = Annotated[PlacesService, Depends(PlacesService)]

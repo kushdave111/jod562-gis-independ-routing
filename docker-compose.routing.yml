@@ -54,10 +54,42 @@ services:
       - --listen-addresses
       - 0.0.0.0:3001
       - postgresql://${POSTGRES_USER:-jod562_user}:${POSTGRES_PASSWORD:-jod562_pass}@${MARTIN_POSTGRES_HOST:-host.docker.internal}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-jod562_gis}
+    healthcheck:
+      test: [ "CMD-SHELL", "wget --spider http://127.0.0.1:3001/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       gis-network:
         aliases:
           - gisserver
+
+  vroom:
+    image: ${VROOM_IMAGE:-ghcr.io/vroom-project/vroom-docker:latest}
+    container_name: jod562-vroom
+    restart: unless-stopped
+    ports:
+      - "8014:3000"
+    environment:
+      - VROOM_ROUTER=osrm
+      - VROOM_LOG=/conf
+    volumes:
+      - ./docker/routing/vroom:/conf
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -f http://localhost:3000/health || exit 1" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      osrm:
+        condition: service_healthy
+      valhalla:
+        condition: service_healthy
+    networks:
+      - gis-network
+
 
 networks:
   gis-network:

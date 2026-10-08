@@ -140,10 +140,10 @@ async def test_api_v1_places_endpoints():
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            # 1. Test search endpoint
-            resp = await client.get(
-                "/v1/places/pois/search",
-                params={"q": "City", "category_group": "tourism", "limit": 10},
+            # 1. Test search-text endpoint
+            resp = await client.post(
+                "/v1/places/search-text",
+                json={"text_query": "City", "category_group": "tourism", "limit": 10},
             )
             assert resp.status_code == 200
             body = resp.json()
@@ -158,7 +158,7 @@ async def test_api_v1_places_endpoints():
             mock_db.execute.side_effect = None
             mock_db.execute.return_value = single_result
 
-            resp_id = await client.get("/v1/places/pois/101")
+            resp_id = await client.get("/v1/places/101")
             assert resp_id.status_code == 200
             body_id = resp_id.json()
             assert body_id["success"] is True
@@ -169,7 +169,7 @@ async def test_api_v1_places_endpoints():
             not_found_result.scalar_one_or_none.return_value = None
             mock_db.execute.return_value = not_found_result
 
-            resp_404 = await client.get("/v1/places/pois/999")
+            resp_404 = await client.get("/v1/places/999")
             assert resp_404.status_code == 404
             body_404 = resp_404.json()
             assert body_404["success"] is False
@@ -246,13 +246,10 @@ async def test_places_geocoding_and_autocomplete_endpoints():
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            # 1. POST /v1/places/reverse-geocode
-            resp_post = await client.post(
-                "/v1/places/reverse-geocode",
-                json={
-                    "location": {"lat": 26.9239, "lng": 75.8267},
-                    "radius_meters": 1500.0,
-                },
+            # 1. GET /v1/geocode/location
+            resp_post = await client.get(
+                "/v1/geocode/location",
+                params={"lat": 26.9239, "lng": 75.8267, "radius": 1500.0},
             )
             assert resp_post.status_code == 200
             data_post = resp_post.json()
@@ -260,19 +257,19 @@ async def test_places_geocoding_and_autocomplete_endpoints():
             assert data_post["data"]["street"] == "Hawa Mahal Road"
             assert data_post["data"]["pincode"] == "302002"
 
-            # 2. GET /v1/places/reverse-geocode
+            # 2. GET /v1/geocode/location path variant
             resp_get = await client.get(
-                "/v1/places/reverse-geocode",
-                params={"lat": 26.9239, "lng": 75.8267, "radius": 1000.0},
+                "/v1/geocode/location/26.9239,75.8267",
+                params={"radius": 1000.0},
             )
             assert resp_get.status_code == 200
             data_get = resp_get.json()
             assert data_get["success"] is True
             assert data_get["data"]["locality"] == "Badi Choupad"
 
-            # 3. GET /v1/places/geocode/forward
+            # 3. GET /v1/geocode/address
             resp_fwd = await client.get(
-                "/v1/places/geocode/forward",
+                "/v1/geocode/address",
                 params={"q": "Hawa Mahal", "lat": 26.9, "lng": 75.8, "limit": 5},
             )
             assert resp_fwd.status_code == 200

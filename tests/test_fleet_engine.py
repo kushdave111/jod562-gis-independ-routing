@@ -9,7 +9,13 @@ from httpx import ASGITransport, AsyncClient
 from jod562_gis_backend.api.deps import get_db_session, get_redis
 from jod562_gis_backend.core.exceptions import BadRequestError, ConflictError
 from jod562_gis_backend.db.base import Base
-from jod562_gis_backend.db.tenant import sanitize_schema_name
+from jod562_gis_backend.db.tenant import (
+    get_fleet_table_classes,
+    get_fleet_tables,
+    list_org_schemas,
+    sanitize_schema_name,
+    sync_all_org_schemas,
+)
 from jod562_gis_backend.main import app
 from jod562_gis_backend.models.fleet import (
     Driver,
@@ -65,6 +71,7 @@ from jod562_gis_backend.services.fleet.webhooks import (
     dispatch_webhook_event,
     generate_webhook_signature,
 )
+from tests.conftest import InMemoryFakeRedis
 
 
 # ==========================================
@@ -72,7 +79,8 @@ from jod562_gis_backend.services.fleet.webhooks import (
 # ==========================================
 def test_schema_name_sanitization():
     """Verify that org_id values are sanitized into safe PostgreSQL schema identifiers."""
-    assert sanitize_schema_name("org_123") == "org_org_123"
+    assert sanitize_schema_name("org_123") == "org_123"
+    assert sanitize_schema_name("123") == "org_123"
     assert sanitize_schema_name("Acme-Corp!") == "org_acme_corp"
     assert sanitize_schema_name("  Tenant___99  ") == "org_tenant_99"
 
@@ -102,6 +110,54 @@ def test_fleet_models_registered_in_metadata():
     ]
     for table_name in expected:
         assert table_name in tables, f"Table {table_name} missing from Base.metadata"
+
+
+def test_fleet_tables_dependency_order():
+    """Verify fleet tables list satisfies foreign key dependency constraints."""
+    fleet_tables = get_fleet_tables()
+    names = [t.name for t in fleet_tables]
+    # vehicles must precede drivers because drivers.current_vehicle_id references vehicles.id
+    assert names.index("vehicles") < names.index("drivers")
+    # drivers and vehicles must precede tasks
+    assert names.index("drivers") < names.index("tasks")
+    assert names.index("vehicles") < names.index("tasks")
+    # tasks, drivers, vehicles must precede trips
+    assert names.index("tasks") < names.index("trips")
+    assert names.index("drivers") < names.index("trips")
+    assert names.index("vehicles") < names.index("trips")
+    # trips must precede trip_waypoints and trip_breadcrumbs
+    assert names.index("trips") < names.index("trip_waypoints")
+    assert names.index("trips") < names.index("trip_breadcrumbs")
+
+
+def test_dynamic_fleet_models_discovery():
+    """Verify get_fleet_table_classes dynamically discovers all fleet models in models/fleet.py."""
+    classes = get_fleet_table_classes()
+    class_names = {c.__name__ for c in classes}
+    expected = {
+        "AuditLog",
+        "DeliveryVehicle",
+        "Driver",
+        "Geofence",
+        "Task",
+        "Trip",
+        "TripBreadcrumb",
+        "TripWaypoint",
+        "Vehicle",
+        "WebhookSubscription",
+    }
+    assert expected.issubset(class_names)
+    assert len(classes) >= len(expected)
+
+
+@pytest.mark.asyncio
+async def test_sync_all_org_schemas_handling():
+    """Verify sync_all_org_schemas executes cleanly across schemas."""
+    mock_session = AsyncMock()
+    schemas = await list_org_schemas(mock_session)
+    assert isinstance(schemas, list)
+    result = await sync_all_org_schemas(mock_session)
+    assert isinstance(result, list)
 
 
 # ==========================================
@@ -593,52 +649,6 @@ async def test_dispatch_matching_general_and_vertical():
 # ==========================================
 # 7. FastAPI Endpoint Integration Tests
 # ==========================================
-class InMemoryFakeRedis:
-    def __init__(self) -> None:
-        self.data: dict[str, Any] = {}
-        self.hashes: dict[str, dict[str, str]] = {}
-        self.published: list[tuple[str, str]] = []
-
-    async def get(self, key: str) -> Any:
-        return self.data.get(key)
-
-    async def set(self, key: str, val: Any, ex: int | None = None) -> bool:
-        self.data[key] = val
-        return True
-
-    async def exists(self, key: str) -> int:
-        return 1 if key in self.data else 0
-
-    async def ping(self) -> bool:
-        return True
-
-    async def hget(self, name: str, key: str) -> str | None:
-        return self.hashes.get(name, {}).get(key)
-
-    async def hgetall(self, name: str) -> dict[str, str]:
-        return self.hashes.get(name, {})
-
-    async def hset(
-        self, name: str, mapping: dict[str, str] | None = None, **kwargs: Any
-    ) -> int:
-        h = self.hashes.setdefault(name, {})
-        if mapping:
-            h.update(mapping)
-        if kwargs:
-            h.update({k: str(v) for k, v in kwargs.items()})
-        return len(h)
-
-    async def zrange(self, name: str, start: int, end: int) -> list[Any]:
-        return self.data.get(name, [])
-
-    async def geoadd(self, name: str, values: tuple) -> int:
-        lst = self.data.setdefault(name, [])
-        lst.append(values[2].encode() if isinstance(values[2], str) else values[2])
-        return 1
-
-    async def publish(self, channel: str, message: str) -> int:
-        self.published.append((channel, message))
-        return 1
 
 
 @pytest.mark.asyncio
@@ -665,7 +675,7 @@ async def test_fleet_endpoints_authentication():
         }
     )
 
-    _PROVISIONED_SCHEMAS.add("org_org_dev")
+    _PROVISIONED_SCHEMAS.add("org_dev")
 
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
@@ -724,7 +734,7 @@ async def test_tenant_provision_endpoint():
     )
 
     _PROVISIONED_SCHEMAS.add("org_hyper_logistics")
-    _PROVISIONED_SCHEMAS.add("org_org_superadmin")
+    _PROVISIONED_SCHEMAS.add("org_superadmin")
 
     mock_db = AsyncMock()
 
@@ -758,7 +768,7 @@ async def test_tenant_provision_endpoint():
             assert res_default.status_code == 201
             data_default = res_default.json()["data"]
             assert data_default["org_id"] == "org_superadmin"
-            assert data_default["schema_name"] == "org_org_superadmin"
+            assert data_default["schema_name"] == "org_superadmin"
         finally:
             app.dependency_overrides.clear()
 
@@ -934,7 +944,7 @@ async def test_batch_api_endpoints_and_validation():
             "monthly_usage": 50,
         }
     )
-    _PROVISIONED_SCHEMAS.add("org_org_batch_test")
+    _PROVISIONED_SCHEMAS.add("org_batch_test")
 
     mock_db = make_mock_session()
     empty_res = MagicMock()
@@ -976,9 +986,9 @@ async def test_batch_api_endpoints_and_validation():
             assert res_vehicles.status_code == 201
             assert len(res_vehicles.json()["data"]) == 2
 
-            # 3. POST /v1/fleet/tasks/batch
+            # 3. POST /v1/fleet/tasks/batch-create
             res_tasks = await client.post(
-                "/v1/fleet/tasks/batch",
+                "/v1/fleet/tasks/batch-create",
                 headers={"X-API-Key": raw_key},
                 json={
                     "tasks": [
@@ -1005,7 +1015,7 @@ async def test_batch_api_endpoints_and_validation():
                 for _ in range(101)
             ]
             res_overflow = await client.post(
-                "/v1/fleet/tasks/batch",
+                "/v1/fleet/tasks/batch-create",
                 headers={"X-API-Key": raw_key},
                 json={"tasks": overflow_tasks},
             )
@@ -1285,7 +1295,7 @@ async def test_new_modules_api_endpoints():
             "monthly_usage": 50,
         }
     )
-    _PROVISIONED_SCHEMAS.add("org_org_all_features")
+    _PROVISIONED_SCHEMAS.add("org_all_features")
 
     mock_db = make_mock_session()
     empty_res = MagicMock()
@@ -1451,7 +1461,7 @@ async def test_route_optimizer_api_endpoints():
             "monthly_usage": 50,
         }
     )
-    _PROVISIONED_SCHEMAS.add(f"org_{org_id}")
+    _PROVISIONED_SCHEMAS.add(sanitize_schema_name(org_id))
     mock_db = make_mock_session()
 
     payload = {
@@ -1477,9 +1487,9 @@ async def test_route_optimizer_api_endpoints():
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            # 1. POST /v1/fleet/dispatch/optimize
+            # 1. POST /v1/fleet/optimize-routes
             res_fleet = await client.post(
-                "/v1/fleet/dispatch/optimize",
+                "/v1/fleet/optimize-routes",
                 headers={"X-API-Key": raw_key},
                 json=payload,
             )
@@ -1577,7 +1587,7 @@ async def test_fleet_heatmap_api_endpoint():
             "monthly_usage": 50,
         }
     )
-    _PROVISIONED_SCHEMAS.add(f"org_{org_id}")
+    _PROVISIONED_SCHEMAS.add(sanitize_schema_name(org_id))
     mock_db = make_mock_session()
 
     app.dependency_overrides[get_redis] = lambda: fake_redis
@@ -1670,3 +1680,911 @@ async def test_automated_waypoint_arrival_detection():
     assert res["ingested_count"] == 1
     assert waypoint.status == "arrived"
     assert waypoint.actual_arrival == now
+
+
+@pytest.mark.asyncio
+async def test_phase_1_driver_and_vehicle_management_api():
+    """Verify Driver and Vehicle CRUD, Vehicle management, and Webhook ID endpoints."""
+    import orjson
+
+    from jod562_gis_backend.auth.api_key import hash_api_key
+    from jod562_gis_backend.db.tenant import _PROVISIONED_SCHEMAS
+
+    fake_redis = InMemoryFakeRedis()
+    raw_key = "jod_live_phase1_key_9999"
+    key_hash = hash_api_key(raw_key)
+    org_id = "org_phase1_test"
+
+    fake_redis.data[f"apikey:{key_hash}"] = orjson.dumps(
+        {
+            "key_id": "key_uuid_phase1",
+            "org_id": org_id,
+            "tenant_id": "tenant_phase1_test",
+            "is_revoked": False,
+            "monthly_quota": 100000,
+            "monthly_usage": 10,
+        }
+    )
+    _PROVISIONED_SCHEMAS.add(sanitize_schema_name(org_id))
+
+    mock_db = make_mock_session()
+
+    driver_id = uuid.uuid4()
+    mock_driver = Driver(
+        id=driver_id,
+        name="Test Driver",
+        phone="+919876543299",
+        license_number="LIC-PHASE1",
+        status="available",
+        metadata_json={},
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    vehicle_id = uuid.uuid4()
+    mock_vehicle = Vehicle(
+        id=vehicle_id,
+        plate_number="DL01XX9999",
+        vehicle_class="4W",
+        make="Tata",
+        model="Ace",
+        is_active=True,
+        odometer_km=120.0,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    task_id = uuid.uuid4()
+    mock_task = Task(
+        id=task_id,
+        status="created",
+        pickup_latitude=28.61,
+        pickup_longitude=77.20,
+        dropoff_latitude=28.62,
+        dropoff_longitude=77.21,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    webhook_id = uuid.uuid4()
+    mock_webhook = WebhookSubscription(
+        id=webhook_id,
+        url="https://example.com/webhook",
+        secret_token="secret",
+        subscribed_events=["task.created"],
+        is_active=True,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    def mock_execute(stmt: Any) -> Any:
+        stmt_str = str(stmt)
+        res = MagicMock()
+        if "FROM drivers" in stmt_str and "drivers.id =" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_driver
+            res.scalars.return_value.all.return_value = [mock_driver]
+        elif "FROM vehicles" in stmt_str and "vehicles.id =" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_vehicle
+            res.scalars.return_value.all.return_value = [mock_vehicle]
+        elif "FROM vehicles" in stmt_str and "vehicles.plate_number" in stmt_str:
+            res.scalar_one_or_none.return_value = None
+        elif "FROM tasks" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_task
+            res.scalars.return_value.all.return_value = [mock_task]
+        elif "FROM trips" in stmt_str:
+            res.scalars.return_value.all.return_value = []
+        elif "FROM webhook_subscriptions" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_webhook
+            res.scalars.return_value.all.return_value = [mock_webhook]
+        else:
+            res.scalar_one_or_none.return_value = None
+            res.scalars.return_value.all.return_value = []
+        return res
+
+    mock_db.execute.side_effect = mock_execute
+
+    app.dependency_overrides[get_redis] = lambda: fake_redis
+    app.dependency_overrides[get_db_session] = lambda: mock_db
+
+    headers = {"X-API-Key": raw_key}
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            # 1. GET /v1/fleet/drivers/{id}
+            r_get_d = await client.get(
+                f"/v1/fleet/drivers/{driver_id}", headers=headers
+            )
+            assert r_get_d.status_code == 200
+            assert r_get_d.json()["data"]["name"] == "Test Driver"
+
+            # 2. PUT /v1/fleet/drivers/{id}
+            r_put_d = await client.put(
+                f"/v1/fleet/drivers/{driver_id}",
+                headers=headers,
+                json={
+                    "name": "Updated Driver Name",
+                    "phone": "+919876543299",
+                    "license_number": "LIC-PHASE1",
+                    "status": "available",
+                },
+            )
+            assert r_put_d.status_code == 200
+            assert r_put_d.json()["data"]["name"] == "Updated Driver Name"
+
+            # 3. PATCH /v1/fleet/drivers/{id}
+            r_patch_d = await client.patch(
+                f"/v1/fleet/drivers/{driver_id}",
+                headers=headers,
+                json={"status": "offline"},
+            )
+            assert r_patch_d.status_code == 200
+            assert r_patch_d.json()["data"]["status"] == "offline"
+
+            # 4. DELETE /v1/fleet/drivers/{id}
+            r_del_d = await client.delete(
+                f"/v1/fleet/drivers/{driver_id}", headers=headers
+            )
+            assert r_del_d.status_code == 200
+            assert r_del_d.json()["data"]["deleted"] is True
+
+            # 5. GET /v1/fleet/vehicles/{vehicle_id}
+            r_get_v = await client.get(
+                f"/v1/fleet/vehicles/{vehicle_id}", headers=headers
+            )
+            assert r_get_v.status_code == 200
+            assert r_get_v.json()["data"]["plate_number"] == "DL01XX9999"
+
+            # 6. PUT /v1/fleet/vehicles/{vehicle_id}
+            r_put_v = await client.put(
+                f"/v1/fleet/vehicles/{vehicle_id}",
+                headers=headers,
+                json={
+                    "plate_number": "DL01XX9999",
+                    "vehicle_class": "4W",
+                    "make": "Tata",
+                    "model": "Ace Gold",
+                    "odometer_km": 150.0,
+                },
+            )
+            assert r_put_v.status_code == 200
+            assert r_put_v.json()["data"]["model"] == "Ace Gold"
+
+            # 7. PATCH /v1/fleet/vehicles/{vehicle_id}
+            r_patch_v = await client.patch(
+                f"/v1/fleet/vehicles/{vehicle_id}",
+                headers=headers,
+                json={"odometer_km": 200.0},
+            )
+            assert r_patch_v.status_code == 200
+            assert r_patch_v.json()["data"]["odometer_km"] == 200.0
+
+            # 8. GET /v1/fleet/vehicles/{id}/history
+            r_hist = await client.get(
+                f"/v1/fleet/vehicles/{vehicle_id}/history", headers=headers
+            )
+            assert r_hist.status_code == 200
+            assert r_hist.json()["data"]["total_trips"] == 0
+
+            # 9. POST /v1/fleet/vehicles/{vehicle_id}/assign
+            r_assign = await client.post(
+                f"/v1/fleet/vehicles/{vehicle_id}/assign",
+                headers=headers,
+                json={"task_ids": [str(task_id)]},
+            )
+            assert r_assign.status_code == 200
+            assert len(r_assign.json()["data"]) == 1
+
+            # 10. POST /v1/fleet/vehicles/{vehicle_id}/unassign
+            r_unassign = await client.post(
+                f"/v1/fleet/vehicles/{vehicle_id}/unassign",
+                headers=headers,
+                json={"task_ids": [str(task_id)]},
+            )
+            assert r_unassign.status_code == 200
+
+            # 11. POST /v1/fleet/vehicles/{vehicle_id}/location
+            r_loc = await client.post(
+                f"/v1/fleet/vehicles/{vehicle_id}/location",
+                headers=headers,
+                json={
+                    "latitude": 28.6139,
+                    "longitude": 77.2090,
+                    "speed_mps": 10.0,
+                },
+            )
+            assert r_loc.status_code == 200
+            assert r_loc.json()["data"]["latitude"] == 28.6139
+
+            # 12. POST /v1/fleet/vehicles/{vehicle_id}/telemetry
+            now_iso = datetime.now(UTC).isoformat()
+            r_telem = await client.post(
+                f"/v1/fleet/vehicles/{vehicle_id}/telemetry",
+                headers=headers,
+                json={
+                    "points": [
+                        {
+                            "latitude": 28.6140,
+                            "longitude": 77.2091,
+                            "timestamp": now_iso,
+                        }
+                    ]
+                },
+            )
+            assert r_telem.status_code == 200
+            assert r_telem.json()["data"]["points_ingested"] == 1
+
+            # 13. POST /v1/fleet/vehicles/search
+            r_search = await client.post(
+                "/v1/fleet/vehicles/search",
+                headers=headers,
+                json={
+                    "latitude": 28.6139,
+                    "longitude": 77.2090,
+                    "radius_meters": 5000.0,
+                },
+            )
+            assert r_search.status_code == 200
+            assert "vehicles" in r_search.json()["data"]
+
+            # 14. DELETE /v1/fleet/vehicles/{vehicle_id}
+            r_del_v = await client.delete(
+                f"/v1/fleet/vehicles/{vehicle_id}", headers=headers
+            )
+            assert r_del_v.status_code == 200
+            assert r_del_v.json()["data"]["deleted"] is True
+
+            # 15. GET /v1/fleet/webhooks/{id}
+            r_get_wh = await client.get(
+                f"/v1/fleet/webhooks/{webhook_id}", headers=headers
+            )
+            assert r_get_wh.status_code == 200
+            assert r_get_wh.json()["data"]["url"] == "https://example.com/webhook"
+
+            # 16. DELETE /v1/fleet/webhooks/{id}
+            r_del_wh = await client.delete(
+                f"/v1/fleet/webhooks/{webhook_id}", headers=headers
+            )
+            assert r_del_wh.status_code == 200
+            assert r_del_wh.json()["data"]["deleted"] is True
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_phase_2_task_and_trip_lifecycle_api():
+    """Verify Task CRUD, lifecycle shortcuts (arrive, complete, auto-assign, suggest, logs, breadcrumbs) and Trip CRUD."""
+    import orjson
+
+    from jod562_gis_backend.auth.api_key import hash_api_key
+    from jod562_gis_backend.db.tenant import _PROVISIONED_SCHEMAS
+
+    fake_redis = InMemoryFakeRedis()
+    raw_key = "jod_live_phase2_key_8888"
+    key_hash = hash_api_key(raw_key)
+    org_id = "org_phase2_test"
+
+    fake_redis.data[f"apikey:{key_hash}"] = orjson.dumps(
+        {
+            "key_id": "key_uuid_phase2",
+            "org_id": org_id,
+            "tenant_id": "tenant_phase2_test",
+            "is_revoked": False,
+            "monthly_quota": 100000,
+            "monthly_usage": 10,
+        }
+    )
+    _PROVISIONED_SCHEMAS.add(sanitize_schema_name(org_id))
+
+    mock_db = make_mock_session()
+
+    driver_id = uuid.uuid4()
+    mock_driver = Driver(
+        id=driver_id,
+        name="Auto Driver",
+        phone="+919876543211",
+        license_number="LIC-AUTO",
+        status="available",
+        metadata_json={},
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    fake_redis.hashes[f"fleet:{org_id}:driver:{driver_id}:pos"] = {
+        "latitude": "28.6139",
+        "longitude": "77.2090",
+        "status": "available",
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+
+    task_id = uuid.uuid4()
+    mock_task = Task(
+        id=task_id,
+        status="created",
+        pickup_latitude=28.6140,
+        pickup_longitude=77.2091,
+        dropoff_latitude=28.6200,
+        dropoff_longitude=77.2100,
+        service_type="food",
+        metadata_json={},
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    trip_id = uuid.uuid4()
+    mock_trip = Trip(
+        id=trip_id,
+        task_id=task_id,
+        driver_id=driver_id,
+        status="initiated",
+        distance_meters=1500.0,
+        duration_seconds=300.0,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    mock_task.trips = [mock_trip]
+
+    def mock_execute(stmt: Any) -> Any:
+        stmt_str = str(stmt)
+        res = MagicMock()
+        if "FROM tasks" in stmt_str and "tasks.id =" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_task
+            res.scalars.return_value.all.return_value = [mock_task]
+        elif "FROM drivers" in stmt_str and "drivers.id =" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_driver
+            res.scalars.return_value.all.return_value = [mock_driver]
+        elif "FROM drivers" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_driver
+            res.scalars.return_value.all.return_value = [mock_driver]
+        elif "FROM trips" in stmt_str and "trips.id =" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_trip
+            res.scalars.return_value.all.return_value = [mock_trip]
+        elif "FROM trips" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_trip
+            res.scalars.return_value.all.return_value = [mock_trip]
+        elif "FROM trip_waypoints" in stmt_str:
+            res.scalar_one_or_none.return_value = None
+            res.scalars.return_value.all.return_value = []
+            res.scalars.return_value.first.return_value = None
+        elif "FROM trip_breadcrumbs" in stmt_str:
+            res.scalars.return_value.all.return_value = []
+        elif "FROM audit_logs" in stmt_str:
+            res.scalars.return_value.all.return_value = []
+        else:
+            res.scalar_one_or_none.return_value = None
+            res.scalars.return_value.all.return_value = []
+        return res
+
+    mock_db.execute.side_effect = mock_execute
+
+    app.dependency_overrides[get_redis] = lambda: fake_redis
+    app.dependency_overrides[get_db_session] = lambda: mock_db
+
+    headers = {"X-API-Key": raw_key}
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            # 1. PUT /v1/fleet/tasks/{id}
+            r_put_t = await client.put(
+                f"/v1/fleet/tasks/{task_id}",
+                headers=headers,
+                json={
+                    "pickup_latitude": 28.6140,
+                    "pickup_longitude": 77.2091,
+                    "dropoff_latitude": 28.6200,
+                    "dropoff_longitude": 77.2100,
+                    "service_type": "food",
+                    "pickup_address": "Main Street 1",
+                },
+            )
+            assert r_put_t.status_code == 200
+            assert r_put_t.json()["data"]["pickup_address"] == "Main Street 1"
+
+            # 2. PATCH /v1/fleet/tasks/{id}
+            r_patch_t = await client.patch(
+                f"/v1/fleet/tasks/{task_id}",
+                headers=headers,
+                json={"dropoff_address": "Market 42"},
+            )
+            assert r_patch_t.status_code == 200
+
+            # 3. GET /v1/fleet/tasks/{id}/suggest-vehicles
+            r_sugg = await client.get(
+                f"/v1/fleet/tasks/{task_id}/suggest-vehicles",
+                headers=headers,
+            )
+            assert r_sugg.status_code == 200
+            assert "candidates" in r_sugg.json()["data"]
+
+            # 4. POST /v1/fleet/tasks/{id}/auto-assign
+            r_auto = await client.post(
+                f"/v1/fleet/tasks/{task_id}/auto-assign",
+                headers=headers,
+            )
+            assert r_auto.status_code == 200
+            assert r_auto.json()["data"]["status"] == "assigned"
+
+            # 5. POST /v1/fleet/tasks/{id}/arrive
+            r_arr = await client.post(
+                f"/v1/fleet/tasks/{task_id}/arrive",
+                headers=headers,
+            )
+            assert r_arr.status_code == 200
+            assert r_arr.json()["data"]["status"] == "en_route"
+
+            # 6. POST /v1/fleet/tasks/{id}/complete
+            r_comp = await client.post(
+                f"/v1/fleet/tasks/{task_id}/complete",
+                headers=headers,
+            )
+            assert r_comp.status_code == 200
+            assert r_comp.json()["data"]["status"] == "completed"
+
+            # 7. GET /v1/fleet/tasks/{id}/logs
+            r_logs = await client.get(
+                f"/v1/fleet/tasks/{task_id}/logs",
+                headers=headers,
+            )
+            assert r_logs.status_code == 200
+
+            # 8. GET /v1/fleet/tasks/{task_id}/location-history
+            r_loc_hist = await client.get(
+                f"/v1/fleet/tasks/{task_id}/location-history",
+                headers=headers,
+            )
+            assert r_loc_hist.status_code == 200
+
+            # 9. DELETE /v1/fleet/tasks/{id}
+            r_del_t = await client.delete(
+                f"/v1/fleet/tasks/{task_id}",
+                headers=headers,
+            )
+            assert r_del_t.status_code == 200
+
+            # 10. GET /v1/fleet/trips
+            r_trips = await client.get("/v1/fleet/trips", headers=headers)
+            assert r_trips.status_code == 200
+            assert len(r_trips.json()["data"]) == 1
+
+            # 11. POST /v1/fleet/trips
+            r_post_trip = await client.post(
+                "/v1/fleet/trips",
+                headers=headers,
+                json={
+                    "driver_id": str(driver_id),
+                    "distance_meters": 2000.0,
+                    "duration_seconds": 450.0,
+                },
+            )
+            assert r_post_trip.status_code == 201
+
+            # 12. PUT /v1/fleet/trips/{id}
+            r_put_trip = await client.put(
+                f"/v1/fleet/trips/{trip_id}",
+                headers=headers,
+                json={
+                    "driver_id": str(driver_id),
+                    "distance_meters": 2500.0,
+                    "duration_seconds": 500.0,
+                    "status": "in_progress",
+                },
+            )
+            assert r_put_trip.status_code == 200
+            assert r_put_trip.json()["data"]["distance_meters"] == 2500.0
+
+            # 13. PATCH /v1/fleet/trips/{id}
+            r_patch_trip = await client.patch(
+                f"/v1/fleet/trips/{trip_id}",
+                headers=headers,
+                json={"status": "completed"},
+            )
+            assert r_patch_trip.status_code == 200
+            assert r_patch_trip.json()["data"]["status"] == "completed"
+
+            # 14. DELETE /v1/fleet/trips/{id}
+            r_del_trip = await client.delete(
+                f"/v1/fleet/trips/{trip_id}",
+                headers=headers,
+            )
+            assert r_del_trip.status_code == 200
+            assert r_del_trip.json()["data"]["deleted"] is True
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_phase_3_webhooks_events_tracking_analytics_api():
+    """Verify Phase 3 endpoints: Webhooks PUT/PATCH, Events, Tracking Info, Driver Performance, Fleet Metrics."""
+    import orjson
+
+    from jod562_gis_backend.auth.api_key import hash_api_key
+    from jod562_gis_backend.db.tenant import _PROVISIONED_SCHEMAS
+    from jod562_gis_backend.models.fleet import AuditLog, WebhookSubscription
+
+    fake_redis = InMemoryFakeRedis()
+    raw_key = "jod_live_phase3_key_7777"
+    key_hash = hash_api_key(raw_key)
+    org_id = "org_phase3_test"
+
+    fake_redis.data[f"apikey:{key_hash}"] = orjson.dumps(
+        {
+            "key_id": "key_uuid_phase3",
+            "org_id": org_id,
+            "tenant_id": "tenant_phase3_test",
+            "is_revoked": False,
+            "monthly_quota": 100000,
+            "monthly_usage": 10,
+        }
+    )
+    _PROVISIONED_SCHEMAS.add(sanitize_schema_name(org_id))
+
+    mock_db = make_mock_session()
+
+    vehicle_id = uuid.uuid4()
+    mock_vehicle = Vehicle(
+        id=vehicle_id,
+        plate_number="DL-01-AB-1234",
+        vehicle_class="2W",
+        model="Electric Scooter",
+        is_active=True,
+        maintenance_flags={},
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    driver_id = uuid.uuid4()
+    mock_driver = Driver(
+        id=driver_id,
+        name="Phase3 Driver",
+        phone="+919876543210",
+        license_number="LIC-PHASE3",
+        status="available",
+        current_vehicle_id=vehicle_id,
+        metadata_json={},
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    mock_driver.vehicle = mock_vehicle
+
+    fake_redis.hashes[f"fleet:{org_id}:driver:{driver_id}:pos"] = {
+        "latitude": "28.6150",
+        "longitude": "77.2095",
+        "speed_mps": "8.5",
+        "heading": "45.0",
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+
+    task_id = uuid.uuid4()
+    mock_task = Task(
+        id=task_id,
+        status="en_route",
+        pickup_latitude=28.6140,
+        pickup_longitude=77.2091,
+        pickup_address="Pickup 123",
+        dropoff_latitude=28.6200,
+        dropoff_longitude=77.2100,
+        dropoff_address="Dropoff 456",
+        service_type="food",
+        metadata_json={},
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    trip_id = uuid.uuid4()
+    mock_trip = Trip(
+        id=trip_id,
+        task_id=task_id,
+        driver_id=driver_id,
+        status="in_progress",
+        distance_meters=2500.0,
+        duration_seconds=600.0,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    mock_task.trips = [mock_trip]
+
+    webhook_id = uuid.uuid4()
+    mock_webhook = WebhookSubscription(
+        id=webhook_id,
+        url="https://example.com/webhook",
+        secret_token="supersecrettoken123456",
+        subscribed_events=["task.created"],
+        is_active=True,
+        description="Phase3 Webhook",
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    mock_audit_log = AuditLog(
+        id=101,
+        entity_type="task",
+        entity_id=str(task_id),
+        action="create",
+        actor_id="actor_phase3",
+        actor_role="api_key",
+        old_state=None,
+        new_state={"status": "created"},
+        details=None,
+        created_at=datetime.now(UTC),
+    )
+
+    def mock_execute(stmt: Any) -> Any:
+        stmt_str = str(stmt)
+        res = MagicMock()
+        if (
+            "FROM webhook_subscriptions" in stmt_str
+            and "webhook_subscriptions.id =" in stmt_str
+        ):
+            res.scalar_one_or_none.return_value = mock_webhook
+            res.scalars.return_value.all.return_value = [mock_webhook]
+        elif "FROM webhook_subscriptions" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_webhook
+            res.scalars.return_value.all.return_value = [mock_webhook]
+        elif "FROM audit_logs" in stmt_str and "audit_logs.id =" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_audit_log
+            res.scalars.return_value.all.return_value = [mock_audit_log]
+        elif "FROM audit_logs" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_audit_log
+            res.scalars.return_value.all.return_value = [mock_audit_log]
+        elif "FROM tasks" in stmt_str and "tasks.id =" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_task
+            res.scalars.return_value.all.return_value = [mock_task]
+        elif "FROM tasks" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_task
+            res.scalars.return_value.all.return_value = [mock_task]
+            res.all.return_value = [("en_route", mock_task.created_at)]
+        elif "FROM drivers" in stmt_str and "drivers.id =" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_driver
+            res.scalars.return_value.all.return_value = [mock_driver]
+        elif "FROM drivers" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_driver
+            res.scalars.return_value.all.return_value = [mock_driver]
+        elif "FROM vehicles" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_vehicle
+            res.scalars.return_value.all.return_value = [mock_vehicle]
+        elif "FROM trips" in stmt_str and "trips.id =" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_trip
+            res.scalars.return_value.all.return_value = [mock_trip]
+        elif "FROM trips" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_trip
+            res.scalars.return_value.all.return_value = [mock_trip]
+            res.scalars.return_value.first.return_value = mock_trip
+        else:
+            res.scalar_one_or_none.return_value = None
+            res.scalars.return_value.all.return_value = []
+        return res
+
+    mock_db.execute.side_effect = mock_execute
+
+    app.dependency_overrides[get_redis] = lambda: fake_redis
+    app.dependency_overrides[get_db_session] = lambda: mock_db
+
+    headers = {"X-API-Key": raw_key}
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            # 1. PUT /v1/fleet/webhooks/{id}
+            r_put_wh = await client.put(
+                f"/v1/fleet/webhooks/{webhook_id}",
+                headers=headers,
+                json={
+                    "url": "https://example.com/updated-webhook",
+                    "secret_token": "updatedsecrettoken123456",
+                    "subscribed_events": ["task.completed", "geofence.enter"],
+                    "description": "Updated Webhook",
+                },
+            )
+            assert r_put_wh.status_code == 200
+            assert (
+                r_put_wh.json()["data"]["url"] == "https://example.com/updated-webhook"
+            )
+
+            # 2. PATCH /v1/fleet/webhooks/{id}
+            r_patch_wh = await client.patch(
+                f"/v1/fleet/webhooks/{webhook_id}",
+                headers=headers,
+                json={"is_active": False},
+            )
+            assert r_patch_wh.status_code == 200
+            assert r_patch_wh.json()["data"]["is_active"] is False
+
+            # 3. GET /v1/fleet/events
+            r_events = await client.get("/v1/fleet/events", headers=headers)
+            assert r_events.status_code == 200
+            assert len(r_events.json()["data"]) >= 1
+            assert r_events.json()["data"][0]["action"] == "create"
+
+            # 4. GET /v1/fleet/events/{id}
+            r_single_event = await client.get("/v1/fleet/events/101", headers=headers)
+            assert r_single_event.status_code == 200
+            assert r_single_event.json()["data"]["id"] == 101
+
+            # 5. GET /v1/fleet/tracking-info/{tracking_id}
+            r_track = await client.get(
+                f"/v1/fleet/tracking-info/{task_id}", headers=headers
+            )
+            assert r_track.status_code == 200
+            track_data = r_track.json()["data"]
+            assert track_data["status"] == "en_route"
+            assert track_data["driver"]["name"] == "Phase3 Driver"
+            assert track_data["vehicle"]["plate_number"] == "DL-01-AB-1234"
+            assert track_data["current_location"]["latitude"] == 28.6150
+            assert track_data["remaining_distance_meters"] is not None
+
+            # 6. GET /v1/fleet/analytics/driver-performance
+            r_perf = await client.get(
+                "/v1/fleet/analytics/driver-performance", headers=headers
+            )
+            assert r_perf.status_code == 200
+            assert r_perf.json()["data"]["count"] >= 1
+            assert r_perf.json()["data"]["drivers"][0]["driver_name"] == "Phase3 Driver"
+
+            # 7. GET /v1/fleet/metrics
+            r_metrics = await client.get("/v1/fleet/metrics", headers=headers)
+            assert r_metrics.status_code == 200
+            m_data = r_metrics.json()["data"]
+            assert "total_vehicles" in m_data
+            assert "available_drivers" in m_data
+            assert "active_trips" in m_data
+            assert "total_tasks" in m_data
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_phase_4_delivery_vehicles_api():
+    """Verify Phase 4 endpoints: Delivery Vehicles CRUD and Unassign operations."""
+    import orjson
+
+    from jod562_gis_backend.auth.api_key import hash_api_key
+    from jod562_gis_backend.db.tenant import _PROVISIONED_SCHEMAS
+    from jod562_gis_backend.models.fleet import DeliveryVehicle
+
+    fake_redis = InMemoryFakeRedis()
+    raw_key = "jod_live_phase4_key_6666"
+    key_hash = hash_api_key(raw_key)
+    org_id = "org_phase4_test"
+
+    fake_redis.data[f"apikey:{key_hash}"] = orjson.dumps(
+        {
+            "key_id": "key_uuid_phase4",
+            "org_id": org_id,
+            "tenant_id": "tenant_phase4_test",
+            "is_revoked": False,
+            "monthly_quota": 100000,
+            "monthly_usage": 10,
+        }
+    )
+    _PROVISIONED_SCHEMAS.add(sanitize_schema_name(org_id))
+
+    mock_db = make_mock_session()
+
+    deliv_veh_id = uuid.uuid4()
+    mock_deliv = DeliveryVehicle(
+        id=deliv_veh_id,
+        plate_number="DL-04-DELIV-1234",
+        vehicle_class="Cargo Van",
+        make="Mercedes",
+        model="Sprinter",
+        year=2024,
+        max_weight_kg=1500.0,
+        max_volume_m3=14.0,
+        has_cold_storage=True,
+        remaining_weight_kg=1500.0,
+        remaining_volume_m3=14.0,
+        assigned_task_ids=["task_uuid_1", "task_uuid_2"],
+        is_active=True,
+        metadata_json={},
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+
+    def mock_execute(stmt: Any) -> Any:
+        stmt_str = str(stmt)
+        res = MagicMock()
+        if (
+            "FROM delivery_vehicles" in stmt_str
+            and "delivery_vehicles.id =" in stmt_str
+        ):
+            res.scalar_one_or_none.return_value = mock_deliv
+            res.scalars.return_value.all.return_value = [mock_deliv]
+        elif (
+            "FROM delivery_vehicles" in stmt_str
+            and "delivery_vehicles.plate_number =" in stmt_str
+        ):
+            # For checking duplicates when creating new vehicle with different plate
+            if "DL-04-NEW-9999" in stmt_str:
+                res.scalar_one_or_none.return_value = None
+            else:
+                res.scalar_one_or_none.return_value = None
+        elif "FROM delivery_vehicles" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_deliv
+            res.scalars.return_value.all.return_value = [mock_deliv]
+        elif "FROM audit_logs" in stmt_str:
+            res.scalars.return_value.all.return_value = []
+        else:
+            res.scalar_one_or_none.return_value = None
+            res.scalars.return_value.all.return_value = []
+        return res
+
+    mock_db.execute.side_effect = mock_execute
+
+    app.dependency_overrides[get_redis] = lambda: fake_redis
+    app.dependency_overrides[get_db_session] = lambda: mock_db
+
+    headers = {"X-API-Key": raw_key}
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            # 1. GET /v1/fleet/delivery-vehicles
+            r_list = await client.get("/v1/fleet/delivery-vehicles", headers=headers)
+            assert r_list.status_code == 200
+            assert len(r_list.json()["data"]) >= 1
+            assert r_list.json()["data"][0]["plate_number"] == "DL-04-DELIV-1234"
+
+            # 2. POST /v1/fleet/delivery-vehicles
+            r_create = await client.post(
+                "/v1/fleet/delivery-vehicles",
+                headers=headers,
+                json={
+                    "plate_number": "DL-04-NEW-9999",
+                    "vehicle_class": "Box Truck",
+                    "max_weight_kg": 2500.0,
+                    "max_volume_m3": 20.0,
+                    "has_cold_storage": False,
+                },
+            )
+            assert r_create.status_code == 201
+            assert r_create.json()["data"]["plate_number"] == "DL-04-NEW-9999"
+
+            # 3. GET /v1/fleet/delivery-vehicles/{id}
+            r_get = await client.get(
+                f"/v1/fleet/delivery-vehicles/{deliv_veh_id}", headers=headers
+            )
+            assert r_get.status_code == 200
+            assert r_get.json()["data"]["id"] == str(deliv_veh_id)
+
+            # 4. PUT /v1/fleet/delivery-vehicles/{id}
+            r_put = await client.put(
+                f"/v1/fleet/delivery-vehicles/{deliv_veh_id}",
+                headers=headers,
+                json={
+                    "plate_number": "DL-04-DELIV-1234",
+                    "vehicle_class": "Cargo Van",
+                    "max_weight_kg": 1800.0,
+                    "max_volume_m3": 16.0,
+                    "has_cold_storage": True,
+                },
+            )
+            assert r_put.status_code == 200
+            assert r_put.json()["data"]["max_weight_kg"] == 1800.0
+
+            # 5. PATCH /v1/fleet/delivery-vehicles/{id}
+            r_patch = await client.patch(
+                f"/v1/fleet/delivery-vehicles/{deliv_veh_id}",
+                headers=headers,
+                json={"has_cold_storage": False},
+            )
+            assert r_patch.status_code == 200
+            assert r_patch.json()["data"]["has_cold_storage"] is False
+
+            # 6. POST /v1/fleet/delivery-vehicles/{id}/unassign
+            r_unassign = await client.post(
+                f"/v1/fleet/delivery-vehicles/{deliv_veh_id}/unassign",
+                headers=headers,
+                json={},
+            )
+            assert r_unassign.status_code == 200
+            assert len(r_unassign.json()["data"]["assigned_task_ids"]) == 0
+
+            # 7. DELETE /v1/fleet/delivery-vehicles/{id}
+            r_del = await client.delete(
+                f"/v1/fleet/delivery-vehicles/{deliv_veh_id}", headers=headers
+            )
+            assert r_del.status_code == 200
+            assert r_del.json()["data"]["deleted"] is True
+    finally:
+        app.dependency_overrides.clear()

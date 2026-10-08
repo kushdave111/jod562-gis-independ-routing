@@ -192,8 +192,9 @@ class ValhallaClient(BaseHTTPClient):
         elif costing == "motorcycle":
             moto_opts: dict[str, Any] = {
                 # In India, 2-wheelers are prohibited on certain controlled expressways
-                "use_highways": 0.0 if avoid_highways else 0.5,
+                "use_highways": 0.0 if avoid_highways else 0.2,
                 "use_trails": 0.3,  # Allow narrow alleys and shortcuts
+                "top_speed": 50,  # Indian city 2-wheeler speed limit (prevents flyover detours)
             }
             if avoid_tolls:
                 moto_opts["use_tolls"] = 0.0
@@ -202,7 +203,9 @@ class ValhallaClient(BaseHTTPClient):
             options["motorcycle"] = moto_opts
 
         elif costing == "auto":
-            auto_opts: dict[str, Any] = {}
+            auto_opts: dict[str, Any] = {
+                "top_speed": 50,  # Indian city speed limit (prevents unnecessary flyover detours)
+            }
             if avoid_tolls:
                 auto_opts["use_tolls"] = 0.0
             if avoid_highways:
@@ -230,6 +233,7 @@ class ValhallaClient(BaseHTTPClient):
         avoid_highways: bool = False,
         exclude_polygons: list[list[list[float]]] | None = None,
         directions_options: dict[str, Any] | None = None,
+        alternates: int = 0,
     ) -> dict[str, Any]:
         """Compute a turn-by-turn route using Valhalla."""
         costing = self.map_vehicle_profile(profile)
@@ -245,16 +249,15 @@ class ValhallaClient(BaseHTTPClient):
         for loc in locations:
             if isinstance(loc, Coordinate):
                 formatted_locations.append(
-                    {"lon": loc.lng, "lat": loc.lat, "type": "break"}
+                    {"lon": loc.lng, "lat": loc.lat, "type": "break", "radius": 50}
                 )
             elif isinstance(loc, dict):
-                formatted_locations.append(
-                    {
-                        "lon": loc.get("lng") or loc.get("lon"),
-                        "lat": loc["lat"],
-                        "type": loc.get("type", "break"),
-                    }
-                )
+                loc_dict = dict(loc)
+                if "lng" in loc_dict and "lon" not in loc_dict:
+                    loc_dict["lon"] = loc_dict.pop("lng")
+                loc_dict.setdefault("type", "break")
+                loc_dict.setdefault("radius", 50)
+                formatted_locations.append(loc_dict)
 
         payload: dict[str, Any] = {
             "locations": formatted_locations,
@@ -266,6 +269,9 @@ class ValhallaClient(BaseHTTPClient):
                 "narrative": True,
             },
         }
+
+        if alternates > 0:
+            payload["alternates"] = alternates
 
         if exclude_polygons:
             payload["exclude_polygons"] = exclude_polygons
@@ -297,8 +303,8 @@ class ValhallaClient(BaseHTTPClient):
         )
 
         payload = {
-            "sources": [{"lon": s.lng, "lat": s.lat} for s in sources],
-            "targets": [{"lon": t.lng, "lat": t.lat} for t in targets],
+            "sources": [{"lon": s.lng, "lat": s.lat, "radius": 50} for s in sources],
+            "targets": [{"lon": t.lng, "lat": t.lat, "radius": 50} for t in targets],
             "costing": costing,
             "costing_options": costing_options,
         }
@@ -330,7 +336,7 @@ class ValhallaClient(BaseHTTPClient):
         )
 
         payload = {
-            "locations": [{"lon": center.lng, "lat": center.lat}],
+            "locations": [{"lon": center.lng, "lat": center.lat, "radius": 50}],
             "costing": costing,
             "costing_options": costing_options,
             "contours": [{"time": m} for m in sorted(contours_minutes)],

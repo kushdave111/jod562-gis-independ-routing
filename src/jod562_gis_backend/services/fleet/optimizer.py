@@ -1,5 +1,4 @@
 import logging
-import math
 from typing import Any
 
 import httpx
@@ -15,27 +14,15 @@ from jod562_gis_backend.schemas.fleet import (
     RouteOptimizeRequest,
     RouteOptimizeResponse,
 )
+from jod562_gis_backend.services.fleet.dispatch import (
+    haversine_distance_meters as _haversine_raw,
+)
 
 logger = logging.getLogger(__name__)
 
 
 def haversine_distance_meters(coord1: list[float], coord2: list[float]) -> float:
-    """Calculate Haversine distance between two [longitude, latitude] coordinates in meters."""
-    lng1, lat1 = coord1[0], coord1[1]
-    lng2, lat2 = coord2[0], coord2[1]
-
-    r = 6371000.0  # Earth radius in meters
-    phi1 = math.radians(lat1)
-    phi2 = math.radians(lat2)
-    delta_phi = math.radians(lat2 - lat1)
-    delta_lambda = math.radians(lng2 - lng1)
-
-    a = (
-        math.sin(delta_phi / 2.0) ** 2
-        + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2.0) ** 2
-    )
-    c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
-    return r * c
+    return _haversine_raw(coord1[1], coord1[0], coord2[1], coord2[0])
 
 
 class RouteOptimizerService:
@@ -67,6 +54,9 @@ class RouteOptimizerService:
         self, request: RouteOptimizeRequest
     ) -> RouteOptimizeResponse | None:
         """Forward optimization request to external VROOM HTTP daemon."""
+        if not self.vroom_url:
+            return None
+
         vroom_payload: dict[str, Any] = {
             "vehicles": [],
             "jobs": [],
@@ -77,6 +67,7 @@ class RouteOptimizerService:
                 "id": v.id if isinstance(v.id, int) else hash(str(v.id)) % 100000,
                 "start": v.start,
                 "end": v.end or v.start,
+                "profile": getattr(v, "profile", "car") or "car",
             }
             if v.capacity:
                 v_dict["capacity"] = v.capacity

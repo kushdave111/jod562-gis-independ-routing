@@ -1,9 +1,10 @@
-from enum import Enum
+from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class LayerKey(str, Enum):
+class LayerKey(StrEnum):
     STATES = "states"
     DISTRICTS = "districts"
     RAILWAYS = "railways"
@@ -12,6 +13,9 @@ class LayerKey(str, Enum):
     TRANSPORT_AREAS = "transport_areas"
     ROADS = "roads"
     LULC = "lulc"
+    POIS = "pois"
+    PLACES = "places"
+    BUILDINGS = "buildings"
     ALL = "all"
 
 
@@ -70,3 +74,42 @@ class GeoJSONLayerQuery(BaseModel):
     )
     limit: int = Field(100, ge=1, le=1000, description="Maximum features returned")
     offset: int = Field(0, ge=0, description="Pagination offset")
+
+
+class OfflinePackEstimateRequest(BaseModel):
+    name: str = Field(
+        default="offline_pack", description="Human-readable pack identifier"
+    )
+    bbox: list[float] = Field(
+        ...,
+        min_length=4,
+        max_length=4,
+        description="Bounding box [min_lng, min_lat, max_lng, max_lat] in WGS84",
+    )
+    min_zoom: int = Field(default=0, ge=0, le=22, description="Minimum zoom level")
+    max_zoom: int = Field(default=14, ge=0, le=22, description="Maximum zoom level")
+    style_id: str = Field(
+        default="light",
+        description="Basemap style: light, dark, satellite-hybrid, topo",
+    )
+    include_tile_list: bool = Field(
+        default=False,
+        description="Include explicit list of tile coordinates (only if tile_count <= 2500)",
+    )
+
+
+class OfflinePackEstimateResponse(BaseModel):
+    name: str
+    bbox: list[float]
+    min_zoom: int
+    max_zoom: int
+    style_id: str
+    total_tile_count: int
+    zoom_breakdown: dict[int, int]
+    estimated_size_mb: float
+    max_pack_size_mb: float = 500.0
+    exceeds_limit: bool
+    style_url: str
+    tile_url_template: str
+    glyphs_url_template: str
+    tile_list: list[dict[str, Any]] | None = None

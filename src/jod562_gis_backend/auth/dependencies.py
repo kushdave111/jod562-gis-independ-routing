@@ -1,23 +1,46 @@
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
-from fastapi import Depends, Header, Query, Response
+from fastapi import Depends, Header, Query, Request, Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
 from jod562_gis_backend.auth.api_key import ApiKeyContext, verify_api_key
-from jod562_gis_backend.auth.jwt import verify_user_token
+from jod562_gis_backend.auth.jwt import verify_gis_token, verify_user_token
 from jod562_gis_backend.auth.principal import AuthPrincipal, UserContext
-from jod562_gis_backend.auth.rate_limiter import check_user_rate_limit
-from jod562_gis_backend.core.exceptions import InvalidAPIKeyError, MissingAuthError
+from jod562_gis_backend.auth.rate_limiter import (
+    RateLimitInfo,
+    check_org_quota,
+    check_user_rate_limit,
+)
+from jod562_gis_backend.core.exceptions import (
+    InsufficientPermissionsError,
+    InvalidAPIKeyError,
+    MissingAuthError,
+)
+from jod562_gis_backend.core.logging import org_id_ctx
+from jod562_gis_backend.db.tenant import ensure_org_schema, set_tenant_search_path
+
+
+def _set_rate_limit_headers(response: Response, rate_info: RateLimitInfo) -> None:
+    response.headers["X-RateLimit-Limit"] = str(rate_info.limit)
+    response.headers["X-RateLimit-Remaining"] = str(rate_info.remaining)
+    response.headers["X-RateLimit-Reset"] = str(rate_info.reset)
 
 
 async def get_current_api_key(
+    request: Request,
     redis: RedisDep,
     db: DbSessionDep,
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
 ) -> ApiKeyContext:
     if not x_api_key:
         raise InvalidAPIKeyError("X-API-Key header is missing")
-    return await verify_api_key(redis, x_api_key, db=db)
+    ctx = await verify_api_key(redis, x_api_key, db=db)
+    request.state.api_key_ctx = ctx
+    request.state.org_id = ctx.org_id
+    org_id_ctx.set(ctx.org_id)
+    return ctx
 
 
 async def get_current_user(
@@ -30,17 +53,17 @@ async def get_current_user(
 
     raw_token = authorization.split("Bearer ", 1)[1].strip()
     user = await verify_user_token(redis, raw_token)
+    org_id_ctx.set(user.org_id)
 
     # Apply sliding-window rate limit
     rate_info = await check_user_rate_limit(redis, user.user_id, role=user.role)
-    response.headers["X-RateLimit-Limit"] = str(rate_info.limit)
-    response.headers["X-RateLimit-Remaining"] = str(rate_info.remaining)
-    response.headers["X-RateLimit-Reset"] = str(rate_info.reset)
+    _set_rate_limit_headers(response, rate_info)
 
     return user
 
 
 async def get_current_principal(
+    request: Request,
     redis: RedisDep,
     db: DbSessionDep,
     response: Response,
@@ -52,18 +75,19 @@ async def get_current_principal(
 ) -> AuthPrincipal:
     # 1. Check for Bearer token first
     if authorization and authorization.startswith("Bearer "):
-        raw_token = authorization.split("Bearer ", 1)[1].strip()
-        user = await verify_user_token(redis, raw_token)
-        rate_info = await check_user_rate_limit(redis, user.user_id, role=user.role)
-        response.headers["X-RateLimit-Limit"] = str(rate_info.limit)
-        response.headers["X-RateLimit-Remaining"] = str(rate_info.remaining)
-        response.headers["X-RateLimit-Reset"] = str(rate_info.reset)
+        user = await get_current_user(redis, response, authorization)
+        request.state.user = user
+        request.state.org_id = user.org_id
+        org_id_ctx.set(user.org_id)
         return AuthPrincipal(user=user)
 
     # 2. Check for API key
     resolved_api_key = x_api_key or api_key
     if resolved_api_key:
         api_key_ctx = await verify_api_key(redis, resolved_api_key.strip(), db=db)
+        request.state.api_key_ctx = api_key_ctx
+        request.state.org_id = api_key_ctx.org_id
+        org_id_ctx.set(api_key_ctx.org_id)
         return AuthPrincipal(api_key=api_key_ctx)
 
     raise MissingAuthError(
@@ -77,6 +101,7 @@ CurrentPrincipal = Annotated[AuthPrincipal, Depends(get_current_principal)]
 
 
 async def get_optional_principal(
+    request: Request,
     redis: RedisDep,
     db: DbSessionDep,
     response: Response,
@@ -89,6 +114,7 @@ async def get_optional_principal(
         return None
     try:
         return await get_current_principal(
+            request=request,
             redis=redis,
             db=db,
             response=response,
@@ -101,3 +127,109 @@ async def get_optional_principal(
 
 
 OptionalPrincipal = Annotated[AuthPrincipal | None, Depends(get_optional_principal)]
+
+
+async def get_dual_auth_principal(
+    request: Request,
+    redis: RedisDep,
+    db: DbSessionDep,
+    response: Response,
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    api_key: Annotated[str | None, Query(description="API Key for GIS clients")] = None,
+) -> AuthPrincipal:
+    """Enforce Dual-Auth: both static App Key (X-API-Key) AND RS256 JWT (Authorization: Bearer) required.
+
+    Validates:
+    1. Static API key hash against Redis replica / DB.
+    2. JWT cryptographic signature (RS256) statelessly using public key with kid rotation.
+    3. Expiry and claims (user vs org).
+    4. For org tokens, enforces strict cross-check: token.org_id == api_key.org_id (403 on mismatch).
+    5. Applies Redis sliding-window user rate limit (user tokens) or tenant quota (org tokens).
+    """
+    # 1. Validate API Key
+    resolved_api_key = x_api_key or api_key
+    if not resolved_api_key or not resolved_api_key.strip():
+        raise InvalidAPIKeyError(
+            "X-API-Key header or '?api_key=' query parameter is required"
+        )
+
+    api_key_ctx = await verify_api_key(redis, resolved_api_key.strip(), db=db)
+    request.state.api_key_ctx = api_key_ctx
+
+    # 2. Validate Bearer Token
+    if not authorization or not authorization.startswith("Bearer "):
+        raise MissingAuthError(
+            "Authorization header with Bearer token is required for dual authentication"
+        )
+
+    raw_token = authorization.split("Bearer ", 1)[1].strip()
+    token_claims = verify_gis_token(raw_token)
+
+    # 3. Branch on token_type and enforce tenant cross-validation
+    if token_claims.token_type == "org":
+        if token_claims.org_id != api_key_ctx.org_id:
+            raise InsufficientPermissionsError(
+                f"Organization token tenant ('{token_claims.org_id}') does not match presenting API key tenant ('{api_key_ctx.org_id}')"
+            )
+        rate_info = await check_org_quota(redis, org_id=token_claims.org_id)
+    else:
+        rate_info = await check_user_rate_limit(
+            redis, user_id=token_claims.user_id, role=token_claims.role
+        )
+
+    _set_rate_limit_headers(response, rate_info)
+
+    user_ctx = token_claims.model_copy(
+        update={
+            "role": token_claims.role or "consumer",
+            "org_id": token_claims.org_id or api_key_ctx.org_id,
+            "tenant_id": token_claims.tenant_id or api_key_ctx.tenant_id,
+        }
+    )
+
+    return AuthPrincipal(user=user_ctx, api_key=api_key_ctx)
+
+
+DualAuthPrincipal = Annotated[AuthPrincipal, Depends(get_dual_auth_principal)]
+
+
+async def get_org_principal(principal: CurrentPrincipal) -> AuthPrincipal:
+    """Validate that the authenticated principal is bound to an organization."""
+    if not principal.org_id:
+        raise InsufficientPermissionsError(
+            "Authenticated caller has no associated organization ('org_id')"
+        )
+    return principal
+
+
+async def get_org_db_session(
+    principal: Annotated[AuthPrincipal, Depends(get_org_principal)],
+    session: DbSessionDep,
+) -> AsyncGenerator[AsyncSession]:
+    """Ensure organization schema exists and set search_path to the org's schema and public."""
+    assert principal.org_id is not None
+    schema_name = await ensure_org_schema(session, principal.org_id)
+    await set_tenant_search_path(session, schema_name)
+    yield session
+
+
+OrgPrincipalDep = Annotated[AuthPrincipal, Depends(get_org_principal)]
+OrgDbSessionDep = Annotated[AsyncSession, Depends(get_org_db_session)]
+
+__all__ = [
+    "CurrentApiKey",
+    "CurrentPrincipal",
+    "CurrentUser",
+    "DualAuthPrincipal",
+    "OptionalPrincipal",
+    "OrgDbSessionDep",
+    "OrgPrincipalDep",
+    "get_current_api_key",
+    "get_current_principal",
+    "get_current_user",
+    "get_dual_auth_principal",
+    "get_optional_principal",
+    "get_org_db_session",
+    "get_org_principal",
+]

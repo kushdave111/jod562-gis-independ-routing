@@ -1,22 +1,102 @@
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse
 
+from jod562_gis_backend.api.system import PREVIEW_HTML_PATH
 from jod562_gis_backend.auth.dependencies import CurrentPrincipal, OptionalPrincipal
+from jod562_gis_backend.core.exceptions import BadRequestError
 from jod562_gis_backend.core.responses import success_response
-from jod562_gis_backend.schemas.map_tiles import LayerKey, TileJSON
+from jod562_gis_backend.schemas.map_tiles import (
+    LayerKey,
+    OfflinePackEstimateRequest,
+    TileJSON,
+)
 from jod562_gis_backend.services.fonts import FontGlyphServiceDep
 from jod562_gis_backend.services.map_tiles import MapTileServiceDep
-from jod562_gis_backend.services.preview import render_map_preview_html
 
 router = APIRouter()
 
+STATIC_DIR = Path(__file__).resolve().parent.parent.parent.parent / "static"
+STATIC_SPRITES_DIR = STATIC_DIR / "sprites"
 
-@router.get("/preview", response_class=HTMLResponse)
-async def get_map_preview() -> HTMLResponse:
+
+def _resolve_sprite_file(filename: str) -> Path | None:
+    search_dirs = [STATIC_SPRITES_DIR, STATIC_DIR]
+    for directory in search_dirs:
+        target = directory / filename
+        if target.is_file():
+            return target
+        if "@2x" in filename:
+            alt = directory / filename.replace("@2x", "2x")
+            if alt.is_file():
+                return alt
+        elif "2x" in filename:
+            alt = directory / filename.replace("2x", "@2x")
+            if alt.is_file():
+                return alt
+    return None
+
+
+@router.get("/sprite.json")
+async def get_sprite_json() -> FileResponse:
+    """Return standard 1x sprite JSON index for Mapbox GL / MapLibre clients."""
+    path = _resolve_sprite_file("sprite.json")
+    if not path:
+        raise HTTPException(status_code=404, detail="sprite.json not found")
+    return FileResponse(
+        path,
+        media_type="application/json",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.get("/sprite.png")
+async def get_sprite_png() -> FileResponse:
+    """Return standard 1x sprite PNG atlas for Mapbox GL / MapLibre clients."""
+    path = _resolve_sprite_file("sprite.png")
+    if not path:
+        raise HTTPException(status_code=404, detail="sprite.png not found")
+    return FileResponse(
+        path,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.get("/sprite@2x.json")
+@router.get("/sprite2x.json")
+async def get_sprite_2x_json() -> FileResponse:
+    """Return Retina 2x sprite JSON index for Mapbox GL / MapLibre clients."""
+    path = _resolve_sprite_file("sprite@2x.json")
+    if not path:
+        raise HTTPException(status_code=404, detail="sprite@2x.json not found")
+    return FileResponse(
+        path,
+        media_type="application/json",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.get("/sprite@2x.png")
+@router.get("/sprite2x.png")
+async def get_sprite_2x_png() -> FileResponse:
+    """Return Retina 2x sprite PNG atlas for Mapbox GL / MapLibre clients."""
+    path = _resolve_sprite_file("sprite@2x.png")
+    if not path:
+        raise HTTPException(status_code=404, detail="sprite@2x.png not found")
+    return FileResponse(
+        path,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.get("/preview", response_class=FileResponse)
+async def get_map_preview() -> FileResponse:
     """Return interactive MapLibre map inspector UI to verify vector tiles."""
-    return HTMLResponse(content=render_map_preview_html(), status_code=200)
+    return FileResponse(PREVIEW_HTML_PATH, media_type="text/html")
 
 
 @router.get("/fonts/{fontstack}/{range_pbf}", response_class=Response)
@@ -63,9 +143,18 @@ async def get_tilejson_metadata(
 
 @router.get("/style.json")
 @router.get("/style")
+@router.get("/styles/{style_id}.json")
+@router.get("/styles/{style_id}")
 async def get_style_metadata(
     request: Request,
     service: MapTileServiceDep,
+    style_id: str | None = None,
+    style: Annotated[
+        str | None,
+        Query(
+            description="Mapbox GL style identifier: light, dark, satellite-hybrid, topo"
+        ),
+    ] = None,
     api_key: Annotated[
         str | None,
         Query(description="Optional API key to embed in tile URLs"),
@@ -75,12 +164,55 @@ async def get_style_metadata(
         Header(alias="X-API-Key"),
     ] = None,
 ) -> dict[str, Any]:
-    """Return Mapbox GL Style Specification (v8) for QGIS and MapLibre clients."""
+    """Return Mapbox GL Style Specification (v8) for QGIS and MapLibre clients.
+    Supports Light, Dark, Satellite Hybrid, and Topographic Contours styles.
+    """
     base_url = str(request.base_url).rstrip("/") + "/v1/tiles"
     resolved_api_key = api_key or x_api_key
     if resolved_api_key:
         resolved_api_key = resolved_api_key.strip()
-    return service.get_style_json(base_url=base_url, api_key=resolved_api_key)
+    chosen_style = (style_id or style or "light").removesuffix(".json").strip()
+    return service.get_style_json(
+        base_url=base_url, api_key=resolved_api_key, style_id=chosen_style
+    )
+
+
+@router.post(
+    "/offline-pack/estimate",
+    summary="Estimate tile count and manifest for client offline packs (TIL-4)",
+)
+async def estimate_offline_pack(
+    request: Request,
+    payload: OfflinePackEstimateRequest,
+    service: MapTileServiceDep,
+    principal: OptionalPrincipal,
+) -> dict:
+    """Estimate offline pack tile count, size in MB, and download manifest.
+
+    Validates against the 500 MB max pack size constraint per TIL-4.
+    """
+    base_url = str(request.base_url).rstrip("/") + "/v1/tiles"
+    bbox_tuple = (
+        payload.bbox[0],
+        payload.bbox[1],
+        payload.bbox[2],
+        payload.bbox[3],
+    )
+    try:
+        result = service.estimate_offline_pack(
+            base_url=base_url,
+            bbox=bbox_tuple,
+            min_zoom=payload.min_zoom,
+            max_zoom=payload.max_zoom,
+            style_id=payload.style_id,
+            name=payload.name,
+            include_tile_list=payload.include_tile_list,
+        )
+    except ValueError as e:
+        raise BadRequestError(str(e))
+
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(result, request_id=request_id).model_dump()
 
 
 @router.get("/layers")

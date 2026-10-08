@@ -1,4 +1,5 @@
 import logging
+import urllib.parse
 from pathlib import Path
 from typing import Annotated
 
@@ -75,7 +76,20 @@ def _encode_glyph(
 
 
 def _load_best_font(font_name: str) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
-    candidates = ["arial.ttf", "segoeui.ttf", "calibri.ttf", "DejaVuSans.ttf"]
+    ttf_dir = STATIC_FONTS_DIR / "ttf"
+    candidates = [
+        str(ttf_dir / "Nirmala.ttc"),
+        str(ttf_dir / "NotoSansDevanagari.ttf"),
+        str(ttf_dir / "OpenSans.ttf"),
+        str(ttf_dir / "segoeui.ttf"),
+        str(ttf_dir / "arial.ttf"),
+        str(ttf_dir / "calibri.ttf"),
+        str(ttf_dir / "DejaVuSans.ttf"),
+        "segoeui.ttf",
+        "arial.ttf",
+        "calibri.ttf",
+        "DejaVuSans.ttf",
+    ]
     for candidate in candidates:
         try:
             return ImageFont.truetype(candidate, 24)
@@ -89,7 +103,8 @@ class FontGlyphService:
         self.redis = redis
 
     async def get_font_glyphs(self, fontstack: str, range_str: str) -> bytes | None:
-        cache_key = f"map:font:v3:{fontstack}:{range_str}"
+        clean_stack = urllib.parse.unquote(fontstack).replace("%20", " ")
+        cache_key = f"map:font:v3:{clean_stack}:{range_str}"
 
         # 1. In-memory check
         if cache_key in _IN_MEMORY_FONT_CACHE:
@@ -101,17 +116,30 @@ class FontGlyphService:
                 cached = await self.redis.get(cache_key)
                 if cached:
                     cached_bytes = (
-                        cached.encode("utf-8") if isinstance(cached, str) else cached
+                        cached.encode("latin1") if isinstance(cached, str) else cached
                     )
                     _IN_MEMORY_FONT_CACHE[cache_key] = cached_bytes
                     return cached_bytes
             except Exception:  # noqa: BLE001, S110
                 pass
 
-        # 3. Check static pre-compiled PBF on disk (only bundled fonts/ranges allowed)
-        clean_stack = fontstack.replace("%20", " ")
-        font_path = STATIC_FONTS_DIR / clean_stack / f"{range_str}.pbf"
-        if not font_path.is_file():
+        # 3. Resolve candidate fonts from fontstack (handles comma-separated fallbacks)
+        # e.g., "Open Sans Regular,Klokantech Noto Sans Regular" -> ["Open Sans Regular", "Klokantech Noto Sans Regular"]
+        candidates = [f.strip() for f in clean_stack.split(",") if f.strip()]
+        if not candidates:
+            return None
+
+        # Check bundled font directories on disk in order of preference
+        font_path: Path | None = None
+        for font_name in candidates:
+            font_dir = STATIC_FONTS_DIR / font_name
+            if font_dir.is_dir():
+                candidate_path = font_dir / f"{range_str}.pbf"
+                if candidate_path.is_file():
+                    font_path = candidate_path
+                    break
+
+        if not font_path:
             return None
 
         try:
