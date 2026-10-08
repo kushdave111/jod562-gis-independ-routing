@@ -99,3 +99,21 @@ class NotFoundError(AppError):
 
     def __init__(self, message: str = "Requested resource not found") -> None:
         super().__init__(message)
+
+
+class BadRequestError(AppError):
+    status_code = 400
+    error_code = "bad_request"
+
+    def __init__(
+        self, message: str = "Invalid request parameters or illegal transition"
+    ) -> None:
+        super().__init__(message)
+
+
+class ConflictError(AppError):
+    status_code = 409
+    error_code = "conflict"
+
+    def __init__(self, message: str = "Resource conflict") -> None:
+        super().__init__(message)

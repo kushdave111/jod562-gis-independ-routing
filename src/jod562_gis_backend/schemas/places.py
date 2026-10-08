@@ -102,6 +102,8 @@ class ReverseGeocodeResponse(BaseModel):
 
     location: Coordinate = Field(..., validation_alias=AliasChoices("location", "geom"))
     pincode: str | None = None
+    street: str | None = None
+    locality: str | None = None
     sub_district: str | None = None
     district: str | None = None
     state: str | None = None
@@ -109,7 +111,39 @@ class ReverseGeocodeResponse(BaseModel):
     formatted_address: str
 
 
+class GeocodeCandidate(BaseModel):
+    """API contract for a forward geocoding or autocomplete result candidate."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    formatted_address: str
+    category: str | None = None
+    place_type: str | None = None
+    location: Coordinate
+    confidence_score: float = Field(default=1.0, ge=0.0, le=1.0)
+    distance_meters: float | None = None
+
+
+class GeocodeForwardResponse(BaseModel):
+    """API contract for forward geocoding results."""
+
+    query: str
+    candidates: list[GeocodeCandidate]
+
+
+class AutocompleteResponse(BaseModel):
+    """API contract for typeahead autocomplete suggestions."""
+
+    query: str
+    suggestions: list[GeocodeCandidate]
+
+
 __all__ = [
+    "AutocompleteResponse",
+    "GeocodeCandidate",
+    "GeocodeForwardResponse",
     "MultilingualNameResponse",
     "POIResponse",
     "POISearchRequest",

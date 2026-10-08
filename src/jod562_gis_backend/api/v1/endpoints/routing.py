@@ -6,6 +6,7 @@ from jod562_gis_backend.auth.dependencies import CurrentPrincipal
 from jod562_gis_backend.core.exceptions import NotFoundError
 from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.schemas.common import Coordinate
+from jod562_gis_backend.schemas.fleet import RouteOptimizeRequest
 from jod562_gis_backend.schemas.routing import (
     DistanceMatrixRequest,
     IsochroneRequest,
@@ -13,6 +14,7 @@ from jod562_gis_backend.schemas.routing import (
     RouteDirectionsRequest,
     TraceMatchRequest,
 )
+from jod562_gis_backend.services.fleet.optimizer import RouteOptimizerService
 from jod562_gis_backend.services.routing import RoutingServiceDep
 
 router = APIRouter()
@@ -103,6 +105,19 @@ async def snap_nearest_road(
 
     request_id = getattr(request.state, "request_id", None)
     return success_response(_serialize(response), request_id=request_id).model_dump()
+
+
+@router.post("/optimize", summary="Multi-Stop Route Optimizer (CVRP/VRPTW)")
+async def optimize_multi_stop_route(
+    request: Request,
+    body: RouteOptimizeRequest,
+    principal: CurrentPrincipal,
+) -> dict:
+    """Optimize multi-stop vehicle tours and job sequences using CVRP/VRPTW dual-engine solver."""
+    service = RouteOptimizerService()
+    result = await service.optimize(body)
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(_serialize(result), request_id=request_id).model_dump()
 
 
 __all__ = ["router"]

@@ -12,6 +12,17 @@ from jod562_gis_backend.models.environment import (
     WaterbodyLine,
     WaterbodyPolygon,
 )
+from jod562_gis_backend.models.fleet import (
+    AuditLog,
+    Driver,
+    Geofence,
+    Task,
+    Trip,
+    TripBreadcrumb,
+    TripWaypoint,
+    Vehicle,
+    WebhookSubscription,
+)
 from jod562_gis_backend.models.places import (
     PlaceName,
     PoiBuilding,
@@ -29,10 +40,13 @@ from jod562_gis_backend.models.transportation import (
 
 __all__ = [
     "ApiKey",
+    "AuditLog",
     "BuildingFootprint",
     "BusStopDownbound",
     "BusStopUpbound",
     "DistrictBoundary",
+    "Driver",
+    "Geofence",
     "Lulc",
     "Pincode",
     "PlaceName",
@@ -42,10 +56,16 @@ __all__ = [
     "RoadNetwork",
     "StateBoundary",
     "SubDistrict",
+    "Task",
     "TransportArea",
+    "Trip",
+    "TripBreadcrumb",
+    "TripWaypoint",
     "TurnRestrictionRuleLine",
     "TurnRestrictionRulePoint",
     "TurnRestrictionRulePolygon",
+    "Vehicle",
     "WaterbodyLine",
     "WaterbodyPolygon",
+    "WebhookSubscription",
 ]

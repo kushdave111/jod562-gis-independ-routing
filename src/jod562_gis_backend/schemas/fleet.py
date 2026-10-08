@@ -1,0 +1,588 @@
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+# ==========================================
+# 1. Driver Schemas
+# ==========================================
+class DriverBase(BaseModel):
+    name: str = Field(..., max_length=128, description="Driver full name")
+    phone: str = Field(..., max_length=32, description="Contact phone number")
+    license_number: str = Field(
+        ..., max_length=64, description="Driver license / identity number"
+    )
+    metadata_json: dict[str, Any] | None = Field(
+        default_factory=dict, description="Custom metadata attributes"
+    )
+
+
+class DriverCreate(DriverBase):
+    status: str = Field(
+        default="offline",
+        description="Initial status (available, offline, idle_on_break)",
+    )
+
+
+class DriverBatchCreate(BaseModel):
+    drivers: list[DriverCreate] = Field(
+        ...,
+        min_length=1,
+        max_length=100,
+        description="List of drivers to register in batch",
+    )
+
+
+class DriverUpdate(BaseModel):
+    name: str | None = Field(None, max_length=128)
+    phone: str | None = Field(None, max_length=32)
+    license_number: str | None = Field(None, max_length=64)
+    status: str | None = Field(None, description="New status")
+    metadata_json: dict[str, Any] | None = None
+
+
+class DriverPairVehicleRequest(BaseModel):
+    vehicle_id: uuid.UUID = Field(
+        ..., description="ID of vehicle to assign to this driver"
+    )
+
+
+class DriverResponse(DriverBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    status: str
+    current_vehicle_id: uuid.UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+# ==========================================
+# 2. Vehicle Schemas
+# ==========================================
+class VehicleBase(BaseModel):
+    plate_number: str = Field(
+        ..., max_length=32, description="Vehicle registration plate"
+    )
+    vehicle_class: str = Field(
+        ..., max_length=32, description="Classification: 2W, 4W, Cargo Van, etc."
+    )
+    make: str | None = Field(None, max_length=64)
+    model: str | None = Field(None, max_length=64)
+    year: int | None = Field(None, ge=1900, le=2100)
+    fuel_type: str | None = Field(
+        None, max_length=32, description="petrol, diesel, electric, cng, etc."
+    )
+    odometer_km: float = Field(default=0.0, ge=0.0)
+    max_weight_kg: float | None = Field(
+        None, ge=0.0, description="Payload weight capacity in kg"
+    )
+    max_volume_m3: float | None = Field(
+        None, ge=0.0, description="Cargo volume capacity in cubic meters"
+    )
+    maintenance_flags: dict[str, Any] | None = Field(default_factory=dict)
+
+
+class VehicleCreate(VehicleBase):
+    pass
+
+
+class VehicleBatchCreate(BaseModel):
+    vehicles: list[VehicleCreate] = Field(
+        ...,
+        min_length=1,
+        max_length=100,
+        description="List of vehicles to register in batch",
+    )
+
+
+class VehicleUpdate(BaseModel):
+    plate_number: str | None = Field(None, max_length=32)
+    vehicle_class: str | None = Field(None, max_length=32)
+    make: str | None = Field(None, max_length=64)
+    model: str | None = Field(None, max_length=64)
+    year: int | None = Field(None, ge=1900, le=2100)
+    fuel_type: str | None = Field(None, max_length=32)
+    odometer_km: float | None = Field(None, ge=0.0)
+    max_weight_kg: float | None = Field(None, ge=0.0)
+    max_volume_m3: float | None = Field(None, ge=0.0)
+    maintenance_flags: dict[str, Any] | None = None
+    is_active: bool | None = None
+
+
+class VehicleResponse(VehicleBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+# ==========================================
+# 3. Task & Trip Schemas
+# ==========================================
+class TaskBase(BaseModel):
+    service_type: str | None = Field(
+        None, description="food, rides, courier, or None for general"
+    )
+    pickup_latitude: float = Field(..., ge=-90.0, le=90.0)
+    pickup_longitude: float = Field(..., ge=-180.0, le=180.0)
+    pickup_address: str | None = Field(None, max_length=256)
+    dropoff_latitude: float = Field(..., ge=-90.0, le=90.0)
+    dropoff_longitude: float = Field(..., ge=-180.0, le=180.0)
+    dropoff_address: str | None = Field(None, max_length=256)
+    pickup_window_start: datetime | None = None
+    pickup_window_end: datetime | None = None
+    dropoff_window_start: datetime | None = None
+    dropoff_window_end: datetime | None = None
+    idempotency_key: str | None = Field(None, max_length=128)
+    metadata_json: dict[str, Any] | None = Field(default_factory=dict)
+
+
+class TaskCreate(TaskBase):
+    pass
+
+
+class TaskBatchCreate(BaseModel):
+    tasks: list[TaskCreate] = Field(
+        ...,
+        min_length=1,
+        max_length=100,
+        description="List of tasks to create in batch",
+    )
+
+
+class TaskUpdate(BaseModel):
+    pickup_address: str | None = None
+    dropoff_address: str | None = None
+    pickup_window_start: datetime | None = None
+    pickup_window_end: datetime | None = None
+    dropoff_window_start: datetime | None = None
+    dropoff_window_end: datetime | None = None
+    metadata_json: dict[str, Any] | None = None
+
+
+class TaskTransitionRequest(BaseModel):
+    status: str = Field(
+        ..., description="Target status: assigned, en_route, completed, cancelled"
+    )
+    driver_id: uuid.UUID | None = Field(
+        None, description="Driver ID if transitioning to assigned"
+    )
+    vehicle_id: uuid.UUID | None = Field(
+        None, description="Optional vehicle override if assigned"
+    )
+    reason: str | None = Field(None, description="Cancellation or transition note")
+
+
+class TaskResponse(TaskBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    status: str
+    assigned_driver_id: uuid.UUID | None = None
+    assigned_vehicle_id: uuid.UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class TripWaypointResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    trip_id: uuid.UUID
+    task_id: uuid.UUID | None = None
+    sequence_order: int
+    waypoint_type: str
+    latitude: float
+    longitude: float
+    address: str | None = None
+    status: str
+    estimated_arrival: datetime | None = None
+    actual_arrival: datetime | None = None
+
+
+class TripWaypointUpdateRequest(BaseModel):
+    status: str = Field(..., description="Target status: arrived, completed, skipped")
+    actual_arrival: datetime | None = None
+
+
+class TripResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    task_id: uuid.UUID | None = None
+    driver_id: uuid.UUID
+    vehicle_id: uuid.UUID | None = None
+    status: str
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+    distance_meters: float
+    duration_seconds: float
+    polyline: str | None = None
+    waypoints: list[TripWaypointResponse] = []
+    created_at: datetime
+    updated_at: datetime
+
+
+class TripBreadcrumbResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    trip_id: uuid.UUID
+    latitude: float
+    longitude: float
+    speed_mps: float | None = None
+    heading_deg: float | None = None
+    accuracy_meters: float | None = None
+    is_speeding: bool = False
+    recorded_at: datetime
+
+
+# ==========================================
+# 4. Telemetry Schemas
+# ==========================================
+class TelemetryPoint(BaseModel):
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
+    speed_mps: float | None = Field(None, ge=0.0)
+    heading_deg: float | None = Field(None, ge=0.0, le=360.0)
+    accuracy_meters: float | None = Field(None, ge=0.0)
+    timestamp: datetime = Field(..., description="GPS hardware recording timestamp")
+
+
+class TelemetryBatchCreate(BaseModel):
+    driver_id: uuid.UUID = Field(..., description="Driver submitting telemetry")
+    points: list[TelemetryPoint] = Field(..., min_length=1, max_length=100)
+
+
+class DriverLiveLocationResponse(BaseModel):
+    driver_id: uuid.UUID
+    latitude: float
+    longitude: float
+    speed_mps: float | None = None
+    heading_deg: float | None = None
+    accuracy_meters: float | None = None
+    status: str = "offline"
+    current_vehicle_id: uuid.UUID | None = None
+    last_updated: datetime
+
+
+# ==========================================
+# 5. Dispatch Matching Schemas
+# ==========================================
+class DispatchMatchRequest(BaseModel):
+    task_id: uuid.UUID | None = Field(
+        None, description="Match against existing created task"
+    )
+    service_type: str | None = Field(
+        None, description="Optional service type: food, rides, courier, or None"
+    )
+    pickup_latitude: float | None = Field(None, ge=-90.0, le=90.0)
+    pickup_longitude: float | None = Field(None, ge=-180.0, le=180.0)
+    max_candidates: int = Field(default=5, ge=1, le=50)
+    search_radius_meters: float = Field(default=15_000.0, ge=500.0, le=100_000.0)
+
+
+class DriverMatchCandidate(BaseModel):
+    driver_id: uuid.UUID
+    name: str
+    phone: str
+    vehicle_id: uuid.UUID | None = None
+    vehicle_class: str | None = None
+    latitude: float
+    longitude: float
+    distance_meters: float
+    estimated_eta_seconds: float
+    match_score: float = Field(
+        ..., description="Normalized match score (higher is better)"
+    )
+
+
+class DispatchMatchResponse(BaseModel):
+    service_type: str | None
+    pickup_latitude: float
+    pickup_longitude: float
+    candidates: list[DriverMatchCandidate]
+
+
+# ==========================================
+# 6. Audit Log Schemas
+# ==========================================
+class AuditLogResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    entity_type: str
+    entity_id: str
+    action: str
+    actor_id: str | None = None
+    actor_role: str | None = None
+    old_state: dict[str, Any] | None = None
+    new_state: dict[str, Any] | None = None
+    details: dict[str, Any] | None = None
+    created_at: datetime
+
+
+# ==========================================
+# 7. Tenant Provisioning Schemas
+# ==========================================
+class TenantProvisionRequest(BaseModel):
+    org_id: str | None = Field(
+        None,
+        description="Organization ID to provision. Defaults to caller org_id if omitted.",
+    )
+
+
+class TenantProvisionResponse(BaseModel):
+    org_id: str
+    schema_name: str
+    status: str = "provisioned"
+    tables: list[str]
+
+
+# ==========================================
+# 8. Geofence Schemas
+# ==========================================
+class GeofenceBase(BaseModel):
+    name: str = Field(..., max_length=128, description="Human readable geofence name")
+    description: str | None = Field(None, max_length=256)
+    fence_type: str = Field(
+        default="circular", description="Geometry type: 'circular' or 'polygon'"
+    )
+    center_latitude: float | None = Field(None, ge=-90.0, le=90.0)
+    center_longitude: float | None = Field(None, ge=-180.0, le=180.0)
+    radius_meters: float | None = Field(None, gt=0)
+    coordinates_json: list[list[float]] | None = Field(
+        None, description="Polygon boundary vertices [[lat, lng], ...]"
+    )
+    metadata_json: dict[str, Any] | None = Field(default_factory=dict)
+
+
+class GeofenceCreate(GeofenceBase):
+    pass
+
+
+class GeofenceResponse(GeofenceBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+# ==========================================
+# 9. Webhook Schemas
+# ==========================================
+class WebhookCreate(BaseModel):
+    url: str = Field(..., max_length=512, description="Target callback URL")
+    secret_token: str = Field(
+        ...,
+        min_length=16,
+        max_length=128,
+        description="Secret token for HMAC-SHA256 signature verification",
+    )
+    subscribed_events: list[str] = Field(
+        ...,
+        min_length=1,
+        description="Event types: task.created, task.completed, geofence.enter, geofence.exit, sos.triggered, speeding.alert",
+    )
+    description: str | None = Field(None, max_length=256)
+
+
+class WebhookResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    url: str
+    subscribed_events: list[str]
+    is_active: bool
+    description: str | None = None
+    created_at: datetime
+
+
+# ==========================================
+# 10. SOS Emergency Alert Schemas
+# ==========================================
+class SOSAlertRequest(BaseModel):
+    driver_id: uuid.UUID
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
+    incident_type: str = Field(
+        default="emergency", description="crash, medical, threat, duress, emergency"
+    )
+    details: str | None = Field(None, max_length=512)
+
+
+class SOSAlertResponse(BaseModel):
+    alert_id: uuid.UUID
+    driver_id: uuid.UUID
+    status: str = "dispatched"
+    incident_type: str
+    acknowledged_at: datetime
+    dispatched_channels: list[str]
+
+
+# ==========================================
+# 11. Trip Replay & Fleet Analytics Schemas
+# ==========================================
+class TripReplayPoint(BaseModel):
+    timestamp: datetime
+    latitude: float
+    longitude: float
+    speed_kmh: float
+    heading_deg: float | None = None
+    is_speeding: bool = False
+    is_idle: bool = False
+
+
+class TripReplayResponse(BaseModel):
+    trip_id: uuid.UUID
+    driver_id: uuid.UUID | None
+    total_points: int
+    total_distance_km: float
+    max_speed_kmh: float
+    avg_speed_kmh: float
+    idle_duration_seconds: int
+    breadcrumbs: list[TripReplayPoint]
+
+
+class FleetAnalyticsSummary(BaseModel):
+    total_drivers: int
+    active_drivers: int
+    available_drivers: int
+    total_vehicles: int
+    active_vehicles: int
+    total_tasks_today: int
+    completed_tasks_today: int
+
+
+# ==========================================
+# 12. Multi-Stop Route Optimizer Schemas
+# ==========================================
+class OptimizerJob(BaseModel):
+    id: int | str
+    location: list[float] = Field(
+        ...,
+        min_length=2,
+        max_length=2,
+        description="Coordinates as [longitude, latitude]",
+    )
+    service_seconds: int = Field(
+        default=300, ge=0, description="Service/handling time in seconds"
+    )
+    delivery: list[int] = Field(
+        default_factory=list, description="Demand quantities, e.g. [weight, volume]"
+    )
+    pickup: list[int] = Field(
+        default_factory=list, description="Pickup quantities, e.g. [weight, volume]"
+    )
+    time_windows: list[list[int]] | None = Field(
+        None, description="Allowed arrival time windows [[earliest, latest]] in seconds"
+    )
+    priority: int = Field(default=0, ge=0, le=100)
+    description: str | None = None
+
+
+class OptimizerVehicle(BaseModel):
+    id: int | str
+    start: list[float] = Field(
+        ...,
+        min_length=2,
+        max_length=2,
+        description="Depot start coordinates as [longitude, latitude]",
+    )
+    end: list[float] | None = Field(
+        None,
+        min_length=2,
+        max_length=2,
+        description="Depot end coordinates [lng, lat], defaults to start",
+    )
+    capacity: list[int] = Field(
+        default_factory=list, description="Vehicle capacity limits [weight, volume]"
+    )
+    time_window: list[int] | None = Field(
+        None,
+        min_length=2,
+        max_length=2,
+        description="Vehicle shift window [start, end]",
+    )
+    speed_factor: float = Field(default=1.0, gt=0.0)
+
+
+class RouteOptimizeRequest(BaseModel):
+    vehicles: list[OptimizerVehicle] = Field(
+        ..., min_length=1, description="Fleet vehicles available for dispatch"
+    )
+    jobs: list[OptimizerJob] = Field(
+        ..., min_length=1, description="Delivery or pickup tasks to sequence"
+    )
+    options: dict[str, Any] | None = Field(
+        default_factory=dict, description="Optimizer tuning options"
+    )
+
+
+class OptimizerStep(BaseModel):
+    type: str = Field(..., description="start, job, end")
+    job_id: int | str | None = None
+    location: list[float] = Field(..., min_length=2, max_length=2)
+    arrival_seconds: int
+    duration_seconds: int
+    distance_meters: float
+    load: list[int] = Field(default_factory=list)
+
+
+class OptimizerRoute(BaseModel):
+    vehicle_id: int | str
+    steps: list[OptimizerStep]
+    total_distance_meters: float
+    total_duration_seconds: float
+    geometry: str | None = None
+
+
+class OptimizerSummary(BaseModel):
+    total_vehicles: int
+    assigned_vehicles: int
+    total_jobs: int
+    assigned_jobs: int
+    unassigned_jobs: int
+    total_distance_meters: float
+    total_duration_seconds: float
+
+
+class OptimizerUnassignedJob(BaseModel):
+    id: int | str
+    reason: str
+
+
+class RouteOptimizeResponse(BaseModel):
+    code: int = 0
+    summary: OptimizerSummary
+    routes: list[OptimizerRoute]
+    unassigned: list[OptimizerUnassignedJob] = Field(default_factory=list)
+
+
+# ==========================================
+# 13. Fleet Coverage Heatmap Schemas
+# ==========================================
+class HeatmapCell(BaseModel):
+    geohash: str
+    latitude: float
+    longitude: float
+    driver_count: int
+    available_count: int
+    active_count: int
+    density_score: float = Field(
+        ..., ge=0.0, le=1.0, description="Normalized spatial density score (0.0 - 1.0)"
+    )
+
+
+class FleetHeatmapResponse(BaseModel):
+    precision: int = Field(..., ge=1, le=12)
+    total_drivers: int
+    total_cells: int
+    cells: list[HeatmapCell]
