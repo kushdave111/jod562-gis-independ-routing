@@ -485,13 +485,106 @@
     "text-font": [
      "Open Sans Italic"
     ],
-    "text-size": 11
+    "text-size": 11,
+    "text-padding": 4,
+    "symbol-placement": "point"
    },
    "paint": {
     "text-color": "#0077b6",
     "text-halo-color": "#ffffff",
     "text-halo-width": 1.2
-   }
+   },
+   "filter": [
+    "all",
+    [
+     "has",
+     "name"
+    ],
+    [
+     "!=",
+     [
+      "get",
+      "name"
+     ],
+     ""
+    ],
+    [
+     "any",
+     [
+      ">=",
+      [
+       "zoom"
+      ],
+      15
+     ],
+     [
+      "all",
+      [
+       ">=",
+       [
+        "zoom"
+       ],
+       13
+      ],
+      [
+       ">=",
+       [
+        "coalesce",
+        [
+         "get",
+         "area_sq_m"
+        ],
+        0
+       ],
+       10000
+      ]
+     ],
+     [
+      "all",
+      [
+       ">=",
+       [
+        "zoom"
+       ],
+       11
+      ],
+      [
+       ">=",
+       [
+        "coalesce",
+        [
+         "get",
+         "area_sq_m"
+        ],
+        0
+       ],
+       100000
+      ]
+     ],
+     [
+      "all",
+      [
+       ">=",
+       [
+        "zoom"
+       ],
+       8
+      ],
+      [
+       ">=",
+       [
+        "coalesce",
+        [
+         "get",
+         "area_sq_m"
+        ],
+        0
+       ],
+       500000
+      ]
+     ]
+    ]
+   ]
   },
   {
    "id": "states-label",

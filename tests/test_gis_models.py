@@ -225,3 +225,12 @@ def test_geojson_pydantic_integration():
     wkb_elem = WKBElement(shapely.to_wkb(shapely_pt))
     converted = to_geojson_geometry(wkb_elem)
     assert converted.type == "Point"
+
+
+def test_waterbody_polygon_area_sq_m_column_and_index():
+    """Verify waterbody_polygon table has area_sq_m column and index."""
+    table = Base.metadata.tables["waterbody_polygon"]
+    assert "area_sq_m" in table.c
+    assert any(
+        "area_sq_m" in [col.name for col in idx.columns] for idx in table.indexes
+    )

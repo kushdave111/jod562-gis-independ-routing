@@ -288,10 +288,14 @@ class OSMDatabaseLoader:
             await self.conn.executemany(
                 """
                 INSERT INTO waterbody_polygon (
-                    osm_id, code, fclass, name, geom,
+                    osm_id, code, fclass, name, area_sq_m, geom,
                     status, created_at, updated_at
-                ) VALUES ($1, $2, $3, $4, ST_SetSRID(ST_GeomFromWKB($5), 4326),
-                          'active', NOW(), NOW())
+                ) VALUES (
+                    $1, $2, $3, $4,
+                    ST_Area(ST_SetSRID(ST_GeomFromWKB($5), 4326)::geography),
+                    ST_SetSRID(ST_GeomFromWKB($5), 4326),
+                    'active', NOW(), NOW()
+                )
             """,
                 params,
             )

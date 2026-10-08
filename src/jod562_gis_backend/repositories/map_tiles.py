@@ -106,6 +106,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
             "osm_id": "String",
             "name": "String",
             "fclass": "String",
+            "area_sq_m": "Number",
         },
     },
     "transport_areas": {
