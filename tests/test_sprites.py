@@ -16,8 +16,10 @@ async def test_sprite_json_and_png_endpoints():
         assert r.status_code == 200
         assert "application/json" in r.headers.get("content-type", "")
         data = r.json()
-        assert "pin-restaurant" in data or "Restaurant" in data
+        assert "pin-restaurant" in data
         assert "pin-hospital" in data
+        assert "badge-restaurant" in data
+        assert "badge-hospital" in data
 
         # 1x PNG
         r = await client.get("/v1/tiles/sprite.png")
@@ -55,26 +57,40 @@ async def test_style_json_sprite_and_poi_layers():
             assert data["sprite"].endswith("/v1/tiles/sprite")
 
             layers = [layer["id"] for layer in data.get("layers", [])]
+            # Verify POI layers
             assert "pois-transit-landmarks" in layers
             assert "pois-commercial" in layers
             assert "pois-local" in layers
+
+            # Verify road casing layers
+            assert "roads-local-casing" in layers
+            assert "roads-secondary-casing" in layers
+            assert "roads-expressway-casing" in layers
+
+            # Verify 3D buildings retained
+            assert "building-footprints-3d" in layers
 
 
 @pytest.mark.asyncio
 async def test_static_map_with_sprite_icon():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-        r = await client.get(
-            "/v1/static-map",
-            params={
-                "center": "22.3072,73.1812",
-                "zoom": 14,
-                "size": "400x300",
-                "scale": 1,
-                "markers": ["icon:restaurant|22.3072,73.1812"],
-            },
-        )
-        assert r.status_code == 200
-        assert "image/png" in r.headers.get("content-type", "")
-        img = Image.open(io.BytesIO(r.content))
-        assert img.size == (400, 300)
+        for marker_spec in [
+            "icon:restaurant|22.3072,73.1812",
+            "icon:pin-restaurant|22.3072,73.1812",
+            "icon:badge-restaurant|22.3072,73.1812",
+        ]:
+            r = await client.get(
+                "/v1/static-map",
+                params={
+                    "center": "22.3072,73.1812",
+                    "zoom": 14,
+                    "size": "400x300",
+                    "scale": 1,
+                    "markers": [marker_spec],
+                },
+            )
+            assert r.status_code == 200
+            assert "image/png" in r.headers.get("content-type", "")
+            img = Image.open(io.BytesIO(r.content))
+            assert img.size == (400, 300)

@@ -25,135 +25,234 @@ def get_mapbox_style(
 
 
 _POI_ICON_EXPR: list[Any] = [
-    "match",
-    ["coalesce", ["get", "place_type"], ""],
-    # Transit & Airports
-    ["Airport", "airport", "Airstrip"],
-    "pin-airport",
-    ["Railway Station", "railway", "train_station"],
-    "pin-rail",
-    ["Bus Stop", "bus_stop", "Bus Station"],
-    "pin-bus",
-    ["Electric vehicle charging station", "EV Charger"],
-    "pin-ev",
-    ["Parking lot", "parking"],
-    "pin-parking",
-    ["Garage", "garage"],
-    "pin-garage",
-    ["Auto repair shop", "car_repair"],
-    "pin-car-repair",
-    # Healthcare
-    ["Hospital", "hospital", "Medical Center"],
-    "pin-hospital",
-    ["Clinic", "Medical clinic", "Doctor"],
-    "pin-medical",
-    ["Pharmacy", "pharmacy", "Chemist"],
-    "pin-pharmacy",
-    ["Dentist"],
-    "pin-dentist",
-    # Financial
-    ["Bank", "Public Sector Bank", "bank"],
-    "pin-bank",
-    ["ATM", "atm"],
-    "pin-atm",
-    # Food & Drink
-    ["Restaurant", "restaurant"],
-    "pin-restaurant",
-    ["Cafe", "cafe", "coffee"],
-    "pin-cafe",
-    ["Bakery and Cake Shop", "Bakery", "bakery"],
-    "pin-bakery",
-    ["Fast Food / Street Food", "Fast Food", "fast_food"],
-    "pin-fastfood",
-    ["Ice cream shop"],
-    "pin-cupcake",
-    ["Bar", "pub"],
-    "pin-bar",
-    ["Pizza"],
-    "pin-pizza",
-    # Lodging
-    ["Hotel", "hotel", "Resort", "Motel", "Guest House"],
-    "pin-hotel",
-    # Shopping
-    ["Shopping mall", "mall"],
-    "pin-mall",
-    ["Clothing store", "Supermarket", "store", "shop"],
-    "pin-shopping",
-    ["Barber shop", "Beauty salon"],
-    "pin-salon",
-    # Civic & Education
-    ["School", "College", "University", "school", "college"],
-    "pin-school",
-    ["Government office"],
-    "pin-government",
-    ["Library"],
-    "pin-library",
-    # Leisure & Parks
-    ["Park", "Garden", "park"],
-    "pin-park",
-    ["Movie theater", "Cinema", "cinema"],
-    "pin-cinema",
-    ["Museum"],
-    "pin-museum",
-    # Fallback to category_group match
+    "concat",
+    "badge-",
     [
         "match",
-        ["coalesce", ["get", "category_group"], ""],
-        "transport",
-        "pin-bus",
-        "healthcare",
-        "pin-hospital",
-        "finance",
-        "pin-bank",
-        "dining",
-        "pin-restaurant",
+        ["downcase", ["to-string", ["coalesce", ["get", "place_type"], ""]]],
+        ["airport", "airstrip"],
+        "airport",
+        ["railway station", "railway", "train_station", "train station"],
+        "rail",
+        ["bus stop", "bus_stop", "bus station"],
+        "bus",
+        ["electric vehicle charging station", "ev charger"],
+        "ev",
+        ["petrol pump", "gas station", "fuel station", "petrol station"],
+        "fuel",
+        ["parking lot", "parking"],
+        "parking",
+        ["garage"],
+        "garage",
+        ["auto repair shop", "car_repair", "car repair"],
+        "car-repair",
+        ["hospital", "medical center"],
+        "hospital",
+        ["clinic", "medical clinic", "doctor"],
+        "medical",
+        ["pharmacy", "chemist"],
+        "pharmacy",
+        ["dentist"],
+        "dentist",
+        ["bank", "public sector bank"],
+        "bank",
+        ["atm"],
+        "atm",
+        ["restaurant"],
+        "restaurant",
+        ["cafe", "coffee"],
+        "cafe",
+        ["bakery and cake shop", "bakery"],
+        "bakery",
+        ["fast food / street food", "fast food", "fast_food"],
+        "fastfood",
+        ["ice cream shop"],
+        "cupcake",
+        ["bar", "pub"],
+        "bar",
+        ["pizza"],
+        "pizza",
+        ["hotel", "resort", "motel", "guest house"],
+        "hotel",
+        ["shopping mall", "mall"],
+        "mall",
+        ["supermarket"],
+        "supermarket",
+        ["clothing store"],
         "shopping",
-        "pin-shopping",
-        "leisure",
-        "pin-park",
-        "education",
-        "pin-school",
-        "pin-other",
+        ["store", "shop", "grocery"],
+        "store",
+        ["barber shop", "beauty salon"],
+        "salon",
+        ["school"],
+        "school-building",
+        ["college", "university"],
+        "school",
+        ["government office"],
+        "government",
+        ["library"],
+        "library",
+        ["park", "garden"],
+        "park",
+        ["movie theater", "cinema"],
+        "cinema",
+        ["museum"],
+        "museum",
+        [
+            "match",
+            ["to-string", ["coalesce", ["get", "category_group"], ""]],
+            "transport",
+            "bus",
+            "healthcare",
+            "hospital",
+            "finance",
+            "bank",
+            "dining",
+            "restaurant",
+            "shopping",
+            "shopping",
+            "leisure",
+            "park",
+            "education",
+            "school",
+            "other",
+        ],
     ],
+]
+
+_POI_SORT_KEY: list[Any] = [
+    "coalesce",
+    ["get", "rank"],
+    [
+        "match",
+        ["downcase", ["to-string", ["coalesce", ["get", "place_type"], ""]]],
+        ["airport", "railway station", "hospital", "medical center"],
+        1,
+        [
+            "university",
+            "college",
+            "government office",
+            "shopping mall",
+            "mall",
+            "museum",
+            "bus station",
+        ],
+        2,
+        [
+            "bank",
+            "hotel",
+            "school",
+            "pharmacy",
+            "clinic",
+            "park",
+            "cinema",
+            "petrol pump",
+            "gas station",
+        ],
+        3,
+        9,
+    ],
+]
+
+_POI_TEXT_COLOR_LIGHT: list[Any] = [
+    "match",
+    ["to-string", ["coalesce", ["get", "category_group"], ""]],
+    "dining",
+    "#c26401",
+    "shopping",
+    "#1a73e8",
+    "healthcare",
+    "#c2185b",
+    "finance",
+    "#00838f",
+    "leisure",
+    "#188038",
+    "education",
+    "#5f6368",
+    "transport",
+    "#1a73e8",
+    "#3c4043",
+]
+
+_POI_TEXT_COLOR_DARK: list[Any] = [
+    "match",
+    ["to-string", ["coalesce", ["get", "category_group"], ""]],
+    "dining",
+    "#fb923c",
+    "shopping",
+    "#60a5fa",
+    "healthcare",
+    "#f472b6",
+    "finance",
+    "#22d3ee",
+    "leisure",
+    "#4ade80",
+    "education",
+    "#94a3b8",
+    "transport",
+    "#38bdf8",
+    "#f1f5f9",
 ]
 
 
 def _build_poi_layers(theme: str = "light") -> list[dict[str, Any]]:
     """Build tiered POI symbol layers styled with sprite icons and readable text halos."""
     if theme == "dark":
-        text_color = "#f1f5f9"
+        text_color: Any = _POI_TEXT_COLOR_DARK
         halo_color = "#0b0f19"
         halo_width = 1.5
-    elif theme == "satellite-hybrid":
+    elif theme in ("satellite", "satellite-hybrid", "hybrid"):
         text_color = "#ffffff"
         halo_color = "#000000"
         halo_width = 2.0
     elif theme == "topo":
-        text_color = "#78350f"
+        text_color = _POI_TEXT_COLOR_LIGHT
         halo_color = "#f5f0e6"
         halo_width = 1.5
-    else:
-        text_color = "#1e293b"
+    else:  # light
+        text_color = _POI_TEXT_COLOR_LIGHT
         halo_color = "#ffffff"
         halo_width = 1.5
 
     common_layout = {
         "icon-image": _POI_ICON_EXPR,
-        "icon-size": 0.5,
-        "icon-anchor": "bottom",
+        "icon-size": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            15,
+            0.85,
+            16,
+            1.0,
+            19,
+            1.15,
+        ],
+        "icon-anchor": "center",
+        "icon-padding": 3,
         "icon-allow-overlap": False,
+        "symbol-sort-key": _POI_SORT_KEY,
         "text-field": ["coalesce", ["get", "place_name"], ""],
-        "text-font": ["Open Sans Regular"],
-        "text-size": 11,
-        "text-offset": [0, 0.4],
-        "text-anchor": "top",
+        "text-font": ["Open Sans Regular", "Klokantech Noto Sans Regular"],
+        "text-size": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            12,
+            10,
+            17,
+            12,
+        ],
+        "text-max-width": 7,
+        "text-variable-anchor": ["right", "left", "bottom", "top"],
+        "text-radial-offset": 0.95,
+        "text-justify": "auto",
         "text-optional": True,
-        "text-max-width": 8,
     }
     common_paint = {
         "text-color": text_color,
         "text-halo-color": halo_color,
         "text-halo-width": halo_width,
+        "text-halo-blur": 0.5,
     }
 
     return [
@@ -487,9 +586,9 @@ def _build_building_layers(theme: str = "light") -> list[dict[str, Any]]:
         outline_color = "#d4c8b8"
         extrude_color = "#e7dfd5"
     else:  # light
-        fill_color = "#e2e8f0"
-        outline_color = "#cbd5e1"
-        extrude_color = "#e2e8f0"
+        fill_color = "#e8eaed"
+        outline_color = "#dadce0"
+        extrude_color = "#dadce0"
 
     return [
         {
@@ -502,7 +601,17 @@ def _build_building_layers(theme: str = "light") -> list[dict[str, Any]]:
             "paint": {
                 "fill-color": fill_color,
                 "fill-outline-color": outline_color,
-                "fill-opacity": 0.7,
+                "fill-opacity": [
+                    "interpolate",
+                    ["linear"],
+                    ["zoom"],
+                    14,
+                    0,
+                    15,
+                    1,
+                ]
+                if theme == "light"
+                else 0.7,
             },
         },
         {
@@ -553,6 +662,296 @@ def _build_building_layers(theme: str = "light") -> list[dict[str, Any]]:
     ]
 
 
+def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
+    if theme == "dark":
+        local_casing = "#1e293b"
+        sec_casing = "#334155"
+        exp_casing = "#9a3412"
+        local_core = "#334155"
+        sec_core = "#475569"
+        exp_core = "#f97316"
+        label_color = "#f1f5f9"
+        halo_color = "#0b0f19"
+        halo_width = 1.5
+    elif theme in ("satellite", "satellite-hybrid", "hybrid"):
+        local_casing = "#0f172a"
+        sec_casing = "#1e293b"
+        exp_casing = "#7c2d12"
+        local_core = "#e2e8f0"
+        sec_core = "#f1f5f9"
+        exp_core = "#fb923c"
+        label_color = "#ffffff"
+        halo_color = "#000000"
+        halo_width = 2.0
+    elif theme == "topo":
+        local_casing = "#e2e8f0"
+        sec_casing = "#cbd5e1"
+        exp_casing = "#d97706"
+        local_core = "#ffffff"
+        sec_core = "#ffffff"
+        exp_core = "#fbbf24"
+        label_color = "#292524"
+        halo_color = "#f5f0e6"
+        halo_width = 1.5
+    else:  # light
+        local_casing = "#dadce0"
+        sec_casing = "#c7cacf"
+        exp_casing = "#e2a64a"
+        local_core = "#ffffff"
+        sec_core = "#ffffff"
+        exp_core = "#fcd581"
+        label_color = "#334155"
+        halo_color = "#ffffff"
+        halo_width = 1.5
+
+    return [
+        {
+            "id": "roads-local-casing",
+            "type": "line",
+            "source": "jod562",
+            "source-layer": "road_networks",
+            "minzoom": 13,
+            "maxzoom": 22,
+            "filter": [
+                "!in",
+                "road_class",
+                "motorway",
+                "motorway_link",
+                "trunk",
+                "trunk_link",
+                "expressway",
+                "national_highway",
+                "primary",
+                "primary_link",
+                "state_highway",
+                "secondary",
+                "secondary_link",
+                "tertiary",
+                "tertiary_link",
+            ],
+            "paint": {
+                "line-color": local_casing,
+                "line-width": [
+                    "interpolate",
+                    ["exponential", 1.5],
+                    ["zoom"],
+                    13,
+                    1.2,
+                    16,
+                    5,
+                    19,
+                    16,
+                ],
+            },
+        },
+        {
+            "id": "roads-secondary-casing",
+            "type": "line",
+            "source": "jod562",
+            "source-layer": "road_networks",
+            "minzoom": 8,
+            "maxzoom": 22,
+            "filter": [
+                "in",
+                "road_class",
+                "primary",
+                "primary_link",
+                "state_highway",
+                "secondary",
+                "secondary_link",
+                "tertiary",
+                "tertiary_link",
+            ],
+            "paint": {
+                "line-color": sec_casing,
+                "line-width": [
+                    "interpolate",
+                    ["exponential", 1.5],
+                    ["zoom"],
+                    8,
+                    1.2,
+                    12,
+                    3.5,
+                    16,
+                    8,
+                    19,
+                    22,
+                ],
+            },
+        },
+        {
+            "id": "roads-expressway-casing",
+            "type": "line",
+            "source": "jod562",
+            "source-layer": "road_networks",
+            "minzoom": 4,
+            "maxzoom": 22,
+            "filter": [
+                "in",
+                "road_class",
+                "motorway",
+                "motorway_link",
+                "trunk",
+                "trunk_link",
+                "expressway",
+                "national_highway",
+            ],
+            "paint": {
+                "line-color": exp_casing,
+                "line-width": [
+                    "interpolate",
+                    ["exponential", 1.5],
+                    ["zoom"],
+                    4,
+                    1.0,
+                    8,
+                    2.5,
+                    12,
+                    5,
+                    16,
+                    10,
+                    19,
+                    26,
+                ],
+            },
+        },
+        {
+            "id": "roads-local",
+            "type": "line",
+            "source": "jod562",
+            "source-layer": "road_networks",
+            "minzoom": 13,
+            "maxzoom": 22,
+            "filter": [
+                "!in",
+                "road_class",
+                "motorway",
+                "motorway_link",
+                "trunk",
+                "trunk_link",
+                "expressway",
+                "national_highway",
+                "primary",
+                "primary_link",
+                "state_highway",
+                "secondary",
+                "secondary_link",
+                "tertiary",
+                "tertiary_link",
+            ],
+            "paint": {
+                "line-color": local_core,
+                "line-width": [
+                    "interpolate",
+                    ["exponential", 1.5],
+                    ["zoom"],
+                    13,
+                    0.6,
+                    16,
+                    3.5,
+                    19,
+                    13,
+                ],
+            },
+        },
+        {
+            "id": "roads-secondary",
+            "type": "line",
+            "source": "jod562",
+            "source-layer": "road_networks",
+            "minzoom": 8,
+            "maxzoom": 22,
+            "filter": [
+                "in",
+                "road_class",
+                "primary",
+                "primary_link",
+                "state_highway",
+                "secondary",
+                "secondary_link",
+                "tertiary",
+                "tertiary_link",
+            ],
+            "paint": {
+                "line-color": sec_core,
+                "line-width": [
+                    "interpolate",
+                    ["exponential", 1.5],
+                    ["zoom"],
+                    8,
+                    0.6,
+                    12,
+                    2.5,
+                    16,
+                    6.5,
+                    19,
+                    19,
+                ],
+            },
+        },
+        {
+            "id": "roads-expressway-core",
+            "type": "line",
+            "source": "jod562",
+            "source-layer": "road_networks",
+            "minzoom": 4,
+            "maxzoom": 22,
+            "filter": [
+                "in",
+                "road_class",
+                "motorway",
+                "motorway_link",
+                "trunk",
+                "trunk_link",
+                "expressway",
+                "national_highway",
+            ],
+            "paint": {
+                "line-color": exp_core,
+                "line-width": [
+                    "interpolate",
+                    ["exponential", 1.5],
+                    ["zoom"],
+                    4,
+                    0.5,
+                    8,
+                    1.5,
+                    12,
+                    3.5,
+                    16,
+                    8,
+                    19,
+                    22,
+                ],
+            },
+        },
+        {
+            "id": "roads-label",
+            "type": "symbol",
+            "source": "jod562",
+            "source-layer": "road_networks",
+            "minzoom": 6,
+            "maxzoom": 22,
+            "layout": {
+                "symbol-placement": "line",
+                "text-field": [
+                    "coalesce",
+                    ["get", "road_name"],
+                    ["get", "ref"],
+                    "",
+                ],
+                "text-font": ["Open Sans Regular"],
+                "text-size": 10,
+            },
+            "paint": {
+                "text-color": label_color,
+                "text-halo-color": halo_color,
+                "text-halo-width": halo_width,
+            },
+        },
+    ]
+
+
 def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
     return {
         "version": 8,
@@ -575,7 +974,7 @@ def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
             {
                 "id": "background",
                 "type": "background",
-                "paint": {"background-color": "#f8f9fa"},
+                "paint": {"background-color": "#f5f5f5"},
             },
             {
                 "id": "lulc",
@@ -610,9 +1009,8 @@ def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                 "minzoom": 5,
                 "maxzoom": 20,
                 "paint": {
-                    "fill-color": "#bde0fe",
-                    "fill-outline-color": "#0077b6",
-                    "fill-opacity": 0.8,
+                    "fill-color": "#aadaff",
+                    "fill-opacity": 1,
                 },
             },
             {
@@ -623,8 +1021,20 @@ def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                 "minzoom": 5,
                 "maxzoom": 20,
                 "paint": {
-                    "line-color": "#0077b6",
-                    "line-width": 1.5,
+                    "line-color": "#aadaff",
+                    "line-width": [
+                        "interpolate",
+                        ["linear"],
+                        ["zoom"],
+                        5,
+                        0.5,
+                        14,
+                        2.5,
+                    ],
+                },
+                "layout": {
+                    "line-cap": "round",
+                    "line-join": "round",
                 },
             },
             {
@@ -677,169 +1087,7 @@ def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                 },
             },
             *_build_building_layers("light"),
-            {
-                "id": "roads-local",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 12,
-                "maxzoom": 22,
-                "filter": [
-                    "!in",
-                    "road_class",
-                    "motorway",
-                    "motorway_link",
-                    "trunk",
-                    "trunk_link",
-                    "expressway",
-                    "national_highway",
-                    "primary",
-                    "primary_link",
-                    "state_highway",
-                    "secondary",
-                    "secondary_link",
-                    "tertiary",
-                    "tertiary_link",
-                ],
-                "paint": {
-                    "line-color": "#cbd5e1",
-                    "line-width": [
-                        "interpolate",
-                        ["linear"],
-                        ["zoom"],
-                        12,
-                        0.8,
-                        16,
-                        2.5,
-                    ],
-                    "line-opacity": 0.85,
-                },
-            },
-            {
-                "id": "roads-secondary",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 8,
-                "maxzoom": 22,
-                "filter": [
-                    "in",
-                    "road_class",
-                    "primary",
-                    "primary_link",
-                    "state_highway",
-                    "secondary",
-                    "secondary_link",
-                    "tertiary",
-                    "tertiary_link",
-                ],
-                "paint": {
-                    "line-color": "#94a3b8",
-                    "line-width": [
-                        "interpolate",
-                        ["linear"],
-                        ["zoom"],
-                        8,
-                        1.0,
-                        12,
-                        2.2,
-                        16,
-                        4.0,
-                    ],
-                },
-            },
-            {
-                "id": "roads-expressway-casing",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 4,
-                "maxzoom": 22,
-                "filter": [
-                    "in",
-                    "road_class",
-                    "motorway",
-                    "motorway_link",
-                    "trunk",
-                    "trunk_link",
-                    "expressway",
-                    "national_highway",
-                ],
-                "paint": {
-                    "line-color": "#ea580c",
-                    "line-width": [
-                        "interpolate",
-                        ["linear"],
-                        ["zoom"],
-                        4,
-                        1.0,
-                        7,
-                        1.8,
-                        12,
-                        4.2,
-                        16,
-                        6.5,
-                    ],
-                },
-            },
-            {
-                "id": "roads-expressway-core",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 4,
-                "maxzoom": 22,
-                "filter": [
-                    "in",
-                    "road_class",
-                    "motorway",
-                    "motorway_link",
-                    "trunk",
-                    "trunk_link",
-                    "expressway",
-                    "national_highway",
-                ],
-                "paint": {
-                    "line-color": "#f97316",
-                    "line-width": [
-                        "interpolate",
-                        ["linear"],
-                        ["zoom"],
-                        4,
-                        0.6,
-                        7,
-                        1.0,
-                        12,
-                        2.8,
-                        16,
-                        4.8,
-                    ],
-                },
-            },
-            {
-                "id": "roads-label",
-                "type": "symbol",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 6,
-                "maxzoom": 22,
-                "layout": {
-                    "symbol-placement": "line",
-                    "text-field": [
-                        "coalesce",
-                        ["get", "road_name"],
-                        ["get", "ref"],
-                        "",
-                    ],
-                    "text-font": ["Open Sans Regular"],
-                    "text-size": 10,
-                },
-                "paint": {
-                    "text-color": "#334155",
-                    "text-halo-color": "#ffffff",
-                    "text-halo-width": 1.5,
-                },
-            },
+            *_build_road_layers("light"),
             {
                 "id": "waterbodies-label",
                 "type": "symbol",
@@ -1024,168 +1272,7 @@ def _build_dark_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                 },
             },
             *_build_building_layers("dark"),
-            {
-                "id": "roads-local",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 12,
-                "maxzoom": 22,
-                "filter": [
-                    "!in",
-                    "road_class",
-                    "motorway",
-                    "motorway_link",
-                    "trunk",
-                    "trunk_link",
-                    "expressway",
-                    "national_highway",
-                    "primary",
-                    "primary_link",
-                    "state_highway",
-                    "secondary",
-                    "secondary_link",
-                    "tertiary",
-                    "tertiary_link",
-                ],
-                "paint": {
-                    "line-color": "#334155",
-                    "line-width": [
-                        "interpolate",
-                        ["linear"],
-                        ["zoom"],
-                        12,
-                        0.8,
-                        16,
-                        2.5,
-                    ],
-                },
-            },
-            {
-                "id": "roads-secondary",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 8,
-                "maxzoom": 22,
-                "filter": [
-                    "in",
-                    "road_class",
-                    "primary",
-                    "primary_link",
-                    "state_highway",
-                    "secondary",
-                    "secondary_link",
-                    "tertiary",
-                    "tertiary_link",
-                ],
-                "paint": {
-                    "line-color": "#475569",
-                    "line-width": [
-                        "interpolate",
-                        ["linear"],
-                        ["zoom"],
-                        8,
-                        1.0,
-                        12,
-                        2.2,
-                        16,
-                        4.0,
-                    ],
-                },
-            },
-            {
-                "id": "roads-expressway-casing",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 4,
-                "maxzoom": 22,
-                "filter": [
-                    "in",
-                    "road_class",
-                    "motorway",
-                    "motorway_link",
-                    "trunk",
-                    "trunk_link",
-                    "expressway",
-                    "national_highway",
-                ],
-                "paint": {
-                    "line-color": "#b45309",
-                    "line-width": [
-                        "interpolate",
-                        ["linear"],
-                        ["zoom"],
-                        4,
-                        1.0,
-                        7,
-                        1.8,
-                        12,
-                        4.2,
-                        16,
-                        6.5,
-                    ],
-                },
-            },
-            {
-                "id": "roads-expressway-core",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 4,
-                "maxzoom": 22,
-                "filter": [
-                    "in",
-                    "road_class",
-                    "motorway",
-                    "motorway_link",
-                    "trunk",
-                    "trunk_link",
-                    "expressway",
-                    "national_highway",
-                ],
-                "paint": {
-                    "line-color": "#f59e0b",
-                    "line-width": [
-                        "interpolate",
-                        ["linear"],
-                        ["zoom"],
-                        4,
-                        0.6,
-                        7,
-                        1.0,
-                        12,
-                        2.8,
-                        16,
-                        4.8,
-                    ],
-                },
-            },
-            {
-                "id": "roads-label",
-                "type": "symbol",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 6,
-                "maxzoom": 22,
-                "layout": {
-                    "symbol-placement": "line",
-                    "text-field": [
-                        "coalesce",
-                        ["get", "road_name"],
-                        ["get", "ref"],
-                        "",
-                    ],
-                    "text-font": ["Open Sans Regular"],
-                    "text-size": 10,
-                },
-                "paint": {
-                    "text-color": "#f1f5f9",
-                    "text-halo-color": "#0b0f19",
-                    "text-halo-width": 1.5,
-                },
-            },
+            *_build_road_layers("dark"),
             {
                 "id": "waterbodies-label",
                 "type": "symbol",
@@ -1272,79 +1359,7 @@ def _build_satellite_hybrid_style(clean_base: str, tile_url: str) -> dict[str, A
                 },
             },
             *_build_building_layers("satellite"),
-            {
-                "id": "roads-local",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 12,
-                "maxzoom": 22,
-                "paint": {
-                    "line-color": "#ffffff",
-                    "line-width": 1.2,
-                    "line-opacity": 0.75,
-                },
-            },
-            {
-                "id": "roads-secondary",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 8,
-                "maxzoom": 22,
-                "paint": {
-                    "line-color": "#facc15",
-                    "line-width": 2.5,
-                },
-            },
-            {
-                "id": "roads-expressway-casing",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 4,
-                "maxzoom": 22,
-                "paint": {
-                    "line-color": "#ea580c",
-                    "line-width": 4.5,
-                },
-            },
-            {
-                "id": "roads-expressway-core",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 4,
-                "maxzoom": 22,
-                "paint": {
-                    "line-color": "#fb923c",
-                    "line-width": 3.0,
-                },
-            },
-            {
-                "id": "roads-label",
-                "type": "symbol",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 6,
-                "maxzoom": 22,
-                "layout": {
-                    "symbol-placement": "line",
-                    "text-field": [
-                        "coalesce",
-                        ["get", "road_name"],
-                        ["get", "ref"],
-                        "",
-                    ],
-                    "text-font": ["Open Sans Bold"],
-                    "text-size": 11,
-                },
-                "paint": {
-                    "text-color": "#ffffff",
-                    "text-halo-color": "#000000",
-                    "text-halo-width": 2.0,
-                },
-            },
+            *_build_road_layers("satellite"),
             *_build_place_layers("satellite"),
             *_build_poi_layers("satellite-hybrid"),
         ],
@@ -1450,78 +1465,7 @@ def _build_topo_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                 },
             },
             *_build_building_layers("topo"),
-            {
-                "id": "roads-local",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 12,
-                "maxzoom": 22,
-                "paint": {
-                    "line-color": "#d6d3d1",
-                    "line-width": 1.0,
-                },
-            },
-            {
-                "id": "roads-secondary",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 8,
-                "maxzoom": 22,
-                "paint": {
-                    "line-color": "#a8a29e",
-                    "line-width": 2.0,
-                },
-            },
-            {
-                "id": "roads-expressway-casing",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 4,
-                "maxzoom": 22,
-                "paint": {
-                    "line-color": "#991b1b",
-                    "line-width": 3.8,
-                },
-            },
-            {
-                "id": "roads-expressway-core",
-                "type": "line",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 4,
-                "maxzoom": 22,
-                "paint": {
-                    "line-color": "#dc2626",
-                    "line-width": 2.6,
-                },
-            },
-            {
-                "id": "roads-label",
-                "type": "symbol",
-                "source": "jod562",
-                "source-layer": "road_networks",
-                "minzoom": 6,
-                "maxzoom": 22,
-                "layout": {
-                    "symbol-placement": "line",
-                    "text-field": [
-                        "coalesce",
-                        ["get", "road_name"],
-                        ["get", "ref"],
-                        "",
-                    ],
-                    "text-font": ["Open Sans Regular"],
-                    "text-size": 10,
-                },
-                "paint": {
-                    "text-color": "#292524",
-                    "text-halo-color": "#f5f0e6",
-                    "text-halo-width": 1.5,
-                },
-            },
+            *_build_road_layers("topo"),
             *_build_place_layers("topo"),
             *_build_poi_layers("topo"),
         ],

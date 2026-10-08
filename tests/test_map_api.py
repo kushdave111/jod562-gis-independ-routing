@@ -425,6 +425,14 @@ async def test_font_glyphs_endpoint():
             assert "max-age=86400" in res.headers["cache-control"]
             assert len(res.content) > 0
 
+        # Comma-separated fallback fontstack returns 200 using primary available font
+        res_fallback = await client.get(
+            "/v1/tiles/fonts/Open%20Sans%20Regular,Klokantech%20Noto%20Sans%20Regular/0-255.pbf"
+        )
+        assert res_fallback.status_code == 200
+        assert res_fallback.headers["content-type"] == "application/x-protobuf"
+        assert len(res_fallback.content) > 0
+
         # Unbundled/removed Default Regular returns 404
         res_default = await client.get("/v1/tiles/fonts/Default%20Regular/0-255.pbf")
         assert res_default.status_code == 404

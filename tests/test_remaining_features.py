@@ -51,7 +51,7 @@ def test_get_mapbox_style_light():
     assert "Light" in style["name"]
     assert style["metadata"]["style_id"] == "light"
     bg = next(lyr for lyr in style["layers"] if lyr["id"] == "background")
-    assert bg["paint"]["background-color"] == "#f8f9fa"
+    assert bg["paint"]["background-color"] == "#f5f5f5"
 
 
 def test_get_mapbox_style_dark():

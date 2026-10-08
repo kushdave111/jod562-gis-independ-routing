@@ -19,20 +19,23 @@ from jod562_gis_backend.services.map_tiles import MapTileServiceDep
 router = APIRouter()
 
 STATIC_DIR = Path(__file__).resolve().parent.parent.parent.parent / "static"
+STATIC_SPRITES_DIR = STATIC_DIR / "sprites"
 
 
 def _resolve_sprite_file(filename: str) -> Path | None:
-    target = STATIC_DIR / filename
-    if target.is_file():
-        return target
-    if "@2x" in filename:
-        alt = STATIC_DIR / filename.replace("@2x", "2x")
-        if alt.is_file():
-            return alt
-    elif "2x" in filename:
-        alt = STATIC_DIR / filename.replace("2x", "@2x")
-        if alt.is_file():
-            return alt
+    search_dirs = [STATIC_SPRITES_DIR, STATIC_DIR]
+    for directory in search_dirs:
+        target = directory / filename
+        if target.is_file():
+            return target
+        if "@2x" in filename:
+            alt = directory / filename.replace("@2x", "2x")
+            if alt.is_file():
+                return alt
+        elif "2x" in filename:
+            alt = directory / filename.replace("2x", "@2x")
+            if alt.is_file():
+                return alt
     return None
 
 

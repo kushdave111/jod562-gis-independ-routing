@@ -1,4 +1,5 @@
 import logging
+import urllib.parse
 from pathlib import Path
 from typing import Annotated
 
@@ -102,7 +103,7 @@ class FontGlyphService:
         self.redis = redis
 
     async def get_font_glyphs(self, fontstack: str, range_str: str) -> bytes | None:
-        clean_stack = fontstack.replace("%20", " ")
+        clean_stack = urllib.parse.unquote(fontstack).replace("%20", " ")
         cache_key = f"map:font:v3:{clean_stack}:{range_str}"
 
         # 1. In-memory check
@@ -122,15 +123,23 @@ class FontGlyphService:
             except Exception:  # noqa: BLE001, S110
                 pass
 
-        # 3. Only bundled font stacks are supported
-        clean_stack = fontstack.replace("%20", " ")
-        font_dir = STATIC_FONTS_DIR / clean_stack
-        if not font_dir.is_dir():
+        # 3. Resolve candidate fonts from fontstack (handles comma-separated fallbacks)
+        # e.g., "Open Sans Regular,Klokantech Noto Sans Regular" -> ["Open Sans Regular", "Klokantech Noto Sans Regular"]
+        candidates = [f.strip() for f in clean_stack.split(",") if f.strip()]
+        if not candidates:
             return None
 
-        # Check static pre-compiled PBF on disk (only bundled fonts/ranges allowed)
-        font_path = font_dir / f"{range_str}.pbf"
-        if not font_path.is_file():
+        # Check bundled font directories on disk in order of preference
+        font_path: Path | None = None
+        for font_name in candidates:
+            font_dir = STATIC_FONTS_DIR / font_name
+            if font_dir.is_dir():
+                candidate_path = font_dir / f"{range_str}.pbf"
+                if candidate_path.is_file():
+                    font_path = candidate_path
+                    break
+
+        if not font_path:
             return None
 
         try:

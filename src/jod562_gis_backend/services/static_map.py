@@ -25,6 +25,7 @@ from jod562_gis_backend.services.base import BaseGISService
 logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+STATIC_SPRITES_DIR = STATIC_DIR / "sprites"
 _SPRITE_DATA_CACHE: dict[int, tuple[dict[str, Any], Image.Image]] = {}
 
 
@@ -38,13 +39,22 @@ def _get_sprite_data(
     json_name = "sprite@2x.json" if target_scale == 2 else "sprite.json"
     img_name = "sprite@2x.png" if target_scale == 2 else "sprite.png"
 
-    json_path = STATIC_DIR / json_name
-    img_path = STATIC_DIR / img_name
+    json_path = STATIC_SPRITES_DIR / json_name
+    img_path = STATIC_SPRITES_DIR / img_name
 
     if not json_path.is_file():
-        json_path = STATIC_DIR / "sprite.json"
+        json_path = STATIC_DIR / json_name
     if not img_path.is_file():
-        img_path = STATIC_DIR / "sprite.png"
+        img_path = STATIC_DIR / img_name
+
+    if not json_path.is_file():
+        json_path = STATIC_SPRITES_DIR / "sprite.json"
+        if not json_path.is_file():
+            json_path = STATIC_DIR / "sprite.json"
+    if not img_path.is_file():
+        img_path = STATIC_SPRITES_DIR / "sprite.png"
+        if not img_path.is_file():
+            img_path = STATIC_DIR / "sprite.png"
 
     if not json_path.is_file() or not img_path.is_file():
         return None, None
@@ -71,8 +81,10 @@ def _crop_sprite_icon(icon_name: str, scale: int = 1) -> Image.Image | None:
     entry = (
         data.get(clean_name)
         or data.get(f"pin-{clean_name}")
+        or data.get(f"badge-{clean_name}")
         or data.get(clean_name.lower())
         or data.get(f"pin-{clean_name.lower()}")
+        or data.get(f"badge-{clean_name.lower()}")
     )
     if not entry:
         return None
