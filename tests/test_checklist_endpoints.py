@@ -54,6 +54,7 @@ async def test_places_search_text_and_nearby(auth_headers: dict[str, str]):
     dummy_poi = make_dummy_poi(id=1, name="India Gate")
     mock_repo.search_pois.return_value = ([dummy_poi], 1)
     mock_repo.get_by_id.return_value = dummy_poi
+    mock_repo.get_poi_by_id.return_value = dummy_poi
 
     app.dependency_overrides[get_db_session] = lambda: mock_db
     app.dependency_overrides[get_redis] = lambda: mock_redis

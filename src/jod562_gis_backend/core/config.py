@@ -96,6 +96,9 @@ class Settings(BaseSettings):
             )
         return self
 
+    # POI Table Source Mode ("pois_buildings", "points_of_interest", "both")
+    POI_TABLE_SOURCE: str = "both"
+
     # Rate Limiting (Requests Per Minute)
     RATE_LIMIT_CONSUMER_RPM: int = 60
     RATE_LIMIT_DRIVER_RPM: int = 120
