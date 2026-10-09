@@ -290,3 +290,219 @@ async def test_places_geocoding_and_autocomplete_endpoints():
             assert data_auto["data"]["suggestions"][0]["id"] == "poi_1"
     finally:
         app.dependency_overrides.clear()
+
+
+class DummyPlaceName:
+    def __init__(
+        self,
+        id: int,
+        text: str,
+        roman: str,
+        state_code: str,
+        feature: str,
+        lat: float,
+        lng: float,
+    ) -> None:
+        self.id = id
+        self.objectid = id * 10
+        self.text = text
+        self.roman = roman
+        self.hindi = text
+        self.state_code = state_code
+        self.feature = feature
+        pt = shapely.Point(lng, lat)
+        self.geom = WKBElement(shapely.to_wkb(pt))
+        self.qc_status = "passed"
+
+
+@pytest.mark.asyncio
+async def test_places_service_with_places_name():
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_repo = AsyncMock(spec=PlacesRepository)
+
+    dummy_poi = DummyPOI(10, "Amber Fort", "tourism", "fort", 26.9855, 75.8513)
+    dummy_place = DummyPlaceName(20, "Amer", "Amer", "RJ", "locality", 26.9880, 75.8550)
+
+    # Search returning both POI and PlaceName
+    mock_repo.search_pois.return_value = ([dummy_poi, dummy_place], 2)
+    mock_repo.get_by_id.return_value = None
+    mock_repo.get_place_name_by_id.return_value = dummy_place
+
+    service = PlacesService(db=mock_db, redis=mock_redis, repo=mock_repo)
+
+    # 1. Search places
+    results, total = await service.search_pois(POISearchRequest(query="Amer"))
+    assert total == 2
+    assert len(results) == 2
+    assert results[0].place_name == "Amber Fort"
+    assert results[0].category_group == "tourism"
+    assert results[1].place_name == "Amer"
+    assert results[1].place_type == "locality"
+    assert results[1].category_group == "locality"
+    assert "RJ" in results[1].full_address
+
+    # 2. Get place by place_ prefix
+    place_by_prefix = await service.get_place_by_id("place_20")
+    assert place_by_prefix.id == 20
+    assert place_by_prefix.place_name == "Amer"
+
+    # 3. Get place by numeric ID fallback to PlaceName
+    place_by_num = await service.get_place_by_id(20)
+    assert place_by_num.id == 20
+    assert place_by_num.place_name == "Amer"
+
+
+@pytest.mark.asyncio
+async def test_places_repository_search_places_name_direct():
+    """Verify PlacesRepository includes PlaceName when searching without category or locality category."""
+    mock_session = AsyncMock()
+    poi_count_res = MagicMock()
+    poi_count_res.scalar_one.return_value = 1
+
+    place_count_res = MagicMock()
+    place_count_res.scalar_one.return_value = 1
+
+    dummy_poi = DummyPOI(1, "Gandhi Ashram", "tourism", "monument", 23.0605, 72.5804)
+    dummy_place = DummyPlaceName(
+        2, "Ahmedabad", "Ahmedabad", "GJ", "city", 23.0225, 72.5714
+    )
+
+    poi_data_res = MagicMock()
+    poi_scalars = MagicMock()
+    poi_scalars.all.return_value = [dummy_poi]
+    poi_data_res.scalars.return_value = poi_scalars
+
+    place_data_res = MagicMock()
+    place_scalars = MagicMock()
+    place_scalars.all.return_value = [dummy_place]
+    place_data_res.scalars.return_value = place_scalars
+
+    mock_session.execute.side_effect = [
+        poi_count_res,
+        place_count_res,
+        place_data_res,
+        poi_data_res,
+    ]
+
+    repo = PlacesRepository(session=mock_session)
+    records, total = await repo.search_pois(
+        query="Ahmedabad",
+        category_group=None,
+        limit=10,
+        offset=0,
+    )
+    assert total == 2
+    assert len(records) == 2
+    # places_name is the top result
+    assert records[0].text == "Ahmedabad"
+    assert records[1].place_name == "Gandhi Ashram"
+
+    # Also test get_place_name_by_id
+    mock_session.execute.side_effect = None
+    single_res = MagicMock()
+    single_res.scalar_one_or_none.return_value = dummy_place
+    mock_session.execute.return_value = single_res
+    fetched = await repo.get_place_name_by_id(2)
+    assert fetched is not None
+    assert fetched.text == "Ahmedabad"
+
+
+class DummyBuilding:
+    def __init__(
+        self,
+        id: int,
+        place_name: str,
+        place_type: str,
+        lat: float,
+        lng: float,
+    ) -> None:
+        self.id = id
+        self.place_id = id * 10
+        self.place_name = place_name
+        self.place_type = place_type
+        self.full_address = f"{place_name}, Business Park"
+        self.contact_number = "+91 88888 77777"
+        self.website = f"https://{place_name.lower().replace(' ', '')}.com"
+        pt = shapely.Point(lng, lat)
+        self.geom = WKBElement(shapely.to_wkb(pt))
+
+
+@pytest.mark.asyncio
+async def test_places_service_with_pois_buildings():
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_repo = AsyncMock(spec=PlacesRepository)
+
+    dummy_bld = DummyBuilding(55, "World Trade Park", "commercial", 26.8532, 75.8052)
+    dummy_place = DummyPlaceName(
+        20, "Malviya Nagar", "Malviya Nagar", "RJ", "locality", 26.8540, 75.8100
+    )
+
+    # PlaceName is on top, then Building
+    mock_repo.search_pois.return_value = ([dummy_place, dummy_bld], 2)
+    mock_repo.get_by_id.return_value = dummy_bld
+    mock_repo.get_building_by_id.return_value = dummy_bld
+
+    service = PlacesService(db=mock_db, redis=mock_redis, repo=mock_repo)
+
+    # 1. Search places returns PlaceName top result followed by PoiBuilding
+    results, total = await service.search_pois(POISearchRequest(query="Malviya"))
+    assert total == 2
+    assert len(results) == 2
+    assert results[0].place_name == "Malviya Nagar"
+    assert results[0].category_group == "locality"
+    assert results[1].place_name == "World Trade Park"
+    assert results[1].place_type == "commercial"
+    assert results[1].category_group == "building"
+
+    # 2. Get place by bld_ prefix
+    bld_by_prefix = await service.get_place_by_id("bld_55")
+    assert bld_by_prefix.id == 55
+    assert bld_by_prefix.place_name == "World Trade Park"
+
+    # 3. Get place by numeric ID fallback to building
+    bld_by_num = await service.get_place_by_id(55)
+    assert bld_by_num.id == 55
+    assert bld_by_num.place_name == "World Trade Park"
+
+
+@pytest.mark.asyncio
+async def test_places_service_poi_priority_and_prefixes():
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_repo = AsyncMock(spec=PlacesRepository)
+
+    dummy_poi = DummyPOI(18851, "SBI ATM", "finance", "Bank", 22.3335, 73.1942)
+    dummy_bld = DummyBuilding(
+        18851, "Annexe Chem Private Limited", "Chemical Manufacturer", 22.4652, 73.2090
+    )
+
+    mock_repo.get_poi_by_id.return_value = dummy_poi
+    mock_repo.get_building_by_id.return_value = dummy_bld
+    # get_by_id returns POI by default priority
+    mock_repo.get_by_id.return_value = dummy_poi
+
+    service = PlacesService(db=mock_db, redis=mock_redis, repo=mock_repo)
+
+    # 1. Bare numeric ID should resolve to POI
+    res_num = await service.get_place_by_id(18851)
+    assert res_num.id == 18851
+    assert res_num.place_name == "SBI ATM"
+
+    # 2. String numeric ID should resolve to POI
+    res_str_num = await service.get_place_by_id("18851")
+    assert res_str_num.id == 18851
+    assert res_str_num.place_name == "SBI ATM"
+
+    # 3. Explicit poi_ prefix
+    res_poi = await service.get_place_by_id("poi_18851")
+    assert res_poi.id == 18851
+    assert res_poi.place_name == "SBI ATM"
+    mock_repo.get_poi_by_id.assert_awaited_with(18851)
+
+    # 4. Explicit bld_ prefix
+    res_bld = await service.get_place_by_id("bld_18851")
+    assert res_bld.id == 18851
+    assert res_bld.place_name == "Annexe Chem Private Limited"
+    mock_repo.get_building_by_id.assert_awaited_with(18851)
