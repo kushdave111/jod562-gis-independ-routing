@@ -81,6 +81,8 @@ def decode_jwt_token(token: str) -> dict[str, Any]:
         raise InvalidTokenError("Authentication token is empty")
 
     cleaned_token = token.strip()
+    if cleaned_token.lower().startswith("bearer "):
+        cleaned_token = cleaned_token[7:].strip()
 
     # 1. Inspect unverified header for algorithm and kid
     try:
