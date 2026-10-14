@@ -66,7 +66,8 @@ async def ensure_fdw(conn: asyncpg.Connection, settings) -> None:
     """Setup postgres_fdw foreign data wrapper to connect directly to maps db."""
     logger.info("Configuring postgres_fdw connection to 'maps' database...")
     await conn.execute("CREATE EXTENSION IF NOT EXISTS postgres_fdw;")
-    await conn.execute(f"""
+    await conn.execute(
+        f"""
         DO $$
         BEGIN
             IF NOT EXISTS (SELECT 1 FROM pg_foreign_server WHERE srvname = 'maps_server') THEN
@@ -75,8 +76,10 @@ async def ensure_fdw(conn: asyncpg.Connection, settings) -> None:
                     OPTIONS (host '{settings.POSTGRES_HOST}', dbname 'maps', port '{settings.POSTGRES_PORT}');
             END IF;
         END $$;
-    """)
-    await conn.execute(f"""
+    """
+    )
+    await conn.execute(
+        f"""
         DO $$
         BEGIN
             IF NOT EXISTS (
@@ -87,14 +90,17 @@ async def ensure_fdw(conn: asyncpg.Connection, settings) -> None:
                     OPTIONS (user '{settings.POSTGRES_USER}', password '{settings.POSTGRES_PASSWORD}');
             END IF;
         END $$;
-    """)
+    """
+    )
     await conn.execute("DROP SCHEMA IF EXISTS fdw_maps_gujarat CASCADE;")
     await conn.execute("CREATE SCHEMA fdw_maps_gujarat;")
-    await conn.execute("""
+    await conn.execute(
+        """
         IMPORT FOREIGN SCHEMA gujarat
             FROM SERVER maps_server
             INTO fdw_maps_gujarat;
-    """)
+    """
+    )
     logger.info("postgres_fdw configured successfully.")
 
 
@@ -103,7 +109,8 @@ async def ensure_partitions(conn: asyncpg.Connection) -> None:
     logger.info("Creating dedicated 'GJ' partitions...")
 
     # 1. road_networks_gj
-    await conn.execute("""
+    await conn.execute(
+        """
         CREATE TABLE IF NOT EXISTS public.road_networks_gj
             PARTITION OF public.road_networks
             FOR VALUES IN ('GJ');
@@ -113,11 +120,13 @@ async def ensure_partitions(conn: asyncpg.Connection) -> None:
             ON public.road_networks_gj (road_id);
         CREATE INDEX IF NOT EXISTS idx_road_networks_gj_class_status
             ON public.road_networks_gj (road_class, status);
-    """)
+    """
+    )
     logger.info("Partition 'road_networks_gj' created/verified.")
 
     # 2. building_footprints_gj
-    await conn.execute("""
+    await conn.execute(
+        """
         CREATE TABLE IF NOT EXISTS public.building_footprints_gj
             PARTITION OF public.building_footprints
             FOR VALUES IN ('GJ');
@@ -125,11 +134,13 @@ async def ensure_partitions(conn: asyncpg.Connection) -> None:
             ON public.building_footprints_gj USING gist (geom);
         CREATE INDEX IF NOT EXISTS idx_building_footprints_gj_source_obj
             ON public.building_footprints_gj (source_object_id);
-    """)
+    """
+    )
     logger.info("Partition 'building_footprints_gj' created/verified.")
 
     # 3. places_name_gj
-    await conn.execute("""
+    await conn.execute(
+        """
         CREATE TABLE IF NOT EXISTS public.places_name_gj
             PARTITION OF public.places_name
             FOR VALUES IN ('GJ');
@@ -137,7 +148,8 @@ async def ensure_partitions(conn: asyncpg.Connection) -> None:
             ON public.places_name_gj USING gist (geom);
         CREATE INDEX IF NOT EXISTS idx_places_name_gj_roman
             ON public.places_name_gj (roman);
-    """)
+    """
+    )
     logger.info("Partition 'places_name_gj' created/verified.")
 
 
@@ -149,7 +161,7 @@ async def main() -> None:
     parsed = urlsplit(db_url)
     user = parsed.username or "postgres"
     password = parsed.password or "postgres"
-    host = parsed.hostname or "192.168.0.106"
+    host = parsed.hostname or "192.168.0.127"
     port = parsed.port or 5432
     dbname = parsed.path.lstrip("/") or "jod562_gis"
 
