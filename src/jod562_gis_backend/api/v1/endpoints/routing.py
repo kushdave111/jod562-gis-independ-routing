@@ -14,7 +14,9 @@ from fastapi import (
 from fastapi.responses import StreamingResponse
 
 from jod562_gis_backend.api.deps import RedisDep
+from jod562_gis_backend.auth.api_key import verify_api_key
 from jod562_gis_backend.auth.dependencies import CurrentPrincipal
+from jod562_gis_backend.auth.jwt import verify_user_token
 from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.schemas.fleet import RouteOptimizeRequest
 from jod562_gis_backend.schemas.routing import (
@@ -269,13 +271,49 @@ async def websocket_navigation(
         str | None,
         Query(description="Optional alias ('navigator', 'driver', or 'viewer')"),
     ] = None,
+    token: Annotated[
+        str | None,
+        Query(description="Bearer JWT token (required for driver/navigator)"),
+    ] = None,
+    api_key: Annotated[
+        str | None,
+        Query(
+            description="GIS API Key (required for driver/navigator if token omitted)"
+        ),
+    ] = None,
 ):
     """Bidirectional real-time WebSocket for Google Maps-style turn-by-turn navigation.
 
-    - Normal User (Default, no params): Streams live GPS coordinates & receives traffic/hazard alerts.
+    - Normal User / Driver (Default): Streams live GPS coordinates & receives traffic/hazard alerts.
+      Requires authentication (Bearer JWT token or API key).
     - Shared Trip Viewer (?share=true): Companion/contact watching live trip progress in real-time.
+      Does not require credentials.
     """
     is_viewer = share or (role in ("viewer", "watch"))
+
+    # Driver connections require valid JWT token or API key
+    if not is_viewer:
+        authenticated = False
+        if token:
+            try:
+                await verify_user_token(redis, token)
+                authenticated = True
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("WS Navigation driver JWT auth failed: %s", exc)
+        elif api_key:
+            try:
+                await verify_api_key(redis, api_key)
+                authenticated = True
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("WS Navigation driver API key auth failed: %s", exc)
+
+        if not authenticated:
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION,
+                reason="Unauthorized: Driver must authenticate via token or api_key",
+            )
+            return
+
     await websocket.accept()
     pubsub = redis.pubsub()
     channel = f"route:nav:{session_id}"

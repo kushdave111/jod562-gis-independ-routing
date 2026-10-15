@@ -39,7 +39,7 @@ async def main() -> None:
     parsed = urlsplit(db_url)
     user = parsed.username or "postgres"
     password = parsed.password or "postgres"
-    host = parsed.hostname or "192.168.0.106"
+    host = parsed.hostname or "192.168.0.127"
     port = parsed.port or 5432
     dbname = parsed.path.lstrip("/") or "jod562_gis"
 
@@ -52,7 +52,8 @@ async def main() -> None:
         # 1. Setup FDW to maps DB
         logger.info("Configuring postgres_fdw to maps database...")
         await conn.execute("CREATE EXTENSION IF NOT EXISTS postgres_fdw;")
-        await conn.execute(f"""
+        await conn.execute(
+            f"""
             DO $$
             BEGIN
                 IF NOT EXISTS (SELECT 1 FROM pg_foreign_server WHERE srvname = 'maps_server') THEN
@@ -61,8 +62,10 @@ async def main() -> None:
                         OPTIONS (host '{host}', dbname 'maps', port '{port}');
                 END IF;
             END $$;
-        """)
-        await conn.execute(f"""
+        """
+        )
+        await conn.execute(
+            f"""
             DO $$
             BEGIN
                 IF NOT EXISTS (
@@ -73,25 +76,30 @@ async def main() -> None:
                         OPTIONS (user '{user}', password '{password}');
                 END IF;
             END $$;
-        """)
+        """
+        )
         await conn.execute("DROP SCHEMA IF EXISTS fdw_maps_gujarat CASCADE;")
         await conn.execute("CREATE SCHEMA fdw_maps_gujarat;")
-        await conn.execute("""
+        await conn.execute(
+            """
             IMPORT FOREIGN SCHEMA gujarat
                 FROM SERVER maps_server
                 INTO fdw_maps_gujarat;
-        """)
+        """
+        )
         logger.info("postgres_fdw schema 'fdw_maps_gujarat' imported successfully.")
 
         # 2. Isolate road networks (set non-GJ status to inactive, keeping partitions attached)
         logger.info(
             "--- Step 1: Setting non-Gujarat roads to 'inactive' (keeping partitions intact) ---"
         )
-        res = await conn.execute("""
+        res = await conn.execute(
+            """
             UPDATE public.road_networks
             SET status = 'inactive'
             WHERE state_code != 'GJ' AND status != 'inactive';
-        """)
+        """
+        )
         try:
             non_gj_updated = int(res.split(" ")[-1])
         except ValueError, IndexError:
@@ -105,7 +113,8 @@ async def main() -> None:
         logger.info("--- Step 2: Ingesting Gujarat Waterways into waterbody_line ---")
         await conn.execute("TRUNCATE TABLE public.waterbody_line;")
         t0 = time.time()
-        await conn.execute("""
+        await conn.execute(
+            """
             INSERT INTO public.waterbody_line (
                 status, created_by, updated_by, created_at, updated_at,
                 osm_id, code, fclass, width, name, geom
@@ -114,7 +123,8 @@ async def main() -> None:
                 status, created_by, updated_by, created_at, updated_at,
                 osm_id, code, fclass, width, name, ST_Multi(geom)
             FROM fdw_maps_gujarat.waterbody_line;
-        """)
+        """
+        )
         wb_line_count = await conn.fetchval(
             "SELECT count(*) FROM public.waterbody_line;"
         )
@@ -130,7 +140,8 @@ async def main() -> None:
         )
         await conn.execute("TRUNCATE TABLE public.waterbody_polygon;")
         t0 = time.time()
-        await conn.execute("""
+        await conn.execute(
+            """
             INSERT INTO public.waterbody_polygon (
                 status, created_by, updated_by, created_at, updated_at,
                 osm_id, code, fclass, name, geom
@@ -139,7 +150,8 @@ async def main() -> None:
                 status, created_by, updated_by, created_at, updated_at,
                 osm_id, code, fclass, name, ST_Multi(geom)
             FROM fdw_maps_gujarat.waterbody_polygon;
-        """)
+        """
+        )
         wb_poly_count = await conn.fetchval(
             "SELECT count(*) FROM public.waterbody_polygon;"
         )
@@ -155,7 +167,8 @@ async def main() -> None:
         )
         await conn.execute("TRUNCATE TABLE public.rail_networks;")
         t0 = time.time()
-        await conn.execute("""
+        await conn.execute(
+            """
             INSERT INTO public.rail_networks (
                 status, created_by, updated_by, created_at, updated_at,
                 rail_id, code, class, name, layer, bridge, tunnel, geom
@@ -164,7 +177,8 @@ async def main() -> None:
                 status, created_by, updated_by, created_at, updated_at,
                 rail_id, code, class, name, layer, bridge, tunnel, ST_Multi(geom)
             FROM fdw_maps_gujarat.rail_networks;
-        """)
+        """
+        )
         rail_count = await conn.fetchval("SELECT count(*) FROM public.rail_networks;")
         logger.info(
             "rail_networks populated with %d rows in %.2fs",
@@ -179,14 +193,16 @@ async def main() -> None:
             "DELETE FROM public.lulc WHERE state_code = 'GJ';"
         )
         logger.info("Cleaned previous GJ LULC: %s", del_count)
-        await conn.execute("""
+        await conn.execute(
+            """
             INSERT INTO public.lulc (
                 status, created_at, name, lulc_class, lulc_type, state_code, geom
             )
             SELECT
                 status, created_at, name, lulc_class, lulc_type, 'GJ' AS state_code, ST_Multi(geom)
             FROM fdw_maps_gujarat.lulc;
-        """)
+        """
+        )
         total_lulc = await conn.fetchval("SELECT count(*) FROM public.lulc;")
         gj_lulc = await conn.fetchval(
             "SELECT count(*) FROM public.lulc WHERE state_code = 'GJ';"

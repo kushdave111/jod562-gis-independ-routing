@@ -191,16 +191,23 @@ A bidirectional real-time communication channel modeled after Google Maps Turn-b
 - **Path Variable**:
   - `session_id`: Unique identifier for the active navigation trip session (e.g., `sess_a84f1092`).
 - **Supported Query Parameters**:
-  | Parameter | Type | Default | Description |
-  | :--- | :--- | :--- | :--- |
-  | `share` | `boolean` | `false` | Set to `true` when connecting via a "Share Trip Progress" link to monitor driver movement. |
-  | `role` | `string` | `navigator` | Role alias: `"viewer"`, `"watch"`, `"navigator"`, or `"driver"`. |
+  | Parameter | Type | Required | Default | Description |
+  | :--- | :--- | :--- | :--- | :--- |
+  | `token` | `string` | Required for Drivers* | `null` | Bearer RS256 JWT for the driver. |
+  | `api_key` | `string` | Required for Drivers* | `null` | Organization GIS API Key (e.g. `jod_live_...`). |
+  | `share` | `boolean` | Optional | `false` | Set to `true` for a "Share Trip Progress" link (allows unauthenticated viewer access). |
+  | `role` | `string` | Optional | `navigator` | Role alias: `"viewer"`, `"watch"`, `"navigator"`, or `"driver"`. |
+
+*\*Drivers must provide either `token` or `api_key`. If omitted or invalid on driver connections, the server rejects with WebSocket close code `1008 (Policy Violation / Unauthorized)`.*
+*\*Companion Viewers (`?share=true` or `?role=viewer`) do NOT require credentials, enabling frictionless live trip sharing via contact links.*
 
 ### Client Roles & Modes
 - **Viewer Mode** (`?share=true` or `?role=viewer`):
+  - **No credentials required**.
   - Upon connection, the server immediately sends the latest cached location state (replayed from Redis).
-  - Receives all downstream vehicle movement telemetry updates.
-- **Navigator Mode** (Default, no query params):
+  - Continuously receives downstream vehicle movement telemetry updates.
+- **Driver / Navigator Mode** (Default, no `share=true`):
+  - **Requires `token` or `api_key`**.
   - Client sends incoming GPS telemetry updates.
   - Server stores state in Redis with 1-hour expiration and broadcasts to channel listeners.
   - Receives upstream system alerts (`alert`, `reroute`, `hazard`, `traffic`).
@@ -208,10 +215,13 @@ A bidirectional real-time communication channel modeled after Google Maps Turn-b
 ### CLI Testing Commands (`wscat`)
 
 ```bash
-# 1. Connect as navigating driver
-wscat -c "ws://localhost:8000/v1/route/ws/navigation/sess_a84f1092"
+# 1. Connect as navigating driver (with API key)
+wscat -c "ws://localhost:8000/v1/route/ws/navigation/sess_a84f1092?api_key=jod_live_8f3a9e21b5c4d0e6"
 
-# 2. Connect as companion trip viewer
+# 2. Connect as navigating driver (with JWT)
+wscat -c "ws://localhost:8000/v1/route/ws/navigation/sess_a84f1092?token=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9..."
+
+# 3. Connect as companion trip viewer (unauthenticated public share link)
 wscat -c "ws://localhost:8000/v1/route/ws/navigation/sess_a84f1092?share=true"
 ```
 
