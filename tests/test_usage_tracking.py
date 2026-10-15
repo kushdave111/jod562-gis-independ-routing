@@ -739,3 +739,110 @@ async def test_flush_usage_batch_dispatches_events(fake_redis, monkeypatch):
     # Buffer should now be empty
     remaining = await fake_redis.lrange(settings.USAGE_EVENTS_BUFFER_KEY, 0, -1)
     assert len(remaining) == 0
+
+
+def test_normalize_service_route():
+    from jod562_gis_backend.services.usage_counter import normalize_service_route
+
+    # 1. Driver with UUID
+    route, extra = normalize_service_route(
+        "/v1/fleet/drivers/0134ee53-b9a2-46a5-b8f0-0d17705afd6e"
+    )
+    assert route == "/v1/fleet/drivers"
+    assert extra["endpoint"] == "/v1/fleet/drivers/0134ee53-b9a2-46a5-b8f0-0d17705afd6e"
+    assert extra["id"] == "0134ee53-b9a2-46a5-b8f0-0d17705afd6e"
+    assert "action" not in extra
+
+    # 2. Vehicle with UUID and sub-action
+    route, extra = normalize_service_route(
+        "/v1/fleet/vehicles/e6047a63-0762-4a8a-9bdd-ae61fef1ab5d/assign"
+    )
+    assert route == "/v1/fleet/vehicles"
+    assert (
+        extra["endpoint"]
+        == "/v1/fleet/vehicles/e6047a63-0762-4a8a-9bdd-ae61fef1ab5d/assign"
+    )
+    assert extra["id"] == "e6047a63-0762-4a8a-9bdd-ae61fef1ab5d"
+    assert extra["action"] == "assign"
+
+    # 3. Vehicle search action
+    route, extra = normalize_service_route("/v1/fleet/vehicles/search")
+    assert route == "/v1/fleet/vehicles"
+    assert extra["endpoint"] == "/v1/fleet/vehicles/search"
+    assert extra["action"] == "search"
+
+    # 4. Places with ID
+    route, extra = normalize_service_route("/v1/places/ChIJN1t_tDeuEmsRUsoyG83frY4")
+    assert route == "/v1/places"
+    assert extra["endpoint"] == "/v1/places/ChIJN1t_tDeuEmsRUsoyG83frY4"
+    assert extra["id"] == "ChIJN1t_tDeuEmsRUsoyG83frY4"
+
+    # 5. Standard route
+    route, extra = normalize_service_route("/v1/route/directions")
+    assert route == "/v1/route/directions"
+    assert extra == {"endpoint": "/v1/route/directions"}
+
+
+@pytest.mark.asyncio
+async def test_usage_tracking_middleware_normalizes_driver_route(
+    fake_redis, monkeypatch
+):
+    from starlette.applications import Starlette
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+    from starlette.testclient import TestClient
+
+    from jod562_gis_backend.auth.api_key import ApiKeyContext
+    from jod562_gis_backend.core.middleware.usage_tracking import (
+        UsageTrackingMiddleware,
+    )
+
+    monkeypatch.setattr(
+        "jod562_gis_backend.core.middleware.usage_tracking.get_redis_client",
+        lambda: fake_redis,
+    )
+
+    class InjectAuthMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request: Request, call_next):
+            request.state.api_key_ctx = ApiKeyContext(
+                key_id=str(uuid.uuid4()),
+                org_id="15",
+                tenant_id="tenant_15",
+                is_revoked=False,
+            )
+            request.state.request_id = "driver_call_999"
+            return await call_next(request)
+
+    async def get_driver_handler(request: Request):
+        return JSONResponse({"driver_id": request.path_params.get("driver_id")})
+
+    app = Starlette(
+        routes=[
+            Route(
+                "/v1/fleet/drivers/{driver_id}",
+                get_driver_handler,
+                methods=["GET"],
+            )
+        ]
+    )
+    app.add_middleware(UsageTrackingMiddleware)
+    app.add_middleware(InjectAuthMiddleware)
+
+    client = TestClient(app)
+    driver_uuid = "0134ee53-b9a2-46a5-b8f0-0d17705afd6e"
+    resp = client.get(f"/v1/fleet/drivers/{driver_uuid}")
+    assert resp.status_code == 200
+
+    events = await fake_redis.lrange(settings.USAGE_EVENTS_BUFFER_KEY, 0, -1)
+    assert len(events) == 1
+    event = json.loads(events[0])
+
+    # Verified: service_route is clean registered route without UUID
+    assert event["service_route"] == "/v1/fleet/drivers"
+    # Verified: extra contains original full endpoint and id
+    assert event["extra"]["endpoint"] == f"/v1/fleet/drivers/{driver_uuid}"
+    assert event["extra"]["id"] == driver_uuid
+    assert event["organization_id"] == 15
+    assert event["status"] == "success"

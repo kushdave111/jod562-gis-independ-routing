@@ -5,6 +5,7 @@ def get_mapbox_style(
     style_id: str = "light",
     clean_base: str = "",
     tile_url: str = "",
+    buildings_3d: bool = False,
 ) -> dict[str, Any]:
     """Build and return Mapbox GL Style Specification (v8) by style identifier.
 
@@ -16,12 +17,14 @@ def get_mapbox_style(
     """
     normalized = (style_id or "light").lower().removesuffix(".json").strip()
     if normalized in ("dark", "night"):
-        return _build_dark_style(clean_base, tile_url)
+        return _build_dark_style(clean_base, tile_url, buildings_3d=buildings_3d)
     elif normalized in ("satellite", "satellite-hybrid", "hybrid"):
-        return _build_satellite_hybrid_style(clean_base, tile_url)
+        return _build_satellite_hybrid_style(
+            clean_base, tile_url, buildings_3d=buildings_3d
+        )
     elif normalized in ("topo", "topographic"):
-        return _build_topo_style(clean_base, tile_url)
-    return _build_light_style(clean_base, tile_url)
+        return _build_topo_style(clean_base, tile_url, buildings_3d=buildings_3d)
+    return _build_light_style(clean_base, tile_url, buildings_3d=buildings_3d)
 
 
 _POI_ICON_EXPR: list[Any] = [
@@ -572,7 +575,9 @@ def _build_place_layers(theme: str = "light") -> list[dict[str, Any]]:
     ]
 
 
-def _build_building_layers(theme: str = "light") -> list[dict[str, Any]]:
+def _build_building_layers(
+    theme: str = "light", buildings_3d: bool = False
+) -> list[dict[str, Any]]:
     if theme == "dark":
         fill_color = "#1e293b"
         outline_color = "#334155"
@@ -597,7 +602,7 @@ def _build_building_layers(theme: str = "light") -> list[dict[str, Any]]:
             "source": "jod562",
             "source-layer": "building_footprints",
             "minzoom": 14,
-            "maxzoom": 16,
+            "maxzoom": 22,
             "paint": {
                 "fill-color": fill_color,
                 "fill-outline-color": outline_color,
@@ -621,6 +626,9 @@ def _build_building_layers(theme: str = "light") -> list[dict[str, Any]]:
             "source-layer": "building_footprints",
             "minzoom": 16,
             "maxzoom": 22,
+            "layout": {
+                "visibility": "visible" if buildings_3d else "none",
+            },
             "paint": {
                 "fill-extrusion-color": extrude_color,
                 "fill-extrusion-height": [
@@ -952,7 +960,9 @@ def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
     ]
 
 
-def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
+def _build_light_style(
+    clean_base: str, tile_url: str, buildings_3d: bool = False
+) -> dict[str, Any]:
     return {
         "version": 8,
         "name": "JOD562 Basemap (Light)",
@@ -1086,7 +1096,7 @@ def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                     "line-width": 1.2,
                 },
             },
-            *_build_building_layers("light"),
+            *_build_building_layers("light", buildings_3d=buildings_3d),
             *_build_road_layers("light"),
             {
                 "id": "waterbodies-label",
@@ -1174,7 +1184,9 @@ def _build_light_style(clean_base: str, tile_url: str) -> dict[str, Any]:
     }
 
 
-def _build_dark_style(clean_base: str, tile_url: str) -> dict[str, Any]:
+def _build_dark_style(
+    clean_base: str, tile_url: str, buildings_3d: bool = False
+) -> dict[str, Any]:
     return {
         "version": 8,
         "name": "JOD562 Basemap (Dark)",
@@ -1297,7 +1309,7 @@ def _build_dark_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                     "line-width": 1.2,
                 },
             },
-            *_build_building_layers("dark"),
+            *_build_building_layers("dark", buildings_3d=buildings_3d),
             *_build_road_layers("dark"),
             {
                 "id": "waterbodies-label",
@@ -1349,7 +1361,9 @@ def _build_dark_style(clean_base: str, tile_url: str) -> dict[str, Any]:
     }
 
 
-def _build_satellite_hybrid_style(clean_base: str, tile_url: str) -> dict[str, Any]:
+def _build_satellite_hybrid_style(
+    clean_base: str, tile_url: str, buildings_3d: bool = False
+) -> dict[str, Any]:
     return {
         "version": 8,
         "name": "JOD562 Basemap (Satellite Hybrid)",
@@ -1410,7 +1424,7 @@ def _build_satellite_hybrid_style(clean_base: str, tile_url: str) -> dict[str, A
                     "line-opacity": 0.8,
                 },
             },
-            *_build_building_layers("satellite"),
+            *_build_building_layers("satellite", buildings_3d=buildings_3d),
             *_build_road_layers("satellite"),
             *_build_place_layers("satellite"),
             *_build_poi_layers("satellite-hybrid"),
@@ -1418,7 +1432,9 @@ def _build_satellite_hybrid_style(clean_base: str, tile_url: str) -> dict[str, A
     }
 
 
-def _build_topo_style(clean_base: str, tile_url: str) -> dict[str, Any]:
+def _build_topo_style(
+    clean_base: str, tile_url: str, buildings_3d: bool = False
+) -> dict[str, Any]:
     return {
         "version": 8,
         "name": "JOD562 Basemap (Topographic Contours)",
@@ -1516,7 +1532,7 @@ def _build_topo_style(clean_base: str, tile_url: str) -> dict[str, Any]:
                     "line-width": 1.2,
                 },
             },
-            *_build_building_layers("topo"),
+            *_build_building_layers("topo", buildings_3d=buildings_3d),
             *_build_road_layers("topo"),
             *_build_place_layers("topo"),
             *_build_poi_layers("topo"),
