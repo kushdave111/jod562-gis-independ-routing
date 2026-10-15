@@ -168,6 +168,75 @@
    }
   },
   {
+   "id": "building-footprints-3d",
+   "type": "fill-extrusion",
+   "source": "jod562",
+   "source-layer": "building_footprints",
+   "minzoom": 16,
+   "maxzoom": 22,
+   "layout": {
+    "visibility": "none"
+   },
+   "paint": {
+    "fill-extrusion-color": "#dadce0",
+    "fill-extrusion-height": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     16,
+     [
+      "max",
+      3,
+      [
+       "min",
+       30,
+       [
+        "sqrt",
+        [
+         "coalesce",
+         [
+          "get",
+          "area_sq_m"
+         ],
+         25
+        ]
+       ]
+      ]
+     ],
+     18,
+     [
+      "max",
+      5,
+      [
+       "min",
+       60,
+       [
+        "*",
+        1.5,
+        [
+         "sqrt",
+         [
+          "coalesce",
+          [
+           "get",
+           "area_sq_m"
+          ],
+          25
+         ]
+        ]
+       ]
+      ]
+     ]
+    ],
+    "fill-extrusion-base": 0,
+    "fill-extrusion-opacity": 0.85
+   }
+  },
+  {
    "id": "roads-local-casing",
    "type": "line",
    "source": "jod562",

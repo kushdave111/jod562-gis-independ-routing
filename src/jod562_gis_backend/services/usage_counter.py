@@ -152,6 +152,75 @@ async def buffer_usage_event(
         logger.warning("Failed to buffer usage event to Redis list '%s': %s", key, e)
 
 
+UUID_REGEX = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+def normalize_service_route(path: str) -> tuple[str, dict[str, Any]]:
+    """Normalize a request URL path into a master service route and an extra metadata dict.
+
+    App Team's service master requires clean, registered base routes (e.g.
+    '/v1/fleet/drivers', '/v1/fleet/vehicles', '/v1/places') without dynamic IDs.
+    Specific identifiers, sub-actions, and the original endpoint path are extracted
+    and returned in the extra dictionary.
+
+    Examples:
+      '/v1/fleet/drivers/0134ee53-b9a2-46a5-b8f0-0d17705afd6e'
+        -> ('/v1/fleet/drivers', {'endpoint': '/v1/fleet/drivers/...', 'id': '0134ee53-...'})
+      '/v1/fleet/vehicles/e6047a63-0762-4a8a-9bdd-ae61fef1ab5d/assign'
+        -> ('/v1/fleet/vehicles', {'endpoint': '/v1/fleet/vehicles/...', 'id': 'e6047a63...', 'action': 'assign'})
+      '/v1/fleet/vehicles/search'
+        -> ('/v1/fleet/vehicles', {'endpoint': '/v1/fleet/vehicles/search', 'action': 'search'})
+      '/v1/places/ChIJN1t_tDeuEmsRUsoyG83frY4'
+        -> ('/v1/places', {'endpoint': '/v1/places/...', 'id': 'ChIJN1t_tDeuEmsRUsoyG83frY4'})
+      '/v1/route/directions'
+        -> ('/v1/route/directions', {'endpoint': '/v1/route/directions'})
+    """
+    clean = path.strip().rstrip("/")
+    if not clean:
+        return "/", {"endpoint": path}
+
+    extra: dict[str, Any] = {"endpoint": path}
+    parts = clean.split("/")
+
+    # 1. Any path containing a UUID segment: base is up to the UUID
+    for i, part in enumerate(parts):
+        if UUID_REGEX.match(part):
+            base_route = "/".join(parts[:i])
+            extra["id"] = part
+            if i + 1 < len(parts):
+                extra["action"] = "/".join(parts[i + 1 :])
+            return base_route, extra
+
+    # 2. Known fleet actions without UUID (e.g., /v1/fleet/vehicles/search)
+    if clean.startswith("/v1/fleet/vehicles/search"):
+        extra["action"] = "search"
+        return "/v1/fleet/vehicles", extra
+
+    # 3. Dynamic places endpoint: /v1/places/{place_id} (not static sub-actions)
+    if clean.startswith("/v1/places/"):
+        sub = clean[len("/v1/places/") :]
+        if sub and not sub.startswith(("search-text", "search-nearby", "autocomplete")):
+            extra["id"] = sub
+            return "/v1/places", extra
+
+    # 4. Geocode parameterized endpoints
+    for geo_sub in ("address", "location", "places"):
+        prefix = f"/v1/geocode/{geo_sub}/"
+        if clean.startswith(prefix):
+            sub = clean[len(prefix) :]
+            if sub:
+                extra["id" if geo_sub == "places" else "query"] = sub
+                return f"/v1/geocode/{geo_sub}", extra
+
+    # 5. Tiles coordinate pattern: /v1/tiles/{z}/{x}/{y}
+    if clean.startswith("/v1/tiles/") and len(parts) >= 5 and parts[3].isdigit():
+        return "/v1/tiles", extra
+
+    return clean, extra
+
+
 __all__ = [
     "EXCLUDED_PREFIXES",
     "METERED_PREFIXES",
@@ -161,5 +230,6 @@ __all__ = [
     "format_response_code",
     "increment_usage",
     "normalize_endpoint",
+    "normalize_service_route",
     "status_bucket",
 ]

@@ -155,6 +155,12 @@ async def get_style_metadata(
             description="Mapbox GL style identifier: light, dark, satellite-hybrid, topo"
         ),
     ] = None,
+    buildings_3d: Annotated[
+        bool,
+        Query(
+            description="Enable 3D extruded building footprints (default is false/hidden)"
+        ),
+    ] = False,
     api_key: Annotated[
         str | None,
         Query(description="Optional API key to embed in tile URLs"),
@@ -173,7 +179,10 @@ async def get_style_metadata(
         resolved_api_key = resolved_api_key.strip()
     chosen_style = (style_id or style or "light").removesuffix(".json").strip()
     return service.get_style_json(
-        base_url=base_url, api_key=resolved_api_key, style_id=chosen_style
+        base_url=base_url,
+        api_key=resolved_api_key,
+        style_id=chosen_style,
+        buildings_3d=buildings_3d,
     )
 
 
