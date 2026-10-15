@@ -16,6 +16,7 @@ from jod562_gis_backend.services.usage_counter import (
     format_response_code,
     increment_usage,
     normalize_endpoint,
+    normalize_service_route,
 )
 
 logger = logging.getLogger(__name__)
@@ -101,14 +102,17 @@ class UsageTrackingMiddleware(BaseHTTPMiddleware):
                     or str(uuid.uuid4())
                 )
 
+                service_route, extra_info = normalize_service_route(request.url.path)
+
                 event: dict[str, Any] = {
                     "organization_id": org_id_int,
-                    "service_route": request.url.path,
+                    "service_route": service_route,
                     "status": status_str,
                     "external_event_id": ext_event_id,
                     "event_time": format_event_time(),
                     "response_code": format_response_code(response.status_code),
                     "request_payload": request_payload,
+                    "extra": extra_info,
                 }
 
                 if not is_success:

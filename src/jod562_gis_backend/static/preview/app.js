@@ -189,7 +189,11 @@
     const params = [];
     const isAuth = elAuthEnabledToggle.checked;
     const apiKey = (elInputApiKey.value || '').trim();
+    const el3dToggle = document.getElementById('layer-buildings-3d');
 
+    if (el3dToggle && el3dToggle.checked) {
+      params.push('buildings_3d=true');
+    }
     if (isAuth && apiKey) {
       params.push('api_key=' + encodeURIComponent(apiKey));
     }
@@ -209,6 +213,7 @@
     map.once('style.load', () => {
       initRouteLayers();
       initPoiInteractivity();
+      syncLayerVisibility();
       if (currentRouteGeoJson && map.getSource('route-line-source')) {
         map.getSource('route-line-source').setData({
           type: 'FeatureCollection',
@@ -257,6 +262,7 @@
     map.on('load', () => {
       initRouteLayers();
       initPoiInteractivity();
+      syncLayerVisibility();
       showToast('GIS Studio Map Ready');
     });
 
@@ -862,27 +868,45 @@
 
     // Layer toggles
     const layerMapping = {
-      'layer-roads': ['road', 'highway', 'transportation', 'railway'],
-      'layer-buildings': ['building'],
-      'layer-water': ['water', 'waterway'],
-      'layer-landuse': ['landuse', 'landcover', 'park', 'lulc'],
-      'layer-labels': ['label', 'place', 'poi']
+      'layer-roads': (id) => ['road', 'highway', 'transportation', 'railway'].some((p) => id.includes(p)),
+      'layer-buildings': (id) => id.includes('building') && !id.includes('3d') && !id.includes('extrusion'),
+      'layer-buildings-3d': (id) => id.includes('building-footprints-3d') || id.includes('3d') || id.includes('extrusion'),
+      'layer-water': (id) => ['water', 'waterway'].some((p) => id.includes(p)),
+      'layer-landuse': (id) => ['landuse', 'landcover', 'park', 'lulc'].some((p) => id.includes(p)),
+      'layer-labels': (id) => ['label', 'place', 'poi'].some((p) => id.includes(p))
     };
 
-    Object.entries(layerMapping).forEach(([elemId, patterns]) => {
+    function syncLayerVisibility() {
+      if (!map) return;
+      const layers = map.getStyle()?.layers || [];
+      Object.entries(layerMapping).forEach(([elemId, matcher]) => {
+        const toggle = document.getElementById(elemId);
+        if (!toggle) return;
+        const visibility = toggle.checked ? 'visible' : 'none';
+        layers.forEach((ly) => {
+          if (matcher(ly.id.toLowerCase())) {
+            map.setLayoutProperty(ly.id, 'visibility', visibility);
+          }
+        });
+      });
+    }
+
+    Object.entries(layerMapping).forEach(([elemId, matcher]) => {
       const toggle = document.getElementById(elemId);
       if (!toggle) return;
       toggle.addEventListener('change', (e) => {
         if (!map) return;
         const visible = e.target.checked;
         const visibility = visible ? 'visible' : 'none';
-        const layers = map.getStyle().layers || [];
+        const layers = map.getStyle()?.layers || [];
         layers.forEach((ly) => {
-          const match = patterns.some((p) => ly.id.toLowerCase().includes(p));
-          if (match) {
+          if (matcher(ly.id.toLowerCase())) {
             map.setLayoutProperty(ly.id, 'visibility', visibility);
           }
         });
+        if (elemId === 'layer-buildings-3d' && visible && map.getPitch() < 25) {
+          map.easeTo({ pitch: 50, duration: 800 });
+        }
       });
     });
 

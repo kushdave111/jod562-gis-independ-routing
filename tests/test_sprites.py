@@ -67,8 +67,34 @@ async def test_style_json_sprite_and_poi_layers():
             assert "roads-secondary-casing" in layers
             assert "roads-expressway-casing" in layers
 
-            # Verify 3D buildings retained
+            # Verify 3D buildings retained and hidden by default
             assert "building-footprints-3d" in layers
+            b3d_layer = next(
+                lyr
+                for lyr in data.get("layers", [])
+                if lyr["id"] == "building-footprints-3d"
+            )
+            assert b3d_layer.get("layout", {}).get("visibility") == "none"
+
+            # Verify 2D buildings extend to maxzoom 22
+            b2d_layer = next(
+                lyr
+                for lyr in data.get("layers", [])
+                if lyr["id"] == "building-footprints-2d"
+            )
+            assert b2d_layer.get("maxzoom") == 22
+
+            # When requested with buildings_3d=true, 3D layer visibility is visible
+            r_3d = await client.get(
+                f"/v1/tiles/styles/{style_id}.json?buildings_3d=true"
+            )
+            assert r_3d.status_code == 200
+            b3d_visible = next(
+                lyr
+                for lyr in r_3d.json().get("layers", [])
+                if lyr["id"] == "building-footprints-3d"
+            )
+            assert b3d_visible.get("layout", {}).get("visibility") == "visible"
 
 
 @pytest.mark.asyncio
@@ -94,3 +120,25 @@ async def test_static_map_with_sprite_icon():
             assert "image/png" in r.headers.get("content-type", "")
             img = Image.open(io.BytesIO(r.content))
             assert img.size == (400, 300)
+
+
+def test_static_sprites_style_json():
+    import json
+    from pathlib import Path
+
+    style_path = (
+        Path(__file__).resolve().parent.parent
+        / "src"
+        / "jod562_gis_backend"
+        / "static"
+        / "sprites"
+        / "style.json"
+    )
+    assert style_path.exists()
+    data = json.loads(style_path.read_text(encoding="utf-8"))
+    layers = {lyr["id"]: lyr for lyr in data.get("layers", [])}
+    assert "building-footprints-3d" in layers
+    assert (
+        layers["building-footprints-3d"].get("layout", {}).get("visibility") == "none"
+    )
+    assert layers["building-footprints-2d"].get("maxzoom") == 22

@@ -2,7 +2,7 @@ import asyncio
 
 import httpx
 
-REMOTE_HOST = "192.168.0.106"
+REMOTE_HOST = "192.168.0.127"
 
 
 async def check():

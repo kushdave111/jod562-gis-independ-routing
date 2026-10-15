@@ -96,6 +96,9 @@ class Settings(BaseSettings):
             )
         return self
 
+    # POI Table Source Mode ("pois_buildings", "points_of_interest", "both")
+    POI_TABLE_SOURCE: str = "both"
+
     # Rate Limiting (Requests Per Minute)
     RATE_LIMIT_CONSUMER_RPM: int = 60
     RATE_LIMIT_DRIVER_RPM: int = 120
@@ -138,6 +141,17 @@ class Settings(BaseSettings):
     KEY_REPLICATION_CONSUMER_NAME: str = "gis-worker-1"
     KEY_REPLICATION_BATCH_SIZE: int = 50
     KEY_REPLICATION_BLOCK_MS: int = 2000
+
+    # Remote STG / PROD Database & SSH Tunnel Configuration
+    STG_POSTGRES_HOST: str = "127.0.0.1"
+    STG_POSTGRES_PORT: int = 15432
+    STG_POSTGRES_DB: str = "jod562_stg"
+    STG_POSTGRES_USER: str = "dev_alice"
+    STG_POSTGRES_PASSWORD: str = ""
+    STG_SSH_HOST: str = "103.89.46.172"
+    STG_SSH_PORT: int = 22
+    STG_SSH_USER: str = "alice"
+    STG_SSH_KEY_PATH: str = ""
 
 
 @lru_cache
