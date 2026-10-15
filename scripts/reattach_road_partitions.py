@@ -25,7 +25,7 @@ async def main() -> None:
     parsed = urlsplit(db_url)
     user = parsed.username or "postgres"
     password = parsed.password or "postgres"
-    host = parsed.hostname or "192.168.0.106"
+    host = parsed.hostname or "192.168.0.127"
     port = parsed.port or 5432
     dbname = parsed.path.lstrip("/") or "jod562_gis"
 
@@ -36,21 +36,25 @@ async def main() -> None:
 
     try:
         # 1. Fetch currently attached partitions
-        attached = await conn.fetch("""
+        attached = await conn.fetch(
+            """
             SELECT inhrelid::regclass::text AS partition_name
             FROM pg_inherits
             WHERE inhparent = 'public.road_networks'::regclass;
-        """)
+        """
+        )
         attached_names = {r["partition_name"] for r in attached}
         logger.info("Currently attached partitions: %s", sorted(attached_names))
 
         # 2. Drop empty road_networks_in table if it exists
-        in_exists = await conn.fetchval("""
+        in_exists = await conn.fetchval(
+            """
             SELECT EXISTS (
                 SELECT 1 FROM information_schema.tables
                 WHERE table_schema = 'public' AND table_name = 'road_networks_in'
             );
-        """)
+        """
+        )
         if in_exists:
             in_rows = await conn.fetchval(
                 "SELECT count(*) FROM public.road_networks_in;"
@@ -64,14 +68,16 @@ async def main() -> None:
                 logger.warning("road_networks_in has %d rows, skipping drop.", in_rows)
 
         # 3. Fetch all road_networks_* tables in public schema
-        all_tables = await conn.fetch("""
+        all_tables = await conn.fetch(
+            """
             SELECT table_name
             FROM information_schema.tables
             WHERE table_schema = 'public'
               AND table_name LIKE 'road_networks_%'
               AND table_name != 'road_networks_in'
             ORDER BY table_name;
-        """)
+        """
+        )
         table_names = [r["table_name"] for r in all_tables]
         to_attach = [t for t in table_names if t not in attached_names]
         logger.info("Tables to re-attach (%d): %s", len(to_attach), to_attach)
@@ -89,7 +95,8 @@ async def main() -> None:
             try:
                 # Add CHECK constraint first if not present to allow instant attach without full table scan
                 check_name = f"ck_{t}_state_code"
-                await conn.execute(f"""
+                await conn.execute(
+                    f"""
                     DO $$
                     BEGIN
                         IF NOT EXISTS (
@@ -98,12 +105,15 @@ async def main() -> None:
                             ALTER TABLE public.{t} ADD CONSTRAINT {check_name} CHECK (state_code = '{code}');
                         END IF;
                     END $$;
-                """)
-                await conn.execute(f"""
+                """
+                )
+                await conn.execute(
+                    f"""
                     ALTER TABLE public.road_networks
                     ATTACH PARTITION public.{t}
                     FOR VALUES IN ('{code}');
-                """)
+                """
+                )
                 logger.info("  -> Successfully attached %s", t)
                 attached_count += 1
             except Exception as e:
@@ -113,23 +123,27 @@ async def main() -> None:
         if has_default:
             logger.info("Attaching road_networks_default as DEFAULT partition...")
             try:
-                await conn.execute("""
+                await conn.execute(
+                    """
                     ALTER TABLE public.road_networks
                     ATTACH PARTITION public.road_networks_default
                     DEFAULT;
-                """)
+                """
+                )
                 logger.info("  -> Successfully attached road_networks_default")
                 attached_count += 1
             except Exception as e:
                 logger.error("  -> Failed to attach road_networks_default: %s", e)
 
         # 7. Verify final attached partitions
-        final_attached = await conn.fetch("""
+        final_attached = await conn.fetch(
+            """
             SELECT inhrelid::regclass::text AS partition_name
             FROM pg_inherits
             WHERE inhparent = 'public.road_networks'::regclass
             ORDER BY partition_name;
-        """)
+        """
+        )
         logger.info("==================================================")
         logger.info(
             "Final attached partitions count: %d (expected 37: 36 states + default)",

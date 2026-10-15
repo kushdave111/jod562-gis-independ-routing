@@ -24,6 +24,7 @@ dependencies = [
     "shapely>=2.1.2",
     "pillow>=12.3.0",
     "apscheduler>=3.11.3",
+    "rich>=15.0.0",
 ]
 
 [project.scripts]

@@ -36,7 +36,7 @@ async def main() -> None:
     parsed = urlsplit(db_url)
     user = parsed.username or "postgres"
     password = parsed.password or "postgres"
-    host = parsed.hostname or "192.168.0.106"
+    host = parsed.hostname or "192.168.0.127"
     port = parsed.port or 5432
     dbname = parsed.path.lstrip("/") or "jod562_gis"
 
@@ -47,12 +47,14 @@ async def main() -> None:
 
     try:
         # 1. Query all currently attached partitions of public.road_networks
-        partitions = await conn.fetch("""
+        partitions = await conn.fetch(
+            """
             SELECT inhrelid::regclass::text AS partition_name
             FROM pg_inherits
             WHERE inhparent = 'public.road_networks'::regclass
             ORDER BY partition_name;
-        """)
+        """
+        )
 
         non_gj_partitions = [
             r["partition_name"]
@@ -71,11 +73,13 @@ async def main() -> None:
             "Setting status = 'inactive' on all non-Gujarat roads (keeping partitions attached)..."
         )
         t0 = time.time()
-        res = await conn.execute("""
+        res = await conn.execute(
+            """
             UPDATE public.road_networks
             SET status = 'inactive'
             WHERE state_code != 'GJ' AND status != 'inactive';
-        """)
+        """
+        )
         try:
             total_rows_updated = int(res.split(" ")[-1])
         except ValueError, IndexError:
@@ -87,11 +91,13 @@ async def main() -> None:
         )
 
         # 3. Verify all partitions remain attached
-        remaining = await conn.fetch("""
+        remaining = await conn.fetch(
+            """
             SELECT inhrelid::regclass::text AS partition_name
             FROM pg_inherits
             WHERE inhparent = 'public.road_networks'::regclass;
-        """)
+        """
+        )
         logger.info("============================================================")
         logger.info(
             "Total attached partitions on public.road_networks: %d (all preserved)",

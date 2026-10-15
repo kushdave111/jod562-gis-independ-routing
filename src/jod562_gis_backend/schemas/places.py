@@ -118,6 +118,8 @@ class GeocodeCandidate(BaseModel):
 
     id: str
     name: str
+    primary_text: str | None = None
+    secondary_text: str | None = None
     formatted_address: str
     category: str | None = None
     place_type: str | None = None
@@ -138,6 +140,7 @@ class AutocompleteResponse(BaseModel):
 
     query: str
     suggestions: list[GeocodeCandidate]
+    query_predictions: list[str] = Field(default_factory=list)
 
 
 class PlaceSearchTextRequest(BaseModel):
