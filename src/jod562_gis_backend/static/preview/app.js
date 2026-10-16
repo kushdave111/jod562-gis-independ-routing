@@ -937,8 +937,8 @@
   }
 
   function useEasycaterHqOrigin() {
-    const lat = 22.317101;
-    const lng = 73.168217;
+    const lat = 22.317076;
+    const lng = 73.168173;
     const name = 'EASYCATER SERVICES PLATFORM PRIVATE LIMITED';
     placeOrigin(lng, lat, name);
     if (map) map.flyTo({ center: [lng, lat], zoom: 15.5 });
