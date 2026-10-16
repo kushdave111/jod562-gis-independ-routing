@@ -1,6 +1,8 @@
 import hashlib
 import json
 import logging
+import math
+from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends
@@ -46,48 +48,66 @@ from jod562_gis_backend.services.cost_engine import CostOverlayEngine
 
 logger = logging.getLogger(__name__)
 
-# Valhalla integer maneuver type → human-readable string for API consumers.
+
+def calculate_bearing(p1: Sequence[float], p2: Sequence[float]) -> float:
+    """Calculate forward azimuth (0.0 to 359.9 degrees) from p1 [lon, lat] to p2 [lon, lat]."""
+    lon1, lat1 = math.radians(p1[0]), math.radians(p1[1])
+    lon2, lat2 = math.radians(p2[0]), math.radians(p2[1])
+    dlon = lon2 - lon1
+    y = math.sin(dlon) * math.cos(lat2)
+    x = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(
+        dlon
+    )
+    initial_bearing = math.degrees(math.atan2(y, x))
+    return round((initial_bearing + 360.0) % 360.0, 1)
+
+
+# Valhalla integer maneuver type → (type, modifier) mapping.
 # Reference: https://valhalla.github.io/valhalla/api/turn-by-turn/api-reference/#maneuver-types
+_VALHALLA_MANEUVER_MAP: dict[int, tuple[str, str | None]] = {
+    0: ("none", None),
+    1: ("depart", None),
+    2: ("depart", "right"),
+    3: ("depart", "left"),
+    4: ("arrive", None),
+    5: ("arrive", "right"),
+    6: ("arrive", "left"),
+    7: ("new_name", None),
+    8: ("continue", "straight"),
+    9: ("turn", "slight_right"),
+    10: ("turn", "right"),
+    11: ("turn", "sharp_right"),
+    12: ("turn", "uturn"),
+    13: ("turn", "uturn"),
+    14: ("turn", "sharp_left"),
+    15: ("turn", "left"),
+    16: ("turn", "slight_left"),
+    17: ("on_ramp", "straight"),
+    18: ("on_ramp", "right"),
+    19: ("on_ramp", "left"),
+    20: ("off_ramp", "right"),
+    21: ("off_ramp", "left"),
+    22: ("continue", "straight"),
+    23: ("fork", "right"),
+    24: ("fork", "left"),
+    25: ("merge", None),
+    26: ("roundabout", None),
+    27: ("exit_roundabout", None),
+    28: ("ferry", None),
+    29: ("ferry", None),
+    30: ("transit", None),
+    31: ("transit", None),
+    32: ("transit", None),
+    33: ("transit", None),
+    34: ("transit", None),
+    35: ("transit", None),
+    36: ("transit", None),
+    37: ("merge", "right"),
+    38: ("merge", "left"),
+}
+
 _VALHALLA_MANEUVER_TYPE_MAP: dict[int, str] = {
-    0: "none",
-    1: "start",
-    2: "start_right",
-    3: "start_left",
-    4: "destination",
-    5: "destination_right",
-    6: "destination_left",
-    7: "becomes",
-    8: "continue",
-    9: "slight_right",
-    10: "turn_right",
-    11: "sharp_right",
-    12: "u_turn_right",
-    13: "u_turn_left",
-    14: "sharp_left",
-    15: "turn_left",
-    16: "slight_left",
-    17: "ramp_straight",
-    18: "ramp_right",
-    19: "ramp_left",
-    20: "exit_right",
-    21: "exit_left",
-    22: "stay_straight",
-    23: "stay_right",
-    24: "stay_left",
-    25: "merge",
-    26: "roundabout_enter",
-    27: "roundabout_exit",
-    28: "ferry_enter",
-    29: "ferry_exit",
-    30: "transit",
-    31: "transit_transfer",
-    32: "transit_remain_on",
-    33: "transit_connection_start",
-    34: "transit_connection_transfer",
-    35: "transit_connection_destination",
-    36: "post_transit_connection_destination",
-    37: "merge_right",
-    38: "merge_left",
+    k: v[0] for k, v in _VALHALLA_MANEUVER_MAP.items()
 }
 
 
@@ -285,14 +305,33 @@ class RoutingService(BaseGISService):
                     )
 
                 begin_idx = m.get("begin_shape_index")
+                num_coords = len(leg_coords)
+                b_before: float | None = None
+                b_after: float | None = None
                 if (
                     begin_idx is not None
                     and isinstance(begin_idx, int)
-                    and 0 <= begin_idx < len(leg_coords)
+                    and 0 <= begin_idx < num_coords
                 ):
                     # leg_coords is in GeoJSON format: [lon, lat]
                     m_lng, m_lat = leg_coords[begin_idx]
                     step_coord = Coordinate(lat=m_lat, lng=m_lng)
+
+                    # Compute bearing_before
+                    if begin_idx > 0:
+                        b_before = calculate_bearing(
+                            leg_coords[begin_idx - 1], leg_coords[begin_idx]
+                        )
+                    elif num_coords > 1:
+                        b_before = calculate_bearing(leg_coords[0], leg_coords[1])
+
+                    # Compute bearing_after
+                    if begin_idx < num_coords - 1:
+                        b_after = calculate_bearing(
+                            leg_coords[begin_idx], leg_coords[begin_idx + 1]
+                        )
+                    elif num_coords > 1:
+                        b_after = calculate_bearing(leg_coords[-2], leg_coords[-1])
                 elif "lat" in m and "lon" in m:
                     step_coord = Coordinate(
                         lat=float(m["lat"]),
@@ -305,29 +344,57 @@ class RoutingService(BaseGISService):
                         else coordinates[0]
                     )
                     step_coord = default_c
+
                 raw_type = m.get("type", 0)
                 try:
                     type_int = int(raw_type)
                 except ValueError, TypeError:
                     type_int = 0
-                maneuver_type = _VALHALLA_MANEUVER_TYPE_MAP.get(type_int, str(raw_type))
-                maneuver = Maneuver(
-                    type=maneuver_type,
-                    modifier=m.get("verbal_multi_cue"),
-                    location=step_coord,
-                    bearing_after=m.get("bearing_after"),
-                    bearing_before=m.get("bearing_before"),
+                mapped_type, default_modifier = _VALHALLA_MANEUVER_MAP.get(
+                    type_int, (str(raw_type), None)
                 )
+                raw_modifier = m.get("modifier")
+                modifier_val = (
+                    raw_modifier.strip()
+                    if isinstance(raw_modifier, str) and raw_modifier.strip()
+                    else default_modifier
+                )
+
+                # Prioritize upstream bearing if given, else use calculated geometry bearing
+                bearing_after_val = m.get("bearing_after")
+                if bearing_after_val is None:
+                    bearing_after_val = b_after
+                bearing_before_val = m.get("bearing_before")
+                if bearing_before_val is None:
+                    bearing_before_val = b_before
+
+                maneuver = Maneuver(
+                    type=mapped_type,
+                    modifier=modifier_val,
+                    location=step_coord,
+                    bearing_after=bearing_after_val,
+                    bearing_before=bearing_before_val,
+                )
+
+                step_dist_km = float(m.get("length", 0.0))
+                step_time_s = float(m.get("time", 0.0))
+                speed_kmh = (
+                    round((step_dist_km / (step_time_s / 3600.0)), 1)
+                    if step_time_s > 0
+                    else None
+                )
+
                 leg_steps.append(
                     RouteStep(
                         instruction=m.get("instruction", ""),
-                        distance_meters=float(m.get("length", 0.0)) * 1000.0,
-                        duration_seconds=float(m.get("time", 0.0)),
+                        distance_meters=step_dist_km * 1000.0,
+                        duration_seconds=step_time_s,
                         maneuver=maneuver,
                         name=m.get("street_names", [None])[0]
                         if m.get("street_names")
                         else None,
                         lanes=lanes_list,
+                        speed_kmh=speed_kmh,
                     )
                 )
 
