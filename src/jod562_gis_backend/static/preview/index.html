@@ -262,27 +262,115 @@
       <section id="tab-routing" class="tab-panel">
         <div class="section-block">
           <div class="block-header">
-            <span class="block-title">Waypoint Placement</span>
+            <span class="block-title">Directions &amp; Waypoints</span>
             <button id="btn-clear-route" class="mini-btn" title="Clear Waypoints &amp; Polyline">Clear</button>
           </div>
-          <div class="btn-group-2">
-            <button id="btn-set-origin" class="pill-btn">
-              <span class="dot-origin"></span>
-              <span>Set Origin</span>
-            </button>
-            <button id="btn-set-dest" class="pill-btn">
-              <span class="dot-dest"></span>
-              <span>Set Destination</span>
-            </button>
-          </div>
-          <div class="coord-display-card">
-            <div class="coord-row">
-              <span class="coord-tag origin-tag">ORIGIN</span>
-              <span id="disp-origin" class="coord-val mono">Click 'Set Origin' to place</span>
+
+          <!-- Connected Route Inputs Card (Google Maps / Easycater Style) -->
+          <div class="route-input-card">
+            <!-- Left Track: Origin Ring -> Connector -> Destination Dot -->
+            <div class="route-track-col" id="route-track-col">
+              <div class="track-node origin-node" title="Starting Point"></div>
+              <div class="track-line" id="track-line-top"></div>
+              <div id="stops-track-nodes" class="stops-track-nodes"></div>
+              <div class="track-node dest-node" title="Destination"></div>
             </div>
-            <div class="coord-row">
-              <span class="coord-tag dest-tag">DEST</span>
-              <span id="disp-dest" class="coord-val mono">Click 'Set Destination' to place</span>
+
+            <!-- Middle Inputs Column -->
+            <div class="route-fields-col">
+              <!-- Origin Field -->
+              <div class="route-field-wrapper" id="wrap-origin">
+                <input
+                  type="text"
+                  id="input-origin"
+                  class="route-search-input"
+                  placeholder="Choose starting point"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button
+                  type="button"
+                  id="btn-gps-origin"
+                  class="field-addon-btn"
+                  title="Use current location / Easycater HQ"
+                  aria-label="Use current location"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="7"></circle>
+                    <polyline points="12 2 12 5"></polyline>
+                    <polyline points="12 19 12 22"></polyline>
+                    <polyline points="2 12 5 12"></polyline>
+                    <polyline points="19 12 22 12"></polyline>
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  id="btn-clear-origin"
+                  class="field-addon-btn btn-clear-text"
+                  title="Clear origin"
+                  style="display: none;"
+                >
+                  &times;
+                </button>
+                <div id="dropdown-origin" class="search-autocomplete-dropdown" style="display: none;"></div>
+              </div>
+
+              <!-- Intermediate Stops Container -->
+              <div id="stops-container-fields"></div>
+
+              <!-- Destination Field -->
+              <div class="route-field-wrapper" id="wrap-dest">
+                <input
+                  type="text"
+                  id="input-dest"
+                  class="route-search-input"
+                  placeholder="Choose destination"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button
+                  type="button"
+                  id="btn-clear-dest"
+                  class="field-addon-btn btn-clear-text"
+                  title="Clear destination"
+                  style="display: none;"
+                >
+                  &times;
+                </button>
+                <div id="dropdown-dest" class="search-autocomplete-dropdown" style="display: none;"></div>
+              </div>
+            </div>
+
+            <!-- Right Swap Button -->
+            <div class="route-swap-col">
+              <button
+                type="button"
+                id="btn-swap-locations"
+                class="route-swap-btn"
+                title="Reverse starting point and destination"
+                aria-label="Reverse starting point and destination"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="7" y1="4" x2="7" y2="20"></line>
+                  <polyline points="3 8 7 4 11 8"></polyline>
+                  <line x1="17" y1="20" x2="17" y2="4"></line>
+                  <polyline points="13 16 17 20 21 16"></polyline>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Bottom Actions: Add Stop + Active Pick Indicator -->
+          <div class="route-actions-row">
+            <button type="button" id="btn-add-stop" class="text-action-btn">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+              <span>Add Stop</span>
+            </button>
+            <div id="active-pick-indicator" class="active-pick-indicator">
+              <span>Click map to place <b id="pick-target-name">Origin</b></span>
             </div>
           </div>
         </div>
