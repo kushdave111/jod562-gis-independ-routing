@@ -409,7 +409,9 @@ class OSMDatabaseLoader:
                 maxspeed = None
 
             oneway = str(r.get("oneway", "")).strip().upper()
-            oneway_clean = "yes" if oneway in ("B", "T", "YES", "1") else "no"
+            # "B" = both directions (bidirectional) → "no" (two-way, NOT one-way)
+            # "T" = forward/true one-way → "yes"
+            oneway_clean = "yes" if oneway in ("T", "YES", "1") else "no"
 
             params.append(
                 (

@@ -46,6 +46,50 @@ from jod562_gis_backend.services.cost_engine import CostOverlayEngine
 
 logger = logging.getLogger(__name__)
 
+# Valhalla integer maneuver type → human-readable string for API consumers.
+# Reference: https://valhalla.github.io/valhalla/api/turn-by-turn/api-reference/#maneuver-types
+_VALHALLA_MANEUVER_TYPE_MAP: dict[int, str] = {
+    0: "none",
+    1: "start",
+    2: "start_right",
+    3: "start_left",
+    4: "destination",
+    5: "destination_right",
+    6: "destination_left",
+    7: "becomes",
+    8: "continue",
+    9: "slight_right",
+    10: "turn_right",
+    11: "sharp_right",
+    12: "u_turn_right",
+    13: "u_turn_left",
+    14: "sharp_left",
+    15: "turn_left",
+    16: "slight_left",
+    17: "ramp_straight",
+    18: "ramp_right",
+    19: "ramp_left",
+    20: "exit_right",
+    21: "exit_left",
+    22: "stay_straight",
+    23: "stay_right",
+    24: "stay_left",
+    25: "merge",
+    26: "roundabout_enter",
+    27: "roundabout_exit",
+    28: "ferry_enter",
+    29: "ferry_exit",
+    30: "transit",
+    31: "transit_transfer",
+    32: "transit_remain_on",
+    33: "transit_connection_start",
+    34: "transit_connection_transfer",
+    35: "transit_connection_destination",
+    36: "post_transit_connection_destination",
+    37: "merge_right",
+    38: "merge_left",
+}
+
 
 class RoutingService(BaseGISService):
     """Domain orchestration service for hybrid routing (Valhalla + OSRM),
@@ -261,9 +305,15 @@ class RoutingService(BaseGISService):
                         else coordinates[0]
                     )
                     step_coord = default_c
+                raw_type = m.get("type", 0)
+                try:
+                    type_int = int(raw_type)
+                except ValueError, TypeError:
+                    type_int = 0
+                maneuver_type = _VALHALLA_MANEUVER_TYPE_MAP.get(type_int, str(raw_type))
                 maneuver = Maneuver(
-                    type=str(m.get("type", "turn")),
-                    modifier=m.get("verbal_transition_alert"),
+                    type=maneuver_type,
+                    modifier=m.get("verbal_multi_cue"),
                     location=step_coord,
                     bearing_after=m.get("bearing_after"),
                     bearing_before=m.get("bearing_before"),

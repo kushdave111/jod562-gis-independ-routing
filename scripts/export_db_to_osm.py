@@ -432,9 +432,11 @@ async def export_postgis_to_osm(
                         lat_deg = pt[1]
                         is_endpoint = c_idx == 0 or c_idx == num_coords - 1
 
-                        # 64-bit bitpacked key for fast spatial hashing
-                        lon_int = round(lon_deg * 1e6) & 0xFFFFFFFF
-                        lat_int = round(lat_deg * 1e6) & 0xFFFFFFFF
+                        # 64-bit bitpacked key for fast spatial hashing.
+                        # Use 1e-5 tolerance (~1m) instead of 1e-6 (10cm) to prevent
+                        # graph disconnections from float precision drift in DB coordinates.
+                        lon_int = round(lon_deg * 1e5) & 0xFFFFFFFF
+                        lat_int = round(lat_deg * 1e5) & 0xFFFFFFFF
                         coord_key = (lon_int << 32) | lat_int
 
                         # Vertical-level aware node deduplication:
