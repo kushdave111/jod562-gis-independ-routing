@@ -1760,3 +1760,66 @@ async def test_valhalla_maneuver_bearings_and_uturn_mapping():
     assert steps[1].maneuver.bearing_before == pytest.approx(90.0, abs=1.0)
     assert steps[1].maneuver.bearing_after == pytest.approx(180.0, abs=1.0)
     assert steps[1].speed_kmh == pytest.approx(27.0, abs=0.5)
+
+
+@pytest.mark.asyncio
+async def test_campus_outbound_gate_departure_sanitization():
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_valhalla = AsyncMock()
+
+    service = RoutingService(
+        db=mock_db, redis=mock_redis, valhalla_client=mock_valhalla
+    )
+    service.road_repo.find_campus_outbound_gate = AsyncMock(
+        return_value={
+            "service_name": "Ozone Complex Internal Road",
+            "public_name": "Sarabhai Road",
+            "gate_lng": 73.168309,
+            "gate_lat": 22.316802,
+            "dist_to_gate": 37.4,
+        }
+    )
+
+    # Mock Valhalla response starting from gate
+    mock_valhalla.route = AsyncMock(
+        return_value={
+            "trip": {
+                "summary": {"length": 1.349, "time": 172.9},
+                "legs": [
+                    {
+                        "summary": {"length": 1.349, "time": 172.9},
+                        "shape": "ydcqi@eazpjCgc@pb@aHnG",
+                        "maneuvers": [
+                            {
+                                "type": 1,
+                                "instruction": "Drive northeast on Sarabhai Road.",
+                                "length": 0.107,
+                                "time": 14.0,
+                                "street_names": ["Sarabhai Road"],
+                            }
+                        ],
+                    }
+                ],
+            }
+        }
+    )
+
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lng=73.168217, lat=22.317101),
+        destination=Coordinate(lng=73.161029, lat=22.316462),
+        profile=VehicleProfileType.MOTORCYCLE,
+    )
+
+    res = await service._calculate_route_segment(
+        origin=req.origin, destination=req.destination, waypoints=[], request=req
+    )
+
+    assert res.total_distance_meters == pytest.approx(1349.0 + 37.4, abs=0.5)
+    assert len(res.legs[0].steps) == 2
+    assert (
+        res.legs[0].steps[0].instruction == "Exit Ozone Complex toward Sarabhai Road."
+    )
+    assert res.legs[0].steps[0].distance_meters == pytest.approx(37.4, abs=0.1)
+    assert res.legs[0].steps[0].name == "Ozone Complex Internal Road"
+    assert res.legs[0].steps[1].instruction == "Drive northeast on Sarabhai Road."

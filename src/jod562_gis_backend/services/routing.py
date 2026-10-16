@@ -197,7 +197,24 @@ class RoutingService(BaseGISService):
         leg_type: str = "public_network",
     ) -> RouteDirectionsResponse:
         """Execute route calculation for a pair of coordinates with engine classification & fallback."""
-        coordinates = [origin] + waypoints + [destination]
+        # 1. Smart Campus Outbound Gate Detection:
+        # If the trip originates inside a commercial complex or parking lot, snap departure to
+        # the outbound perimeter gate intersection to prevent 150m+ internal loops.
+        campus_gate = await self.road_repo.find_campus_outbound_gate(
+            origin.lng, origin.lat
+        )
+        effective_origin = origin
+        has_gate_transition = False
+        dist_to_gate = 0.0
+
+        if campus_gate and campus_gate.get("dist_to_gate", 0.0) > 5.0:
+            effective_origin = Coordinate(
+                lng=campus_gate["gate_lng"], lat=campus_gate["gate_lat"]
+            )
+            has_gate_transition = True
+            dist_to_gate = float(campus_gate["dist_to_gate"])
+
+        coordinates = [effective_origin] + waypoints + [destination]
         selected_engine = self.classify_engine(
             profile=request.profile,
             need_lane_guidance=request.need_lane_guidance,
@@ -205,9 +222,10 @@ class RoutingService(BaseGISService):
             engine_override=request.engine_override,
         )
 
+        response: RouteDirectionsResponse
         if selected_engine == "osrm":
             try:
-                return await self._route_with_osrm(
+                response = await self._route_with_osrm(
                     coordinates, request, leg_type=leg_type
                 )
             except UpstreamServiceError as exc:
@@ -215,7 +233,7 @@ class RoutingService(BaseGISService):
                     "OSRM routing failed (%s). Triggering profile-safe fallback to Valhalla.",
                     exc,
                 )
-                return await self._route_with_valhalla(
+                response = await self._route_with_valhalla(
                     coordinates,
                     request,
                     leg_type=leg_type,
@@ -223,7 +241,7 @@ class RoutingService(BaseGISService):
                 )
         else:
             try:
-                return await self._route_with_valhalla(
+                response = await self._route_with_valhalla(
                     coordinates, request, leg_type=leg_type, engine_label="valhalla"
                 )
             except UpstreamServiceError as exc:
@@ -249,12 +267,87 @@ class RoutingService(BaseGISService):
                     "Valhalla routing failed (%s). Triggering profile-safe fallback to OSRM.",
                     exc,
                 )
-                return await self._route_with_osrm(
+                response = await self._route_with_osrm(
                     coordinates,
                     request,
                     leg_type=leg_type,
                     engine_label="osrm_fallback",
                 )
+
+        # 2. Contextual Campus Gate Departure Sanitization:
+        # Prepend a driver-friendly exit step: "Exit <Complex> toward <Public Road>"
+        if has_gate_transition and campus_gate and response.legs:
+            time_to_gate = round(dist_to_gate / 3.0, 1)
+            clean_complex = (
+                campus_gate["service_name"]
+                .replace(" Internal Road", "")
+                .replace(" Service Road", "")
+                .replace(" Road", "")
+                .strip()
+            )
+            exit_instruction = (
+                f"Exit {clean_complex} toward {campus_gate['public_name']}."
+            )
+            exit_step = RouteStep(
+                instruction=exit_instruction,
+                distance_meters=round(dist_to_gate, 1),
+                duration_seconds=time_to_gate,
+                maneuver=Maneuver(
+                    type="depart",
+                    modifier=None,
+                    location=origin,
+                ),
+                name=campus_gate["service_name"],
+                speed_kmh=11.0,
+            )
+
+            # Prepend exit step to primary leg
+            response.legs[0].steps.insert(0, exit_step)
+            response.legs[0].start_location = origin
+            response.legs[0].distance_meters = round(
+                response.legs[0].distance_meters + dist_to_gate, 1
+            )
+            response.legs[0].duration_seconds = round(
+                response.legs[0].duration_seconds + time_to_gate, 1
+            )
+
+            response.total_distance_meters = round(
+                response.total_distance_meters + dist_to_gate, 1
+            )
+            response.total_duration_seconds = round(
+                response.total_duration_seconds + time_to_gate, 1
+            )
+
+            if response.geojson and isinstance(
+                response.geojson.get("coordinates"), list
+            ):
+                response.geojson["coordinates"].insert(0, [origin.lng, origin.lat])
+                response.overview_polyline = encode_polyline6(
+                    response.geojson["coordinates"]
+                )
+
+            # Apply same exit gate transition to all alternative routes
+            for alt in response.alternatives or []:
+                alt.total_distance_meters = round(
+                    alt.total_distance_meters + dist_to_gate, 1
+                )
+                alt.total_duration_seconds = round(
+                    alt.total_duration_seconds + time_to_gate, 1
+                )
+                if alt.legs and alt.legs[0].steps:
+                    alt.legs[0].steps.insert(0, exit_step)
+                    alt.legs[0].start_location = origin
+                    alt.legs[0].distance_meters = round(
+                        alt.legs[0].distance_meters + dist_to_gate, 1
+                    )
+                    alt.legs[0].duration_seconds = round(
+                        alt.legs[0].duration_seconds + time_to_gate, 1
+                    )
+                if alt.geojson and isinstance(alt.geojson.get("coordinates"), list):
+                    alt.geojson["coordinates"].insert(0, [origin.lng, origin.lat])
+                    alt.overview_polyline = encode_polyline6(alt.geojson["coordinates"])
+
+        return response
 
     def _parse_valhalla_trip_data(
         self,
