@@ -571,6 +571,128 @@ def start_routing_containers() -> None:
     show_docker_service_logs(tail=20)
 
 
+def run_remote_pipeline(
+    ssh_host: str,
+    remote_dir: str,
+    osm_xml_path: Path,
+    osm_pbf_path: Path,
+    unc_path: str | None = None,
+    rebuild_osrm: bool = False,
+    rebuild_valhalla: bool = False,
+    threads: int = 4,
+    state_code: str | None = None,
+) -> None:
+    """Transfer OSM data to a remote host and run the build pipeline there.
+
+    Supports direct UNC file transfer (e.g. \\\\gisserver\\d\\projects\\...) when available,
+    falling back to SCP. Runs the build command on the remote host via SSH.
+    """
+    logger.info("==========================================")
+    logger.info("REMOTE SSH BUILD MODE: %s", ssh_host)
+    logger.info("Remote project dir : %s", remote_dir)
+    if unc_path:
+        logger.info("Direct network path: %s", unc_path)
+    logger.info("==========================================")
+
+    # 1. Determine local source file (XML preferred; fall back to PBF)
+    if osm_xml_path.is_file():
+        osm_src = osm_xml_path
+        osm_dest_name = "network.osm.xml"
+    elif osm_pbf_path.is_file():
+        osm_src = osm_pbf_path
+        osm_dest_name = "network.osm.pbf"
+    else:
+        raise FileNotFoundError(
+            "No local OSM XML or PBF found to transfer. "
+            "Run without --ssh-host first to export from PostGIS, then retry."
+        )
+
+    # Sync file list (relative to project root)
+    sync_rel_files = [
+        Path("scripts/build_routing_graphs.py"),
+        Path("scripts/export_db_to_osm.py"),
+        Path("src/jod562_gis_backend/services/osm_loader.py"),
+        Path("src/jod562_gis_backend/services/routing.py"),
+        Path("docker-compose.routing.yml"),
+        Path("docker/routing/valhalla.json"),
+    ]
+
+    unc_available = unc_path and Path(unc_path).is_dir()
+    if unc_available:
+        unc_root = Path(unc_path)
+        logger.info("Using high-speed direct network transfer via: %s", unc_root)
+        target_data_dir = unc_root / "docker" / "routing" / "data"
+        target_data_dir.mkdir(parents=True, exist_ok=True)
+
+        dest_osm = target_data_dir / osm_dest_name
+        logger.info(
+            "Copying %s (%.1f MB) -> %s ...",
+            osm_src.name,
+            osm_src.stat().st_size / 1_000_000,
+            dest_osm,
+        )
+        shutil.copy2(osm_src, dest_osm)
+        logger.info("OSM data copy complete.")
+
+        for rel in sync_rel_files:
+            local_f = ROOT_DIR / rel
+            if local_f.is_file():
+                dest_f = unc_root / rel
+                dest_f.parent.mkdir(parents=True, exist_ok=True)
+                logger.info("Syncing %s -> %s", rel, dest_f)
+                shutil.copy2(local_f, dest_f)
+    else:
+        # Fallback to SCP / SSH
+        logger.info("UNC path not available, using SSH/SCP...")
+        remote_data_dir = f"{remote_dir}/docker/routing/data"
+        subprocess.run(
+            [
+                "ssh",
+                ssh_host,
+                f"mkdir -p {remote_data_dir} {remote_dir}/scripts {remote_dir}/docker/routing",
+            ],
+            check=True,
+        )
+        remote_osm_dest = f"{ssh_host}:{remote_data_dir}/{osm_dest_name}"
+        logger.info(
+            "Transferring %s (%.1f MB) via SCP ...",
+            osm_src.name,
+            osm_src.stat().st_size / 1_000_000,
+        )
+        subprocess.run(["scp", str(osm_src), remote_osm_dest], check=True)
+
+        for rel in sync_rel_files:
+            local_f = ROOT_DIR / rel
+            if local_f.is_file():
+                remote_f = f"{ssh_host}:{remote_dir}/{rel.as_posix()}"
+                subprocess.run(["scp", str(local_f), remote_f], check=True)
+
+    # 2. Build the remote command string (PowerShell & Bash compatible)
+    cmd = f'Set-Location "{remote_dir}"; uv run python scripts/build_routing_graphs.py --skip-export'
+    if rebuild_osrm:
+        cmd += " --rebuild-osrm"
+    if rebuild_valhalla:
+        cmd += " --rebuild-valhalla"
+    if threads:
+        cmd += f" --threads {threads}"
+    if state_code:
+        cmd += f" --state {state_code}"
+
+    logger.info("Executing on remote [%s]: %s", ssh_host, cmd)
+
+    # 3. SSH in and run — -t allocates a PTY so Docker logs stream live in real-time
+    result = subprocess.run(["ssh", "-t", ssh_host, cmd])
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Remote build failed on {ssh_host} (exit code {result.returncode}). "
+            "Check SSH output above for details."
+        )
+
+    logger.info("==========================================")
+    logger.info("Remote build completed successfully on %s", ssh_host)
+    logger.info("==========================================")
+
+
 async def main_pipeline(
     state_code: str | None = None,
     states: str | list[str] | None = None,
@@ -759,9 +881,51 @@ def main() -> None:
         help="Force rebuild Valhalla tiles even if valhalla_tiles.tar already exists",
     )
 
+    parser.add_argument(
+        "--ssh-host",
+        type=str,
+        default=None,
+        help="SSH host for remote Docker build (e.g. GIS1@192.168.0.127). "
+        "When set, OSM data is transferred to the remote and the build runs there.",
+    )
+    parser.add_argument(
+        "--ssh-remote-dir",
+        type=str,
+        default="D:/projects/easy-repo/jod562-gis-backend",
+        help="Path to project root on the remote host (default: D:/projects/easy-repo/jod562-gis-backend)",
+    )
+    parser.add_argument(
+        "--unc-path",
+        type=str,
+        default=r"\\gisserver\d\projects\easy-repo\jod562-gis-backend",
+        help=r"Direct Windows network SMB share to remote repo (default: \\gisserver\d\projects\easy-repo\jod562-gis-backend)",
+    )
+
     args = parser.parse_args()
 
-    # Verify Docker is available
+    osm_pbf_path = ROUTING_DATA_DIR / "network.osm.pbf"
+    osm_xml_path = ROUTING_DATA_DIR / "network.osm.xml"
+
+    # --- Remote SSH build mode ---
+    if args.ssh_host:
+        try:
+            run_remote_pipeline(
+                ssh_host=args.ssh_host,
+                remote_dir=args.ssh_remote_dir,
+                osm_xml_path=osm_xml_path,
+                osm_pbf_path=osm_pbf_path,
+                unc_path=args.unc_path,
+                rebuild_osrm=args.rebuild_osrm,
+                rebuild_valhalla=args.rebuild_valhalla,
+                threads=args.threads,
+                state_code=args.state,
+            )
+        except Exception:
+            logger.exception("Remote SSH build failed")
+            sys.exit(1)
+        return
+
+    # --- Local build mode ---
     if not shutil.which("docker"):
         logger.error(
             "Docker command not found in PATH. Docker is required to build routing graphs."
