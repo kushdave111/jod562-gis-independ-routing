@@ -19,6 +19,14 @@
   let selectedProfile = 'car';
   let isInspectRoadActive = false;
 
+  // --- Turn-by-Turn Live Navigation Preview State ---
+  let isNavActive = false;
+  let currentNavStepIdx = 0;
+  let navSteps = [];
+  let isSimulating = false;
+  let simulationTimer = null;
+  let navVehicleMarker = null;
+
   // --- DOM Elements ---
   const elTopBar = document.getElementById('top-bar');
   const elStudioIsland = document.getElementById('studio-island');
@@ -40,6 +48,7 @@
   const elSelectEngine = document.getElementById('select-engine');
   const elToggleAlternatives = document.getElementById('toggle-alternatives');
   const elBtnCalcRoute = document.getElementById('btn-calc-route');
+  const elBtnStartNav = document.getElementById('btn-start-nav');
   const elRouteResultsCard = document.getElementById('route-results-card');
   const elAltRoutesSection = document.getElementById('alt-routes-section');
   const elAltRoutesContainer = document.getElementById('alt-routes-container');
@@ -64,6 +73,27 @@
   const elHudStatus = document.getElementById('hud-status');
   const elHudLatency = document.getElementById('hud-latency');
   const elToast = document.getElementById('toast');
+
+  // --- Navigation Preview DOM Elements ---
+  const elNavOverlay = document.getElementById('nav-overlay');
+  const elNavIconBox = document.getElementById('nav-icon-box');
+  const elNavStepDist = document.getElementById('nav-step-dist');
+  const elNavStepInstruction = document.getElementById('nav-step-instruction');
+  const elNavSubBanner = document.getElementById('nav-sub-banner');
+  const elNavThenIcon = document.getElementById('nav-then-icon');
+  const elNavThenText = document.getElementById('nav-then-text');
+  const elNavThenDist = document.getElementById('nav-then-dist');
+  const elNavSummaryTime = document.getElementById('nav-summary-time');
+  const elNavSummaryDist = document.getElementById('nav-summary-dist');
+  const elNavSummaryEta = document.getElementById('nav-summary-eta');
+  const elNavStepCounter = document.getElementById('nav-step-counter');
+  const elNavBtnPrev = document.getElementById('nav-btn-prev');
+  const elNavBtnPlay = document.getElementById('nav-btn-play');
+  const elNavIconPlay = document.getElementById('nav-icon-play');
+  const elNavIconPause = document.getElementById('nav-icon-pause');
+  const elNavBtnNext = document.getElementById('nav-btn-next');
+  const elNavBtnSpeak = document.getElementById('nav-btn-speak');
+  const elNavBtnExit = document.getElementById('nav-btn-exit');
 
   // --- Toast ---
   let toastTimer = null;
@@ -411,22 +441,28 @@
         const group = props.category_group || '';
 
         const badgeHtml = group
-          ? `<span style="display:inline-block;padding:2px 8px;font-size:10px;font-weight:600;text-transform:uppercase;border-radius:12px;background:rgba(56,189,248,0.15);color:#38bdf8;border:1px solid rgba(56,189,248,0.3);">${group}</span>`
+          ? `<span class="poi-popup-badge">${group}</span>`
           : '';
 
         const safeName = name.replace(/'/g, "\\'").replace(/"/g, '&quot;');
         const popupHtml = `
-          <div style="font-family:inherit;min-width:180px;padding:6px 2px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px;">
-              <span style="font-size:11px;color:#94a3b8;font-weight:500;">${type}</span>
+          <div class="poi-popup-card">
+            <div class="poi-popup-header">
+              <span class="poi-popup-type">${type}</span>
               ${badgeHtml}
             </div>
-            <div style="font-size:14px;font-weight:600;color:#f8fafc;margin-bottom:10px;line-height:1.3;">
+            <div class="poi-popup-title">
               ${name}
             </div>
-            <div style="display:flex;gap:6px;margin-top:6px;">
-              <button onclick="window.jodSetOriginFromPoi(${e.lngLat.lng}, ${e.lngLat.lat}, '${safeName}')" style="flex:1;font-size:11px;font-weight:500;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.15);background:rgba(255,255,255,0.08);color:#f8fafc;cursor:pointer;">Start Here</button>
-              <button onclick="window.jodSetDestFromPoi(${e.lngLat.lng}, ${e.lngLat.lat}, '${safeName}')" style="flex:1;font-size:11px;font-weight:500;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.15);background:rgba(255,255,255,0.08);color:#f8fafc;cursor:pointer;">End Here</button>
+            <div class="poi-popup-actions">
+              <button class="poi-popup-btn btn-start" onclick="window.jodSetOriginFromPoi(${e.lngLat.lng}, ${e.lngLat.lat}, '${safeName}')">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor"/></svg>
+                Start Here
+              </button>
+              <button class="poi-popup-btn btn-end" onclick="window.jodSetDestFromPoi(${e.lngLat.lng}, ${e.lngLat.lat}, '${safeName}')">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+                End Here
+              </button>
             </div>
           </div>
         `;
@@ -523,6 +559,7 @@
   }
 
   function clearRoute() {
+    exitNavigationPreview();
     originCoord = null;
     destCoord = null;
     if (originMarker) {
@@ -714,13 +751,19 @@
     (route.legs || []).forEach((leg) => {
       (leg.steps || []).forEach((s) => steps.push(s));
     });
+    navSteps = steps;
 
     if (steps.length === 0) {
       elStepsContainer.innerHTML = '<div class="step-item"><span class="step-instruction">Follow designated route.</span></div>';
     } else {
       steps.forEach((st, idx) => {
         const item = document.createElement('div');
-        item.className = 'step-item';
+        item.className = 'step-item clickable';
+        item.title = 'Click to preview this maneuver';
+        item.onclick = () => {
+          if (!isNavActive) startNavigationPreview();
+          updateNavDisplay(idx, true);
+        };
         const distStr = st.distance_meters > 1000 ? `${(st.distance_meters / 1000).toFixed(1)} km` : `${Math.round(st.distance_meters)} m`;
         item.innerHTML = `
           <span style="font-size: 10px; color: var(--text-muted);">${idx + 1}.</span>
@@ -779,6 +822,270 @@
         }
       });
       map.fitBounds(bounds, { padding: 80, duration: 600 });
+    }
+  }
+
+  // --- Turn-by-Turn Navigation Preview ---
+
+  function getManeuverIconSvg(maneuver, size = 32) {
+    const type = (maneuver?.type || 'turn').toLowerCase();
+    const mod = (maneuver?.modifier || '').toLowerCase().replace('-', '_');
+
+    // U-turn
+    if (mod === 'uturn' || type === 'uturn') {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="9 10 4 15 9 20"></polyline>
+        <path d="M20 4v7a4 4 0 0 1-4 4H4"></path>
+      </svg>`;
+    }
+    // Slight Right / Bear Right
+    if (mod.includes('slight_right') || mod.includes('slight right')) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="7" y1="17" x2="17" y2="7"></line>
+        <polyline points="7 7 17 7 17 17"></polyline>
+      </svg>`;
+    }
+    // Sharp Right
+    if (mod.includes('sharp_right') || mod.includes('sharp right')) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="16 16 20 12 16 8"></polyline>
+        <path d="M4 20v-5a3 3 0 0 1 3-3h13"></path>
+      </svg>`;
+    }
+    // Turn Right
+    if (mod === 'right') {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="14 7 19 12 14 17"></polyline>
+        <path d="M5 20v-5a3 3 0 0 1 3-3h11"></path>
+      </svg>`;
+    }
+    // Slight Left / Bear Left
+    if (mod.includes('slight_left') || mod.includes('slight left')) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="17" y1="17" x2="7" y2="7"></line>
+        <polyline points="17 7 7 7 7 17"></polyline>
+      </svg>`;
+    }
+    // Sharp Left
+    if (mod.includes('sharp_left') || mod.includes('sharp left')) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="8 16 4 12 8 8"></polyline>
+        <path d="M20 20v-5a3 3 0 0 0-3-3H4"></path>
+      </svg>`;
+    }
+    // Turn Left
+    if (mod === 'left') {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="10 7 5 12 10 17"></polyline>
+        <path d="M19 20v-5a3 3 0 0 0-3-3H5"></path>
+      </svg>`;
+    }
+    // Arrive
+    if (type === 'arrive') {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 22s-8-4.5-8-11.8A8 8 0 0 1 12 2a8 8 0 0 1 8 8.2c0 7.3-8 11.8-8 11.8z"></path>
+        <circle cx="12" cy="10" r="3"></circle>
+      </svg>`;
+    }
+    // Roundabout
+    if (type.includes('roundabout')) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="7"></circle>
+        <polyline points="12 5 12 2 15 2"></polyline>
+      </svg>`;
+    }
+    // Straight / Continue / Depart
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="12" y1="19" x2="12" y2="5"></line>
+      <polyline points="5 12 12 5 19 12"></polyline>
+    </svg>`;
+  }
+
+  function startNavigationPreview() {
+    if (!navSteps || navSteps.length === 0) {
+      showToast('No turn-by-turn route available', true);
+      return;
+    }
+
+    isNavActive = true;
+    document.body.classList.add('nav-mode-active');
+    if (elNavOverlay) elNavOverlay.style.display = 'flex';
+    currentNavStepIdx = 0;
+    updateNavDisplay(0, true);
+    showToast('Navigation Preview active');
+  }
+
+  function updateNavDisplay(stepIdx, speak = false) {
+    if (!navSteps || navSteps.length === 0) return;
+    currentNavStepIdx = Math.max(0, Math.min(stepIdx, navSteps.length - 1));
+    const curStep = navSteps[currentNavStepIdx];
+    if (!curStep) return;
+
+    // 1. Top Maneuver Banner
+    if (elNavIconBox) elNavIconBox.innerHTML = getManeuverIconSvg(curStep.maneuver, 32);
+    const distM = curStep.distance_meters || 0;
+    if (elNavStepDist) elNavStepDist.textContent = distM > 1000 ? `${(distM / 1000).toFixed(1)} km` : `${Math.round(distM)} m`;
+    if (elNavStepInstruction) elNavStepInstruction.textContent = curStep.instruction || 'Continue on route';
+
+    // 2. Secondary 'THEN' Sub-Banner
+    if (currentNavStepIdx + 1 < navSteps.length) {
+      const nextStep = navSteps[currentNavStepIdx + 1];
+      if (elNavSubBanner) elNavSubBanner.style.display = 'flex';
+      if (elNavThenIcon) elNavThenIcon.innerHTML = getManeuverIconSvg(nextStep.maneuver, 14);
+      if (elNavThenText) elNavThenText.textContent = nextStep.instruction || 'Follow route';
+      const nextDistM = nextStep.distance_meters || 0;
+      if (elNavThenDist) elNavThenDist.textContent = nextDistM > 1000 ? `${(nextDistM / 1000).toFixed(1)} km` : `${Math.round(nextDistM)} m`;
+    } else {
+      if (elNavSubBanner) elNavSubBanner.style.display = 'none';
+    }
+
+    // 3. Bottom Summary Bar
+    let remDist = 0;
+    let remDur = 0;
+    for (let i = currentNavStepIdx; i < navSteps.length; i++) {
+      remDist += navSteps[i].distance_meters || 0;
+      remDur += navSteps[i].duration_seconds || 0;
+    }
+    const remKm = (remDist / 1000).toFixed(1);
+    const remMin = Math.max(1, Math.round(remDur / 60));
+    const now = new Date();
+    now.setSeconds(now.getSeconds() + remDur);
+    const etaStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+    if (elNavSummaryTime) elNavSummaryTime.textContent = `${remMin} min`;
+    if (elNavSummaryDist) elNavSummaryDist.textContent = `${remKm} km`;
+    if (elNavSummaryEta) elNavSummaryEta.textContent = `ETA ${etaStr}`;
+    if (elNavStepCounter) elNavStepCounter.textContent = `Step ${currentNavStepIdx + 1}/${navSteps.length}`;
+
+    // Update Route Progress Fill Bar
+    const elNavProgressFill = document.getElementById('nav-progress-fill');
+    if (elNavProgressFill) {
+      const progressPct = navSteps.length > 1 ? Math.round((currentNavStepIdx / (navSteps.length - 1)) * 100) : 100;
+      elNavProgressFill.style.width = `${progressPct}%`;
+    }
+
+    // 4. Highlight active step in sidebar list
+    if (elStepsContainer) {
+      const stepItems = elStepsContainer.querySelectorAll('.step-item');
+      stepItems.forEach((el, i) => {
+        el.classList.toggle('active-nav-step', i === currentNavStepIdx);
+        if (i === currentNavStepIdx) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      });
+    }
+
+    // 5. Vehicle Map Marker & Dynamic Camera Follow
+    const loc = curStep.maneuver?.location;
+    if (loc && map) {
+      const lngLat = [loc.lng, loc.lat];
+      const bearing = curStep.maneuver?.bearing_after ?? 0;
+
+      if (!navVehicleMarker) {
+        const el = document.createElement('div');
+        el.className = 'vehicle-nav-marker';
+        el.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>`;
+        navVehicleMarker = new maplibregl.Marker({ element: el }).setLngLat(lngLat).addTo(map);
+      } else {
+        navVehicleMarker.setLngLat(lngLat);
+      }
+
+      const markerEl = navVehicleMarker.getElement();
+      if (markerEl) {
+        markerEl.style.transform = `${markerEl.style.transform.replace(/rotate\([^)]*\)/, '')} rotate(${bearing}deg)`;
+      }
+
+      map.easeTo({
+        center: lngLat,
+        zoom: 17,
+        bearing: bearing,
+        pitch: 45,
+        duration: 900
+      });
+    }
+
+    // 6. Audio Guidance (Speech Synthesis)
+    if (speak && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(curStep.instruction);
+        utterance.rate = 1.0;
+        window.speechSynthesis.speak(utterance);
+      } catch (e) {
+        console.warn('Speech synthesis error:', e);
+      }
+    }
+  }
+
+  function nextNavStep(speak = false) {
+    if (currentNavStepIdx < navSteps.length - 1) {
+      updateNavDisplay(currentNavStepIdx + 1, speak);
+    } else {
+      showToast('Final step: Destination reached');
+    }
+  }
+
+  function prevNavStep(speak = false) {
+    if (currentNavStepIdx > 0) {
+      updateNavDisplay(currentNavStepIdx - 1, speak);
+    }
+  }
+
+  function toggleNavSimulation() {
+    isSimulating = !isSimulating;
+    if (elNavIconPlay) elNavIconPlay.style.display = isSimulating ? 'none' : 'block';
+    if (elNavIconPause) elNavIconPause.style.display = isSimulating ? 'block' : 'none';
+
+    if (isSimulating) {
+      showToast('Drive simulation started');
+      if (currentNavStepIdx >= navSteps.length - 1) {
+        currentNavStepIdx = 0;
+        updateNavDisplay(0, true);
+      } else {
+        updateNavDisplay(currentNavStepIdx, true);
+      }
+
+      simulationTimer = setInterval(() => {
+        if (currentNavStepIdx < navSteps.length - 1) {
+          nextNavStep(true);
+        } else {
+          toggleNavSimulation();
+          showToast('You have reached your destination!');
+        }
+      }, 3600);
+    } else {
+      if (simulationTimer) {
+        clearInterval(simulationTimer);
+        simulationTimer = null;
+      }
+      showToast('Drive simulation paused');
+    }
+  }
+
+  function exitNavigationPreview() {
+    isNavActive = false;
+    document.body.classList.remove('nav-mode-active');
+    if (isSimulating) {
+      toggleNavSimulation();
+    }
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (e) {}
+    }
+    if (elNavOverlay) {
+      elNavOverlay.style.display = 'none';
+    }
+    if (navVehicleMarker) {
+      navVehicleMarker.remove();
+      navVehicleMarker = null;
+    }
+    if (map) {
+      map.easeTo({ pitch: 0, bearing: 0, duration: 600 });
+    }
+    if (elStepsContainer) {
+      const stepItems = elStepsContainer.querySelectorAll('.step-item');
+      stepItems.forEach((el) => el.classList.remove('active-nav-step'));
     }
   }
 
@@ -942,6 +1249,16 @@
 
     // Calculate route
     elBtnCalcRoute.addEventListener('click', calculateRoute);
+
+    // Turn-by-turn navigation preview
+    if (elBtnStartNav) elBtnStartNav.addEventListener('click', startNavigationPreview);
+    if (elNavBtnNext) elNavBtnNext.addEventListener('click', () => nextNavStep(true));
+    if (elNavBtnPrev) elNavBtnPrev.addEventListener('click', () => prevNavStep(true));
+    if (elNavBtnPlay) elNavBtnPlay.addEventListener('click', toggleNavSimulation);
+    if (elNavBtnSpeak) elNavBtnSpeak.addEventListener('click', () => {
+      if (navSteps[currentNavStepIdx]) updateNavDisplay(currentNavStepIdx, true);
+    });
+    if (elNavBtnExit) elNavBtnExit.addEventListener('click', exitNavigationPreview);
 
     // Road snapping toggle
     elBtnToggleInspectRoad.addEventListener('click', () => {

@@ -1,7 +1,7 @@
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from jod562_gis_backend.schemas.common import Coordinate
 
@@ -170,6 +170,13 @@ class Maneuver(BaseModel):
     location: Coordinate
     bearing_after: float | None = None
     bearing_before: float | None = None
+
+    @field_validator("modifier", mode="before")
+    @classmethod
+    def normalize_modifier(cls, v: Any) -> str | None:
+        if v is None or isinstance(v, bool):
+            return None
+        return str(v)
 
 
 class RouteStep(BaseModel):

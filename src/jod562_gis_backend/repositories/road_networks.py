@@ -1,5 +1,6 @@
 import inspect
 import logging
+from typing import Any
 
 from geoalchemy2.shape import to_shape
 from sqlalchemy import func, select
@@ -150,6 +151,74 @@ class RoadNetworkRepository(BaseRepository):
                 )
 
         return exclude_polygons
+
+    async def find_campus_outbound_gate(
+        self,
+        lng: float,
+        lat: float,
+        radius_degrees: float = 0.0006,
+    ) -> dict[str, Any] | None:
+        """Find the physical exit gate intersection between an internal campus service road
+
+        and the adjacent public road network within ~65m, allowing vehicles starting inside
+        parking lots or campuses to exit cleanly without navigating counter-intuitive
+        one-way internal building loops.
+        """
+        from sqlalchemy import text
+
+        query = text("""
+            WITH origin_pt AS (
+                SELECT ST_SetSRID(ST_MakePoint(:lng, :lat), 4326) AS geom
+            ),
+            nearby_service_roads AS (
+                SELECT r.road_name, r.geom
+                FROM road_networks r, origin_pt o
+                WHERE r.road_class = 'service'
+                  AND ST_DWithin(r.geom, o.geom, :radius)
+            ),
+            connecting_public_roads AS (
+                SELECT p.road_name, p.geom
+                FROM road_networks p, origin_pt o
+                WHERE p.road_class != 'service'
+                  AND ST_DWithin(p.geom, o.geom, :radius * 2.0)
+            )
+            SELECT
+                s.road_name as service_name,
+                p.road_name as public_name,
+                ST_X(ST_ClosestPoint(ST_Intersection(s.geom, p.geom), o.geom)) as gate_lng,
+                ST_Y(ST_ClosestPoint(ST_Intersection(s.geom, p.geom), o.geom)) as gate_lat,
+                ST_Distance(
+                    ST_Transform(o.geom, 3857),
+                    ST_Transform(ST_ClosestPoint(ST_Intersection(s.geom, p.geom), o.geom), 3857)
+                ) as dist_to_gate
+            FROM nearby_service_roads s
+            CROSS JOIN connecting_public_roads p
+            CROSS JOIN origin_pt o
+            WHERE ST_Intersects(s.geom, p.geom)
+            ORDER BY dist_to_gate ASC
+            LIMIT 1
+        """)
+
+        try:
+            result = await self.session.execute(
+                query, {"lng": lng, "lat": lat, "radius": radius_degrees}
+            )
+            row = result.first()
+            if not row:
+                return None
+
+            return {
+                "service_name": row[0] or "Campus Internal Road",
+                "public_name": row[1] or "Public Road",
+                "gate_lng": float(row[2]),
+                "gate_lat": float(row[3]),
+                "dist_to_gate": float(row[4]),
+            }
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Could not resolve campus outbound gate for (%s, %s): %s", lng, lat, exc
+            )
+            return None
 
 
 __all__ = ["RoadNetworkRepository"]

@@ -1642,11 +1642,8 @@ async def test_valhalla_maneuver_begin_shape_index_mapping():
     assert steps[1].maneuver.location.lng == 73.1650
 
     # Step 2 should correspond to shape_points[2]
-    assert (
-        steps[2].maneuver.location.lat == 22.3173
-        if hasattr(steps[2].maneuver.location, "lat")
-        else True
-    )
+    assert steps[2].maneuver.location.lat == 22.3164
+    assert steps[2].maneuver.location.lng == 73.1610
 
 
 def test_websocket_navigation_driver_unauthorized():
@@ -1692,3 +1689,137 @@ def test_websocket_navigation_driver_authorized_api_key():
         ws.send_text(json.dumps({"type": "ping"}))
         reply = ws.receive_text()
         assert json.loads(reply).get("type") == "pong"
+
+
+def test_calculate_bearing():
+    from jod562_gis_backend.services.routing import calculate_bearing
+
+    # Due North: (0, 0) to (0, 1) -> 0.0°
+    assert calculate_bearing([0.0, 0.0], [0.0, 1.0]) == 0.0
+    # Due East: (0, 0) to (1, 0) -> 90.0°
+    assert calculate_bearing([0.0, 0.0], [1.0, 0.0]) == 90.0
+    # Due South: (0, 1) to (0, 0) -> 180.0°
+    assert calculate_bearing([0.0, 1.0], [0.0, 0.0]) == 180.0
+    # Due West: (1, 0) to (0, 0) -> 270.0°
+    assert calculate_bearing([1.0, 0.0], [0.0, 0.0]) == 270.0
+
+
+@pytest.mark.asyncio
+async def test_valhalla_maneuver_bearings_and_uturn_mapping():
+    from jod562_gis_backend.services.routing import RoutingService
+
+    service = RoutingService(db=AsyncMock(), redis=AsyncMock())
+    # Create a 3-point leg shape: East then South (making a right turn)
+    coords = [[73.168, 22.317], [73.170, 22.317], [73.170, 22.315]]
+    encoded_shape = encode_polyline6(coords)
+    trip_data = {
+        "summary": {"length": 0.5, "time": 60.0},
+        "legs": [
+            {
+                "shape": encoded_shape,
+                "summary": {"length": 0.5, "time": 60.0},
+                "maneuvers": [
+                    {
+                        "type": 1,
+                        "instruction": "Depart East",
+                        "begin_shape_index": 0,
+                        "length": 0.2,
+                        "time": 20.0,
+                    },
+                    {
+                        "type": 12,  # U-turn right in Valhalla
+                        "instruction": "Make a right U-turn",
+                        "begin_shape_index": 1,
+                        "length": 0.3,
+                        "time": 40.0,
+                    },
+                ],
+            }
+        ],
+    }
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lng=73.168, lat=22.317),
+        destination=Coordinate(lng=73.170, lat=22.315),
+        profile=VehicleProfileType.CAR,
+    )
+    _, _, _, _, _, legs, _ = service._parse_valhalla_trip_data(
+        trip_data, [req.origin, req.destination], req
+    )
+    assert len(legs) == 1
+    steps = legs[0].steps
+    assert len(steps) == 2
+
+    # Step 0: Depart
+    assert steps[0].maneuver.type == "depart"
+    assert steps[0].maneuver.bearing_after == pytest.approx(90.0, abs=1.0)
+    assert steps[0].speed_kmh == pytest.approx(36.0, abs=0.5)
+
+    # Step 1: U-turn mapping must be type="turn" and modifier="uturn"
+    assert steps[1].maneuver.type == "turn"
+    assert steps[1].maneuver.modifier == "uturn"
+    assert steps[1].maneuver.bearing_before == pytest.approx(90.0, abs=1.0)
+    assert steps[1].maneuver.bearing_after == pytest.approx(180.0, abs=1.0)
+    assert steps[1].speed_kmh == pytest.approx(27.0, abs=0.5)
+
+
+@pytest.mark.asyncio
+async def test_campus_outbound_gate_departure_sanitization():
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_valhalla = AsyncMock()
+
+    service = RoutingService(
+        db=mock_db, redis=mock_redis, valhalla_client=mock_valhalla
+    )
+    service.road_repo.find_campus_outbound_gate = AsyncMock(
+        return_value={
+            "service_name": "Ozone Complex Internal Road",
+            "public_name": "Sarabhai Road",
+            "gate_lng": 73.168309,
+            "gate_lat": 22.316802,
+            "dist_to_gate": 37.4,
+        }
+    )
+
+    # Mock Valhalla response starting from gate
+    mock_valhalla.route = AsyncMock(
+        return_value={
+            "trip": {
+                "summary": {"length": 1.349, "time": 172.9},
+                "legs": [
+                    {
+                        "summary": {"length": 1.349, "time": 172.9},
+                        "shape": "ydcqi@eazpjCgc@pb@aHnG",
+                        "maneuvers": [
+                            {
+                                "type": 1,
+                                "instruction": "Drive northeast on Sarabhai Road.",
+                                "length": 0.107,
+                                "time": 14.0,
+                                "street_names": ["Sarabhai Road"],
+                            }
+                        ],
+                    }
+                ],
+            }
+        }
+    )
+
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lng=73.168217, lat=22.317101),
+        destination=Coordinate(lng=73.161029, lat=22.316462),
+        profile=VehicleProfileType.MOTORCYCLE,
+    )
+
+    res = await service._calculate_route_segment(
+        origin=req.origin, destination=req.destination, waypoints=[], request=req
+    )
+
+    assert res.total_distance_meters == pytest.approx(1349.0 + 37.4, abs=0.5)
+    assert len(res.legs[0].steps) == 2
+    assert (
+        res.legs[0].steps[0].instruction == "Exit Ozone Complex toward Sarabhai Road."
+    )
+    assert res.legs[0].steps[0].distance_meters == pytest.approx(37.4, abs=0.1)
+    assert res.legs[0].steps[0].name == "Ozone Complex Internal Road"
+    assert res.legs[0].steps[1].instruction == "Drive northeast on Sarabhai Road."

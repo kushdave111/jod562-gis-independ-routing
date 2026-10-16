@@ -79,6 +79,69 @@
   <!-- Fullscreen Interactive Map Canvas -->
   <main id="map-container">
     <div id="map" data-engine="maplibregl"></div>
+
+    <!-- Turn-by-Turn Live Navigation Overlay HUD -->
+    <div id="nav-overlay" class="nav-overlay" style="display: none;">
+      <!-- Top Maneuver Guidance Banner -->
+      <div class="nav-top-banner">
+        <div class="nav-banner-primary">
+          <div class="nav-maneuver-icon-box" id="nav-icon-box" aria-label="Maneuver icon">
+            <!-- Dynamic SVG arrow -->
+          </div>
+          <div class="nav-instruction-col">
+            <div class="nav-distance-row">
+              <span id="nav-step-dist" class="nav-step-dist">-- m</span>
+              <span class="nav-dist-label">NEXT TURN</span>
+            </div>
+            <div id="nav-step-instruction" class="nav-step-instruction">
+              Proceed along designated route
+            </div>
+          </div>
+          <div class="nav-controls">
+            <button id="nav-btn-prev" class="nav-icon-btn" title="Previous Maneuver" aria-label="Previous Maneuver">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg>
+            </button>
+            <button id="nav-btn-play" class="nav-icon-btn" title="Simulate Drive" aria-label="Simulate Drive">
+              <svg id="nav-icon-play" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+              <svg id="nav-icon-pause" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="display: none;"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+            </button>
+            <button id="nav-btn-next" class="nav-icon-btn" title="Next Maneuver" aria-label="Next Maneuver">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </button>
+            <button id="nav-btn-speak" class="nav-icon-btn" title="Speak Instruction" aria-label="Speak Instruction">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+            </button>
+          </div>
+        </div>
+        <!-- Secondary 'THEN' Sub-Banner -->
+        <div id="nav-sub-banner" class="nav-banner-secondary">
+          <span class="nav-then-tag">THEN:</span>
+          <span id="nav-then-icon" class="nav-then-icon"></span>
+          <span id="nav-then-text" class="nav-then-text">--</span>
+          <span id="nav-then-dist" class="nav-then-dist mono">-- m</span>
+        </div>
+      </div>
+
+      <!-- Bottom Floating Summary Bar -->
+      <div class="nav-bottom-bar">
+        <div class="nav-eta-block">
+          <span id="nav-summary-time" class="nav-summary-time">-- min</span>
+          <span class="nav-summary-dot">•</span>
+          <span id="nav-summary-dist" class="nav-summary-dist">-- km</span>
+          <span class="nav-summary-dot">•</span>
+          <span id="nav-summary-eta" class="nav-summary-eta">ETA --:--</span>
+        </div>
+        <div id="nav-step-counter" class="nav-step-counter mono">Step 1/1</div>
+        <button id="nav-btn-exit" class="nav-exit-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          <span>Exit</span>
+        </button>
+        <!-- Thin Route Progress Bar -->
+        <div class="nav-progress-track">
+          <div id="nav-progress-fill" class="nav-progress-fill" style="width: 0%;"></div>
+        </div>
+      </div>
+    </div>
   </main>
 
   <!-- Floating Glass Studio Island -->
@@ -285,6 +348,14 @@
             </div>
           </div>
           <div id="res-cost-line" class="metric-subline mono">--</div>
+
+          <!-- Start Navigation Preview Button -->
+          <button id="btn-start-nav" class="nav-launch-btn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>
+            </svg>
+            <span>Preview Turn-by-Turn Navigation</span>
+          </button>
 
           <!-- Alternative Routes Cards -->
           <div id="alt-routes-section" class="alt-routes-section" style="display: none;">
