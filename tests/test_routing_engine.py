@@ -471,6 +471,156 @@ async def test_routing_service_valhalla_fallback_to_osrm_for_car():
 
 
 @pytest.mark.asyncio
+async def test_routing_service_valhalla_corridor_divergence_alternative_fallback():
+    """Verify that when native Valhalla returns 0 alternates, the smart micro-divergence fallback
+    generates relevant, practically usable alternatives and filters out excessive, impractical detours."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None  # Cache miss
+
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    # Primary route with 10 points (2.0 km, 205 s)
+    primary_shape = encode_polyline6(
+        [
+            [73.1681, 22.3170],
+            [73.1691, 22.3174],
+            [73.1705, 22.3185],
+            [73.1708, 22.3188],
+            [73.1737, 22.3216],
+            [73.1761, 22.3221],
+            [73.1788, 22.3227],
+            [73.1818, 22.3230],
+            [73.1847, 22.3232],
+            [73.1853, 22.3235],
+        ]
+    )
+    # Practical alternative: 2.88 km, 354 s (via University Road / Nizampura)
+    alt1_shape = encode_polyline6(
+        [
+            [73.1681, 22.3170],
+            [73.1691, 22.3174],
+            [73.1705, 22.3185],
+            [73.1708, 22.3188],
+            [73.1737, 22.3216],
+            [73.1788, 22.3227],
+            [73.1800, 22.3260],
+            [73.1830, 22.3250],
+            [73.1853, 22.3235],
+        ]
+    )
+    # Impractical detour: 6.5 km, 720 s (should be rejected by usability filter)
+    alt_bad_shape = encode_polyline6(
+        [[73.1681, 22.3170], [73.1680, 22.3100], [73.1800, 22.3100], [73.1853, 22.3235]]
+    )
+
+    call_count = 0
+
+    def mock_route_side_effect(*args, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        if not kwargs.get("exclude_polygons"):
+            # Primary call: returns 2.0 km route, 0 native alternates
+            return {
+                "trip": {
+                    "summary": {"length": 2.0, "time": 205.0},
+                    "legs": [
+                        {
+                            "shape": primary_shape,
+                            "summary": {"length": 2.0, "time": 205.0},
+                            "maneuvers": [
+                                {
+                                    "type": 1,
+                                    "instruction": "Head east on Pandya Bridge",
+                                    "street_names": ["Pandya Bridge"],
+                                    "length": 2.0,
+                                    "time": 205.0,
+                                    "lat": 22.3170,
+                                    "lon": 73.1681,
+                                }
+                            ],
+                        }
+                    ],
+                },
+                "alternates": [],
+            }
+        else:
+            # Divergence calls: first returns practical route (2.88 km), subsequent returns excessive detour (6.5 km)
+            if call_count == 2:
+                return {
+                    "trip": {
+                        "summary": {"length": 2.88, "time": 354.0},
+                        "legs": [
+                            {
+                                "shape": alt1_shape,
+                                "summary": {"length": 2.88, "time": 354.0},
+                                "maneuvers": [
+                                    {
+                                        "type": 1,
+                                        "instruction": "Turn left onto University Road",
+                                        "street_names": ["University Road"],
+                                        "length": 2.88,
+                                        "time": 354.0,
+                                        "lat": 22.3170,
+                                        "lon": 73.1681,
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    "alternates": [],
+                }
+            else:
+                return {
+                    "trip": {
+                        "summary": {"length": 6.5, "time": 720.0},
+                        "legs": [
+                            {
+                                "shape": alt_bad_shape,
+                                "summary": {"length": 6.5, "time": 720.0},
+                                "maneuvers": [
+                                    {
+                                        "type": 1,
+                                        "instruction": "Detour south via Underpass",
+                                        "street_names": ["Underpass Road"],
+                                        "length": 6.5,
+                                        "time": 720.0,
+                                        "lat": 22.3170,
+                                        "lon": 73.1681,
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    "alternates": [],
+                }
+
+    mock_valhalla.route.side_effect = mock_route_side_effect
+    mock_osrm = AsyncMock(spec=OSRMClient)
+
+    service = RoutingService(
+        db=mock_db,
+        redis=mock_redis,
+        valhalla_client=mock_valhalla,
+        osrm_client=mock_osrm,
+    )
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lat=22.3170, lng=73.1681),
+        destination=Coordinate(lat=22.3235, lng=73.1850),
+        profile=VehicleProfileType.CAR,
+        alternatives=True,
+        max_alternatives=2,
+    )
+
+    resp = await service.calculate_directions(req)
+    assert resp.total_distance_meters == 2000.0
+    assert resp.total_duration_seconds == 205.0
+    # Exactly 1 practical alternative accepted (the 2.88 km route); the 6.5 km excessive detour is filtered out!
+    assert len(resp.alternatives) == 1
+    assert resp.alternatives[0].total_distance_meters == 2880.0
+    assert resp.alternatives[0].total_duration_seconds == 354.0
+
+
+@pytest.mark.asyncio
 async def test_routing_service_truck_strict_safety_guard_no_osrm_fallback():
     """Verify that if Valhalla fails for a commercial truck with height/weight limits,
 
