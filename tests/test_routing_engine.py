@@ -112,6 +112,8 @@ def test_valhalla_costing_options_motorcycle():
     moto_opt = options["motorcycle"]
     assert moto_opt["use_highways"] == 0.0
     assert moto_opt["use_trails"] == 0.3
+    assert moto_opt["service_penalty"] == 0
+    assert moto_opt["service_factor"] == 1.0
 
 
 @pytest.mark.asyncio

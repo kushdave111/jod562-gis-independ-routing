@@ -529,6 +529,20 @@ async def export_postgis_to_osm(
                         ways_file.write(
                             f'    <tag k="oneway" v="{oneway_tag_val}" />\n'
                         )
+                        # In Indian city networks, two-wheelers/motorcycles are permitted bidirectional
+                        # passage on urban tertiary, secondary links, residential, unclassified, and service roads.
+                        if highway_tag in (
+                            "tertiary",
+                            "tertiary_link",
+                            "residential",
+                            "unclassified",
+                            "service",
+                            "living_street",
+                            "secondary_link",
+                        ):
+                            ways_file.write(
+                                '    <tag k="oneway:motorcycle" v="no" />\n'
+                            )
 
                     # Roundabout / Circle detection
                     is_roundabout = False

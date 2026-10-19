@@ -194,6 +194,8 @@ class ValhallaClient(BaseHTTPClient):
                 # In India, 2-wheelers are prohibited on certain controlled expressways
                 "use_highways": 0.0 if avoid_highways else 0.2,
                 "use_trails": 0.3,  # Allow narrow alleys and shortcuts
+                "service_penalty": 0,  # Avoid penalizing service road underpasses and local connectors
+                "service_factor": 1.0,
                 "top_speed": 50,  # Indian city 2-wheeler speed limit (prevents flyover detours)
             }
             if avoid_tolls:
