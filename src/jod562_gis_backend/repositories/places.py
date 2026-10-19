@@ -108,6 +108,9 @@ class PlacesRepository(BaseRepository):
     ) -> float:
         """Helper to calculate distance from a POI or PlaceName to a Coordinate for sorting."""
         try:
+            if hasattr(item, "geom") and item.geom is not None:
+                c = Coordinate.model_validate(item.geom)
+                return _haversine_distance_meters(loc.lat, loc.lng, c.lat, c.lng)
             if (
                 hasattr(item, "latitude")
                 and item.latitude is not None
@@ -117,9 +120,6 @@ class PlacesRepository(BaseRepository):
                 return _haversine_distance_meters(
                     loc.lat, loc.lng, float(item.latitude), float(item.longitude)
                 )
-            if hasattr(item, "geom") and item.geom is not None:
-                c = Coordinate.model_validate(item.geom)
-                return _haversine_distance_meters(loc.lat, loc.lng, c.lat, c.lng)
         except Exception:
             pass
         return float("inf")
@@ -768,14 +768,17 @@ class PlacesRepository(BaseRepository):
             prefix = "bld_" if model is PoiBuilding else "poi_"
             for p, text_sim, dist_m in poi_rows:
                 p_name = p.place_name or ""
-                p_lat = float(p.latitude or 0.0)
-                p_lng = float(p.longitude or 0.0)
-                if (p_lat == 0.0 or p_lng == 0.0) and p.geom is not None:
+                p_lat = 0.0
+                p_lng = 0.0
+                if p.geom is not None:
                     try:
                         c_pt = Coordinate.model_validate(p.geom)
                         p_lat, p_lng = c_pt.lat, c_pt.lng
                     except Exception:
                         pass
+                if p_lat == 0.0 and p_lng == 0.0:
+                    p_lat = float(p.latitude or 0.0)
+                    p_lng = float(p.longitude or 0.0)
 
                 dist_m_f = float(dist_m) if dist_m is not None else None
 
