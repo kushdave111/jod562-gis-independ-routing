@@ -1,3 +1,4 @@
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
@@ -186,6 +187,19 @@ class RouteStep(BaseModel):
     speed_kmh: float | None = Field(default=None)
     lanes: list[LaneGuidance] = Field(default_factory=list)
     junction_name: str | None = Field(default=None)
+    road_id: str | None = Field(
+        default=None, description="Matched road segment identifier"
+    )
+    congestion_level: str | None = Field(
+        default=None,
+        description="Traffic congestion tier (free, moderate, heavy, severe, jam)",
+    )
+    traffic_speed_kmh: float | None = Field(
+        default=None, description="Actual traffic-adjusted speed in km/h"
+    )
+    traffic_delay_seconds: float = Field(
+        default=0.0, description="Estimated traffic delay in seconds for this step"
+    )
 
 
 class RouteLeg(BaseModel):
@@ -241,6 +255,10 @@ class RouteDirectionsRequest(BaseModel):
         ge=1,
         le=3,
         description="Maximum number of alternative routes to compute (1-3, default 2)",
+    )
+    traffic: bool = Field(
+        default=True,
+        description="Whether to incorporate live and historical traffic into route calculation and ETA",
     )
 
 
@@ -300,6 +318,18 @@ class RouteDirectionsResponse(BaseModel):
     alternatives: list[RouteAlternative] = Field(
         default_factory=list,
         description="List of alternative routes (empty if none found or disabled)",
+    )
+    traffic_used: bool = Field(
+        default=False,
+        description="Whether live traffic conditions were incorporated into ETA and route duration",
+    )
+    traffic_timestamp: datetime | None = Field(
+        default=None,
+        description="Timestamp of the live traffic conditions applied",
+    )
+    total_traffic_delay_seconds: float = Field(
+        default=0.0,
+        description="Total route delay in seconds caused by traffic congestion",
     )
 
 
@@ -440,6 +470,37 @@ class NearestRoadResponse(BaseModel):
     access: str | None = None
 
 
+class TrafficRoutingRequest(BaseModel):
+    """Lightweight traffic-aware routing request matching live traffic platform requirements."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    origin: Coordinate
+    destination: Coordinate
+    mode: str = Field(
+        default="car",
+        description="Mode of travel: car, motorcycle, truck, bicycle, pedestrian",
+    )
+    traffic: bool = Field(
+        default=True, description="Whether to apply traffic-aware ETAs and edge speeds"
+    )
+
+
+class TrafficRoutingResponse(BaseModel):
+    """Traffic-aware route calculation summary with congestion metadata."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    distance_km: float
+    duration_seconds: float
+    traffic_used: bool = True
+    traffic_timestamp: datetime | None = None
+    congestion_level: str = "free"
+    steps: list[RouteStep] = Field(default_factory=list)
+    overview_polyline: str | None = None
+    geojson: dict[str, Any] | None = None
+
+
 __all__ = [
     "CostOverlaySummary",
     "DistanceMatrixRequest",
@@ -463,6 +524,8 @@ __all__ = [
     "RouteStep",
     "TraceMatchRequest",
     "TraceMatchResponse",
+    "TrafficRoutingRequest",
+    "TrafficRoutingResponse",
     "TruckAttributes",
     "TruckClearanceHeight",
     "TruckGVWClass",

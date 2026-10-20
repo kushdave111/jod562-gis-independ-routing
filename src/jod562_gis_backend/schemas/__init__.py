@@ -122,6 +122,18 @@ from jod562_gis_backend.schemas.routing import (
     VehicleProfileType,
 )
 from jod562_gis_backend.schemas.timezone import TimezoneResponse
+from jod562_gis_backend.schemas.traffic import (
+    CongestionLevel,
+    GPSBatchObservationCreate,
+    GPSBatchObservationResponse,
+    GPSObservationCreate,
+    TrafficBBoxResponse,
+    TrafficDataSource,
+    TrafficHistoryBucket,
+    TrafficHistoryResponse,
+    TrafficRoadItem,
+    TrafficRoadResponse,
+)
 
 __all__ = [
     "ApiResponse",
@@ -214,6 +226,18 @@ __all__ = [
     "TenantProvisionResponse",
     "TraceMatchRequest",
     "TraceMatchResponse",
+    "CongestionLevel",
+    "GPSBatchObservationCreate",
+    "GPSBatchObservationResponse",
+    "GPSObservationCreate",
+    "TrafficBBoxResponse",
+    "TrafficDataSource",
+    "TrafficHistoryBucket",
+    "TrafficHistoryResponse",
+    "TrafficRoadItem",
+    "TrafficRoadResponse",
+    "TrafficRoutingRequest",
+    "TrafficRoutingResponse",
     "TripBreadcrumbResponse",
     "TripReplayPoint",
     "TripReplayResponse",

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends
@@ -17,6 +18,7 @@ from jod562_gis_backend.clients.valhalla import (
 from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exceptions import UpstreamServiceError
 from jod562_gis_backend.repositories.road_networks import RoadNetworkRepository
+from jod562_gis_backend.repositories.traffic import TrafficRepository
 from jod562_gis_backend.schemas.common import Coordinate
 from jod562_gis_backend.schemas.routing import (
     CostOverlaySummary,
@@ -39,6 +41,8 @@ from jod562_gis_backend.schemas.routing import (
     RouteStep,
     TraceMatchRequest,
     TraceMatchResponse,
+    TrafficRoutingRequest,
+    TrafficRoutingResponse,
     VehicleProfileType,
 )
 from jod562_gis_backend.services.base import BaseGISService
@@ -448,6 +452,18 @@ class RoutingService(BaseGISService):
                     )
                 )
 
+        total_traffic_delay = 0.0
+        traffic_used = False
+        traffic_timestamp = None
+        if request.traffic:
+            (
+                parsed_legs,
+                total_traffic_delay,
+                traffic_used,
+                traffic_timestamp,
+            ) = await self._apply_traffic_to_legs(parsed_legs)
+            total_dur_s += total_traffic_delay
+
         return RouteDirectionsResponse(
             summary=summary_text,
             total_distance_meters=round(total_dist_m, 1),
@@ -459,6 +475,9 @@ class RoutingService(BaseGISService):
             engine_used=engine_label,
             pudo_routing_applied=False,
             alternatives=alternatives_list,
+            traffic_used=traffic_used,
+            traffic_timestamp=traffic_timestamp,
+            total_traffic_delay_seconds=total_traffic_delay,
         )
 
     def _parse_osrm_route_data(
@@ -631,6 +650,18 @@ class RoutingService(BaseGISService):
                     )
                 )
 
+        total_traffic_delay = 0.0
+        traffic_used = False
+        traffic_timestamp = None
+        if request.traffic:
+            (
+                parsed_legs,
+                total_traffic_delay,
+                traffic_used,
+                traffic_timestamp,
+            ) = await self._apply_traffic_to_legs(parsed_legs)
+            total_dur_s += total_traffic_delay
+
         return RouteDirectionsResponse(
             summary=summary_text,
             total_distance_meters=round(total_dist_m, 1),
@@ -642,6 +673,9 @@ class RoutingService(BaseGISService):
             engine_used=engine_label,
             pudo_routing_applied=False,
             alternatives=alternatives_list,
+            traffic_used=traffic_used,
+            traffic_timestamp=traffic_timestamp,
+            total_traffic_delay_seconds=total_traffic_delay,
         )
 
     async def _handle_dual_coordinate_pudo(
@@ -1083,6 +1117,118 @@ class RoutingService(BaseGISService):
                 or [[c.lng, c.lat] for c in request.coordinates],
             },
             engine_used="valhalla",
+        )
+
+    async def _apply_traffic_to_legs(
+        self, legs: list[RouteLeg]
+    ) -> tuple[list[RouteLeg], float, bool, datetime | None]:
+        """Fuse live traffic speeds onto route legs and adjust segment durations and ETAs."""
+        traffic_applied = False
+        total_traffic_delay = 0.0
+        now = datetime.now(UTC)
+
+        for leg in legs:
+            leg_delay = 0.0
+            for step in leg.steps:
+                try:
+                    import inspect
+
+                    res = self.road_repo.find_nearest_road(
+                        lng=step.maneuver.location.lng,
+                        lat=step.maneuver.location.lat,
+                        radius_meters=60.0,
+                    )
+                    nearest = await res if inspect.isawaitable(res) else res
+                    if not nearest or not nearest.road_id:
+                        continue
+
+                    road_id = nearest.road_id
+                    step.road_id = road_id
+
+                    cached_traffic = await self.redis.get(f"traffic:live:{road_id}")
+                    live_data = None
+                    if cached_traffic:
+                        live_data = json.loads(cached_traffic)
+                    else:
+                        traffic_repo = TrafficRepository(self.db)
+                        db_record = await traffic_repo.get_traffic_live_by_road_id(
+                            road_id
+                        )
+                        if db_record:
+                            live_data = {
+                                "live_speed_kmh": db_record.live_speed_kmh,
+                                "congestion_level": db_record.congestion_level,
+                            }
+
+                    if live_data and live_data.get("live_speed_kmh") is not None:
+                        traffic_speed = float(live_data["live_speed_kmh"])
+                        step.traffic_speed_kmh = traffic_speed
+                        step.congestion_level = str(
+                            live_data.get("congestion_level", "free")
+                        )
+
+                        if traffic_speed > 0 and step.distance_meters > 0:
+                            traffic_duration_sec = (
+                                (step.distance_meters / 1000.0) / traffic_speed * 3600.0
+                            )
+                            normal_duration_sec = step.duration_seconds
+                            if traffic_duration_sec > normal_duration_sec:
+                                step_delay = traffic_duration_sec - normal_duration_sec
+                                step.traffic_delay_seconds = round(step_delay, 1)
+                                step.duration_seconds = round(traffic_duration_sec, 1)
+                                leg_delay += step_delay
+                                total_traffic_delay += step_delay
+                                traffic_applied = True
+                except Exception as exc:
+                    logger.debug("Could not fuse traffic for step: %s", exc)
+
+            leg.duration_seconds = round(leg.duration_seconds + leg_delay, 1)
+
+        return (
+            legs,
+            round(total_traffic_delay, 1),
+            traffic_applied,
+            now if traffic_applied else None,
+        )
+
+    async def calculate_traffic_routing(
+        self,
+        request: TrafficRoutingRequest,
+    ) -> TrafficRoutingResponse:
+        """Dedicated traffic-aware route computation matching the Live Traffic requirements."""
+        dir_request = RouteDirectionsRequest(
+            origin=request.origin,
+            destination=request.destination,
+            costing=request.mode if request.mode != "car" else "auto",
+            traffic=request.traffic,
+            alternatives=False,
+        )
+        directions = await self.calculate_directions(dir_request)
+
+        congestion_levels = []
+        all_steps = []
+        for leg in directions.legs:
+            for step in leg.steps:
+                all_steps.append(step)
+                if step.congestion_level:
+                    congestion_levels.append(step.congestion_level)
+
+        dominant_congestion = "free"
+        priority = ["jam", "severe", "heavy", "moderate", "free"]
+        for p in priority:
+            if p in congestion_levels:
+                dominant_congestion = p
+                break
+
+        return TrafficRoutingResponse(
+            distance_km=round(directions.total_distance_meters / 1000.0, 2),
+            duration_seconds=round(directions.total_duration_seconds, 1),
+            traffic_used=directions.traffic_used,
+            traffic_timestamp=directions.traffic_timestamp,
+            congestion_level=dominant_congestion,
+            steps=all_steps,
+            overview_polyline=directions.overview_polyline,
+            geojson=directions.geojson,
         )
 
     async def find_nearest_road(

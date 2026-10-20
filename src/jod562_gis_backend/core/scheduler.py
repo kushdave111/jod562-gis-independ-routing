@@ -48,10 +48,28 @@ async def _log_cleanup_job_wrapper() -> None:
         logger.error("Unhandled error in scheduled log cleanup job: %s", e)
 
 
+async def _traffic_rollup_job_wrapper(
+    redis: Redis, session_factory: Callable[[], AsyncSession]
+) -> None:
+    try:
+        from jod562_gis_backend.services.traffic import TrafficService
+
+        async with session_factory() as session:
+            service = TrafficService(db=session, redis=redis)
+            archived = await service.run_historical_aggregation_job()
+            if archived:
+                logger.info(
+                    "Traffic history periodic rollup: archived %d active records",
+                    archived,
+                )
+    except Exception as e:  # noqa: BLE001
+        logger.error("Unhandled error in traffic history rollup job: %s", e)
+
+
 def start_scheduler(
     redis: Redis, session_factory: Callable[[], AsyncSession]
 ) -> AsyncIOScheduler:
-    """Initialize and start background APScheduler for batch flush, nightly reconciliation, and log retention."""
+    """Initialize and start background APScheduler for batch flush, nightly reconciliation, log retention, and traffic rollup."""
     global _scheduler
     if _scheduler is not None and _scheduler.running:
         return _scheduler
@@ -71,6 +89,13 @@ def start_scheduler(
         id="nightly_reconciliation",
         replace_existing=True,
     )
+    scheduler.add_job(
+        _traffic_rollup_job_wrapper,
+        IntervalTrigger(minutes=settings.TRAFFIC_HISTORY_ROLLUP_INTERVAL_MINUTES),
+        args=[redis, session_factory],
+        id="traffic_history_rollup",
+        replace_existing=True,
+    )
     if settings.FILE_LOGGING_ENABLED:
         scheduler.add_job(
             _log_cleanup_job_wrapper,
@@ -82,8 +107,9 @@ def start_scheduler(
     scheduler.start()
     _scheduler = scheduler
     logger.info(
-        "Started background scheduler: batch flush + reconciliation (%s) + log retention cleanup",
+        "Started background scheduler: batch flush + reconciliation (%s) + log retention cleanup + traffic rollup (%dm)",
         settings.USAGE_RECONCILIATION_CRON,
+        settings.TRAFFIC_HISTORY_ROLLUP_INTERVAL_MINUTES,
     )
     return _scheduler
 

@@ -1,0 +1,642 @@
+Live Traffic API — Technical Requirements & Developer Understanding
+1. Purpose
+The purpose of the Live Traffic API is to provide current and historical traffic conditions for road segments and make those conditions available to the navigation/routing system.
+The Traffic API should ultimately support:
+Receiving GPS observations from navigation users and fleet vehicles.
+Matching GPS observations to the internal road network.
+Calculating actual/current road speed.
+Detecting congestion.
+Maintaining historical traffic patterns.
+Providing traffic information to the navigation application.
+Providing traffic-aware ETA and routing inputs to the routing engine.
+Supporting future traffic prediction.
+The system should be designed so that EasyCater can gradually build its own proprietary traffic dataset instead of depending completely on an external traffic provider.
+
+2. High-Level Architecture
+The proposed architecture is:
+                 NAVIGATION APP                       |                       | GPS / Speed / Heading                       v              Traffic Ingestion API                       |                       v             Traffic Processing Layer                       |          +------------+-------------+          |                          |          v                          v    Map Matching                 Validation          |                          |          +------------+-------------+                       |                       v              Traffic Aggregation                       |             +---------+---------+             |                   |             v                   v       Redis / Cache        PostgreSQL/PostGIS             |                   |             +---------+---------+                       |                       v                Live Traffic API                       |             +---------+---------+             |                   |             v                   v        Navigation App       Routing API                                  |                                  v                              Valhalla                                  |                                  v                           Traffic-aware ETA
+
+3. Important Concept
+The Traffic API itself does not generate traffic information.
+It receives observations such as:
+LatitudeLongitudeSpeedHeadingTimestamp
+and converts them into:
+Road IDCurrent SpeedHistorical SpeedSpeed RatioCongestion LevelConfidence
+For example:
+GPS observationLatitude: 22.3072Longitude: 73.1812Speed: 18 km/hHeading: 92°              ↓Map matchingroad_id = RD_102938              ↓Traffic calculationFree-flow speed = 50 km/hCurrent speed = 18 km/hSpeed ratio = 0.36Congestion = SevereConfidence = 0.84
+
+4. Traffic Data Sources
+The system should support multiple traffic data sources.
+4.1 Navigation users
+Users running the EasyCater navigation application can provide anonymous GPS observations.
+Example:
+{  "timestamp": "2026-09-11T12:03:15+05:30",  "latitude": 22.3072,  "longitude": 73.1812,  "speed_kmh": 18,  "heading": 92}
+
+4.2 EasyCater fleet
+Delivery vehicles can act as traffic probes.
+Fleet GPS data can provide:
+location
+speed
+heading
+timestamp
+This can become one of the most important initial sources of proprietary traffic data.
+
+4.3 External traffic providers
+The architecture should allow future integration with external traffic providers.
+Examples could include:
+TomTom
+HERE
+Mapbox
+Government/municipal traffic feeds
+Other licensed traffic providers
+External data should be treated as another traffic source rather than tightly coupling the entire architecture to one provider.
+
+4.4 Government / ITS / sensor data
+Future sources may include:
+CCTV-derived traffic counts
+ANPR-derived aggregated counts
+loop detectors
+traffic sensors
+intelligent traffic management systems
+municipal traffic feeds
+Only legally available and appropriately aggregated data should be used.
+
+5. GPS Traffic Observation API
+The first API should be an ingestion endpoint.
+Endpoint
+POST /v1/traffic/observations
+Purpose:
+Receive GPS observations from the mobile application or fleet system.
+
+5.1 Request
+Example:
+{  "device_id": "anonymous_device_123",  "timestamp": "2026-09-11T12:03:15+05:30",  "latitude": 22.3072,  "longitude": 73.1812,  "speed_kmh": 18,  "heading": 92,  "accuracy_m": 8,  "source": "navigation"}
+Fields
+Field
+Required
+Description
+device_id
+Yes
+Anonymous device/session identifier
+timestamp
+Yes
+Time GPS observation was recorded
+latitude
+Yes
+GPS latitude
+longitude
+Yes
+GPS longitude
+speed_kmh
+Yes
+Device-reported speed
+heading
+Recommended
+Direction of travel
+accuracy_m
+Recommended
+GPS accuracy
+source
+Yes
+navigation / fleet / external / sensor
+
+6. Batch GPS Submission
+The mobile application should preferably send observations in batches instead of making one HTTP request for every GPS point.
+Endpoint
+POST /v1/traffic/observations/batch
+Example:
+{  "source": "navigation",  "observations": [    {      "device_id": "anonymous_123",      "timestamp": "2026-09-11T12:03:10+05:30",      "latitude": 22.3072,      "longitude": 73.1812,      "speed_kmh": 18,      "heading": 92,      "accuracy_m": 8    },    {      "device_id": "anonymous_123",      "timestamp": "2026-09-11T12:03:15+05:30",      "latitude": 22.3074,      "longitude": 73.1818,      "speed_kmh": 20,      "heading": 93,      "accuracy_m": 7    }  ]}
+This reduces API overhead and mobile network usage.
+
+7. GPS Validation
+Before processing a GPS observation, validate:
+Location
+latitude between -90 and +90longitude between -180 and +180
+Speed
+Reject clearly invalid values.
+Example:
+speed < 0speed > configured maximum
+should be flagged/rejected depending on context.
+GPS accuracy
+Very inaccurate GPS points should receive lower confidence.
+For example:
+accuracy = 5 m     → high confidenceaccuracy = 25 m    → medium confidenceaccuracy = 100 m   → low confidence
+Exact thresholds should be configurable.
+Timestamp
+Reject or flag:
+future timestamps
+excessively old observations
+duplicate observations
+
+8. Map Matching
+After validation, every usable GPS observation should be associated with an internal road segment.
+Example:
+GPS22.3072, 73.1812        ↓Map Matching        ↓road_id = RD_102938
+The map-matching system should use:
+GPS coordinates
+Heading
+Speed
+Previous GPS point
+Road geometry
+One-way restrictions
+Road connectivity
+Nearest-road matching alone should not be used for production-quality traffic calculations.
+
+9. Road Network Dependency
+The Traffic API must use the same authoritative road network used by the routing engine.
+Example existing road table:
+road_networks
+Important fields include:
+road_idgeometryroad_classroad_nameonewaymax_speed_kmhlanesbridgetunnelvertical_levelsurfaceaccessstatus
+The road_id used by Traffic API must correspond to the same road identifier used by the routing/routing database.
+This is critical.
+Traffic data should never be attached to an unrelated road identifier.
+
+10. Traffic Segment
+The basic unit of traffic should be the road segment, not the entire road name.
+Example:
+NH-48
+may contain hundreds of individual road segments.
+Traffic should therefore be stored as:
+road_id = RD10001road_id = RD10002road_id = RD10003...
+rather than:
+road_name = NH-48
+This allows congestion to be represented accurately.
+Example:
+Segment A → 50 km/hSegment B → 15 km/hSegment C → 12 km/hSegment D → 45 km/h
+
+11. Current Traffic Calculation
+Multiple observations belonging to the same road segment should be aggregated.
+Example:
+RD_102938Vehicle 1 = 17 km/hVehicle 2 = 21 km/hVehicle 3 = 14 km/hVehicle 4 = 18 km/h
+The system calculates a representative current speed.
+Initial implementation can use a weighted average.
+For example:
+Current speed ≈ 17.5 km/h
+However, the implementation should eventually support outlier filtering and weighted observations.
+
+12. Outlier Detection
+Individual GPS observations can be wrong.
+Examples:
+Vehicle A = 18 km/hVehicle B = 20 km/hVehicle C = 17 km/hVehicle D = 165 km/h
+The 165 km/h observation should not significantly affect the traffic calculation.
+The processing system should support:
+maximum speed validation
+median-based filtering
+percentile filtering
+GPS accuracy weighting
+sudden-speed-jump detection
+
+13. Free-Flow Speed
+Traffic calculations require a baseline.
+The system should maintain:
+free_flow_speed_kmh
+for each road segment.
+Possible source:
+road_networks.max_speed_kmh
+However, the posted speed limit should not automatically be treated as actual free-flow speed.
+For example:
+speed limit = 60 km/hactual free-flow speed = 48 km/h
+The system should eventually calculate free-flow speed from historical observations.
+
+14. Speed Ratio
+Calculate:
+speed_ratio = current_speed / free_flow_speed
+Example:
+Current speed = 18Free-flow speed = 5018 / 50 = 0.36
+Therefore:
+speed_ratio = 0.36
+
+15. Congestion Classification
+Initial classification can be:
+Speed Ratio
+Condition
+0.80–1.00
+Free
+0.60–0.80
+Moderate
+0.40–0.60
+Heavy
+0.20–0.40
+Severe
+< 0.20
+Jam
+These thresholds must be configurable.
+They should eventually be calibrated using actual EasyCater traffic data.
+
+16. Traffic Confidence
+Every traffic result should contain a confidence score.
+Example:
+confidence = 0.84
+Confidence should consider:
+number of observations
+GPS accuracy
+freshness
+agreement between observations
+historical consistency
+source reliability
+Example:
+1 vehicle18 km/h→ low confidence20 vehicles18–21 km/h→ high confidence
+
+17. Traffic Freshness
+Live traffic must expire.
+For example:
+traffic timestamp = 12:00current time = 12:20
+The 20-minute-old traffic observation should not automatically be treated as live.
+The API should expose:
+updated_atage_seconds
+and mark stale traffic appropriately.
+The exact expiration period should be configurable.
+
+18. Live Traffic Database
+Create a separate table instead of modifying the static road table.
+Suggested table:
+traffic_live
+Recommended fields:
+idroad_idtimestamplive_speed_kmhfree_speed_kmhspeed_ratiocongestion_levelsample_countconfidencesourceupdated_atgeometry
+geometry may be omitted if the road geometry is always retrieved from road_networks.
+Prefer avoiding unnecessary duplication of road geometry.
+
+19. Historical Traffic Database
+Create a separate table:
+traffic_history
+Suggested fields:
+idroad_iddateday_of_weektime_bucketaverage_speed_kmhfree_speed_kmhspeed_ratiosample_countconfidence
+Example:
+road_id       RD_102938day_of_week   Mondaytime_bucket   09:00-09:15average_speed 22.4sample_count  186
+
+20. Historical Traffic Model
+Historical traffic should eventually represent:
+Road+Day of week+Time+Traffic speed
+Example:
+RD_102938Monday08:00–08:15 → 21 km/h08:15–08:30 → 19 km/h08:30–08:45 → 17 km/h08:45–09:00 → 18 km/hTuesday08:00–08:15 → 23 km/h...
+This allows the system to estimate traffic even when there are not enough live observations.
+
+21. Time Bucket
+Do not store every historical GPS point as the final historical traffic dataset.
+Aggregate into configurable time buckets.
+Recommended initial bucket:
+15 minutes
+Example:
+09:00–09:1509:15–09:3009:30–09:45
+The architecture should allow 5-minute, 10-minute, 15-minute or 30-minute buckets later.
+
+22. Historical Speed + Live Speed
+When sufficient live data is available:
+Live traffic
+should have greater weight.
+When live observations are insufficient:
+Historical traffic
+should provide the baseline.
+Conceptually:
+Estimated Traffic Speed=Live observations+Historical pattern
+The weighting should depend on:
+sample_countfreshnessconfidencehistorical reliability
+
+23. Live Traffic API
+The navigation application needs a read API.
+Endpoint
+GET /v1/traffic/road/{road_id}
+Example:
+GET /v1/traffic/road/RD_102938
+Response:
+{  "road_id": "RD_102938",  "timestamp": "2026-09-11T12:03:30+05:30",  "live_speed_kmh": 17.5,  "free_speed_kmh": 50,  "speed_ratio": 0.35,  "congestion_level": "severe",  "sample_count": 4,  "confidence": 0.82,  "age_seconds": 15}
+
+24. Traffic by Bounding Box
+For displaying traffic on the map, the application may request traffic for all road segments inside the visible map area.
+Endpoint
+GET /v1/traffic?bbox={minLon},{minLat},{maxLon},{maxLat}
+Example:
+GET /v1/traffic?bbox=73.10,22.25,73.25,22.35
+Response:
+{  "timestamp": "2026-09-11T12:03:30+05:30",  "roads": [    {      "road_id": "RD_10001",      "live_speed_kmh": 15,      "free_speed_kmh": 45,      "speed_ratio": 0.33,      "congestion_level": "severe",      "confidence": 0.91    },    {      "road_id": "RD_10002",      "live_speed_kmh": 39,      "free_speed_kmh": 45,      "speed_ratio": 0.87,      "congestion_level": "free",      "confidence": 0.76    }  ]}
+The API should support pagination or limits where necessary.
+
+25. Traffic Geometry
+For rendering traffic on the map, the application needs the road geometry.
+There are two possible approaches.
+Option A — Return geometry
+Traffic API returns:
+road_idtraffic informationgeometry
+Option B — Use existing vector tiles
+The application already receives road geometry from the GIS/vector-tile service.
+In that case:
+Road geometry → existing vector tileTraffic status → Traffic API
+This is preferable if the existing map architecture already provides the geometry.
+Avoid sending duplicate geometry unnecessarily.
+
+26. Traffic-Aware Routing
+Traffic API should not be treated as a separate visual-only feature.
+Its main purpose is to improve routing.
+Current routing:
+Road network      ↓Valhalla      ↓Route      ↓ETA
+Traffic-aware routing:
+Road network      +Current traffic      +Historical traffic      ↓Valhalla      ↓Traffic-aware route      ↓Traffic-aware ETA
+
+27. Example of Traffic-Aware Route Selection
+Suppose two routes are available.
+Route A
+Distance = 10 kmNormal travel time = 12 minCurrent traffic = severeTraffic ETA = 25 min
+Route B
+Distance = 12 kmNormal travel time = 15 minCurrent traffic = moderateTraffic ETA = 17 min
+The routing engine should select:
+Route B
+because the actual travel time is lower.
+This is why simply displaying red traffic lines on the map is not enough.
+Traffic must influence routing cost/ETA.
+
+28. Valhalla Integration
+The developer should determine the exact supported method for injecting dynamic traffic into the deployed Valhalla version.
+The architecture should support:
+Traffic API      ↓Traffic-adjusted road speeds/costs      ↓Valhalla      ↓Route + ETA
+The implementation should not assume that Valhalla’s static max_speed_kmh field can simply be overwritten at request time.
+The developer should verify the deployed Valhalla version and select the appropriate dynamic-traffic/custom-cost mechanism.
+
+29. Routing API
+The existing routing endpoint can remain separate.
+Example:
+POST /v1/routing
+Request:
+{  "origin": {    "lat": 22.3072,    "lon": 73.1812  },  "destination": {    "lat": 22.3250,    "lon": 73.1900  },  "mode": "car",  "traffic": true}
+Response should contain:
+{  "distance_km": 8.4,  "duration_seconds": 1020,  "traffic_used": true,  "traffic_timestamp": "2026-09-11T12:03:30+05:30"}
+Exact response structure should follow the existing routing API contract.
+
+30. ETA Calculation
+The final ETA should use traffic-adjusted speeds.
+For each route segment:
+segment distance+traffic-adjusted speed
+Then:
+segment travel time=segment distance / traffic speed
+Total route ETA:
+sum of segment travel times+appropriate fixed/intersection delays
+Traffic signals and speed breakers can continue to be incorporated separately where supported.
+
+31. Traffic Update Frequency
+Recommended initial architecture:
+Mobile GPS collection:5–10 secondsTraffic processing:5–15 secondsLive traffic aggregation:15–60 secondsMap traffic refresh:30–60 seconds
+Exact intervals should be determined based on:
+user count
+API traffic
+infrastructure capacity
+battery consumption
+network consumption
+The mobile application should not necessarily transmit every GPS point to the backend.
+
+32. Redis / Cache
+Redis can be used for the current traffic state.
+Example key:
+traffic:road:RD_102938
+Value:
+{  "speed": 17.5,  "speed_ratio": 0.35,  "congestion": "severe",  "confidence": 0.82,  "updated_at": "2026-09-11T12:03:30+05:30"}
+Benefits:
+fast read
+low database load
+easy expiry
+suitable for frequently changing traffic
+PostgreSQL/PostGIS should remain the persistent source for historical traffic.
+
+33. Recommended Processing Flow
+1. Mobile/fleet sends GPS              ↓2. Traffic API receives observation              ↓3. Validate GPS/speed/timestamp              ↓4. Put observation into queue/cache              ↓5. Map-match GPS              ↓6. Determine road_id              ↓7. Group observations by road_id              ↓8. Remove outliers              ↓9. Calculate representative speed              ↓10. Calculate speed ratio              ↓11. Determine congestion              ↓12. Calculate confidence              ↓13. Update traffic_live              ↓14. Store historical aggregation              ↓15. Expose through Traffic API              ↓16. Provide traffic information to routing              ↓17. Valhalla calculates traffic-aware ETA
+
+34. API Authentication
+Traffic ingestion APIs should not be publicly writable.
+Recommended:
+Mobile App     ↓Authenticated API
+Possible mechanisms:
+JWT
+service tokens
+application API keys
+existing EasyCater authentication system
+The developer should use the existing EasyCater authentication architecture where possible.
+Traffic read APIs may have different authentication requirements depending on whether they are internal or customer-facing.
+
+35. Privacy
+Traffic collection must be designed around aggregation.
+The traffic database should not require storing:
+customer namephone numberemaildelivery address
+for traffic calculations.
+The system should use an anonymous device/session identifier where required.
+The historical traffic dataset should ultimately contain:
+road_idtimespeedsample countconfidence
+rather than individual user identities.
+
+36. API Performance Requirements
+Traffic APIs will potentially receive very high request volumes.
+The system should therefore support:
+batch ingestion
+asynchronous processing
+Redis caching
+database indexing
+connection pooling
+rate limiting
+horizontal scaling
+monitoring
+logging
+Do not perform expensive map matching and database operations synchronously for every incoming GPS point if traffic volume becomes high.
+
+37. Database Indexing
+At minimum, indexes should be considered on:
+traffic_live.road_idtraffic_live.timestamptraffic_history.road_idtraffic_history.day_of_weektraffic_history.time_bucket
+For spatial operations, use appropriate PostGIS spatial indexes on the authoritative road network.
+
+38. Data Retention
+The system should distinguish between:
+Raw observations
+Shorter retention period.
+Example:
+7–30 days
+depending on requirements.
+Aggregated historical traffic
+Long-term retention.
+Example:
+months / years
+because this data becomes valuable for traffic prediction.
+Retention periods should be configurable rather than hard-coded.
+
+39. Monitoring
+Developer should expose monitoring metrics such as:
+GPS observations received/minuteGPS observations rejected/minuteMap matching success %Average map matching timeTraffic segments updatedTraffic segments staleAverage traffic confidenceAPI latencyRedis latencyDatabase latencyRouting requests using traffic
+Important metric:
+Map matching success rate
+If 95% of GPS points cannot be matched to roads, the traffic system cannot be trusted.
+
+40. Error Handling
+Example:
+400 Bad Request
+for invalid coordinates.
+401 Unauthorized
+for missing/invalid authentication.
+429 Too Many Requests
+for rate limiting.
+500 Internal Server Error
+for unexpected backend failure.
+API errors should have a consistent format:
+{  "success": false,  "error": {    "code": "INVALID_GPS",    "message": "Invalid latitude or longitude"  }}
+
+41. Initial MVP
+The first development version should NOT attempt to build a complete Google/Waze-style traffic system.
+The MVP should contain:
+A. Traffic ingestion
+POST /v1/traffic/observationsPOST /v1/traffic/observations/batch
+B. GPS validation
+coordinatesspeedtimestampaccuracy
+C. Map matching
+GPS → road_id
+D. Current speed calculation
+road_id → current speed
+E. Congestion
+speed ratio → congestion level
+F. Confidence
+traffic result → confidence
+G. Live API
+GET /v1/traffic/road/{road_id}GET /v1/traffic?bbox=...
+H. Historical database
+road_iddaytime bucketaverage speedsample count
+I. Routing integration
+Traffic should be available as an input to the routing system.
+
+42. Phase 2
+After MVP:
+Historical traffic profiles+Fleet GPS+Navigation GPS+External traffic source
+Create a traffic-fusion engine.
+Example:
+Current observations:20 km/hHistorical:22 km/hExternal provider:19 km/hFinal estimated speed:~20 km/h
+The exact weighting should be configurable.
+
+43. Phase 3 — Traffic Prediction
+Once sufficient historical data has been collected:
+Current traffic+Historical traffic+Day of week+Time of day+Road class+Weather/events where available
+can be used to predict:
+5-minute future speed15-minute future speed30-minute future speed
+This can eventually improve ETA before congestion actually reaches a road segment.
+
+44. Example End-to-End Scenario
+A user is navigating from Point A to Point B.
+The mobile application sends:
+GPS:22.3072, 73.1812Speed:18 km/hHeading:92°
+Traffic API receives the observation.
+Map matching identifies:
+RD_102938
+There are currently 20 valid observations:
+17181920162118...
+System calculates:
+Current speed = 18.4 km/hFree-flow speed = 50 km/hSpeed ratio = 0.368Congestion = SevereConfidence = 0.91
+Traffic database is updated:
+RD_10293818.4 km/hSevere0.91 confidence
+Navigation requests a route.
+Routing engine sees:
+Road RD_102938Traffic speed = 18.4 km/h
+and calculates the route using the traffic-adjusted travel time.
+The user receives:
+Distance: 8.4 kmETA: 18 minTraffic-aware: Yes
+
+45. Important Development Principles
+1. Keep static GIS data and dynamic traffic data separate.
+Road network = static/slow changingTraffic = dynamic/high frequency
+2. Use road_id as the primary relationship.
+GPS → road_id → traffic → routing
+3. Do not depend entirely on current traffic.
+Use:
+Live + Historical
+4. Do not trust individual GPS points.
+Aggregate multiple observations.
+5. Track confidence.
+Traffic without confidence is difficult to interpret.
+6. Traffic must affect routing.
+Traffic visualization alone does not provide traffic-aware navigation.
+7. Design for multiple traffic sources.
+Do not hard-code the system around only fleet GPS.
+8. Design for scale from the beginning.
+The system may eventually process GPS observations from a large number of navigation users and fleet vehicles.
+
+46. Developer Deliverables
+The developer should provide the following:
+API
+Traffic ingestion API
+Batch ingestion API
+Live traffic API
+Road-level traffic API
+Bounding-box traffic API
+Processing
+GPS validation
+Map matching
+Outlier filtering
+Speed aggregation
+Congestion classification
+Confidence calculation
+Database
+traffic_live
+traffic_history
+appropriate indexes
+retention strategy
+Infrastructure
+Redis/cache
+asynchronous processing
+queue/worker architecture where required
+Routing
+integration with existing routing API
+traffic-aware Valhalla implementation
+traffic-aware ETA
+Documentation
+Swagger/OpenAPI
+request/response examples
+authentication
+error codes
+rate limits
+configuration parameters
+Monitoring
+ingestion volume
+processing latency
+map-match success rate
+traffic freshness
+API latency
+routing traffic usage
+
+47. Key Acceptance Criteria
+The implementation should be considered successful when:
+A valid GPS observation can be submitted successfully.
+GPS observations can be batch submitted.
+GPS observations can be matched to the correct road segment.
+Invalid/outlier GPS observations are filtered.
+Multiple observations are aggregated into road-level traffic.
+Current speed is calculated.
+Congestion level is calculated.
+Confidence is calculated.
+Traffic results expire when stale.
+Historical traffic is stored by road/time bucket.
+Live traffic can be queried through an API.
+Traffic can be retrieved for a map bounding box.
+Traffic data can be consumed by the routing system.
+Valhalla can use the traffic information for route/ETA calculation.
+The system can later accept additional traffic sources without major architectural changes.
+API and processing performance can scale as the number of navigation users increases.
+
+48. Target API Summary
+Method
+Endpoint
+Purpose
+POST
+/v1/traffic/observations
+Submit one GPS observation
+POST
+/v1/traffic/observations/batch
+Submit multiple GPS observations
+GET
+/v1/traffic/road/{road_id}
+Get traffic for one road segment
+GET
+/v1/traffic?bbox=...
+Get traffic within map viewport
+GET
+/v1/traffic/history/{road_id}
+Get historical traffic
+POST
+/v1/routing
+Existing routing API with traffic option
+The exact endpoint names can be adjusted to match the existing GIS API naming convention.
+
+49. Recommended Overall Architecture
+The final target architecture should be:
+                         ┌──────────────────────┐                         │   Navigation Users   │                         └──────────┬───────────┘                                    │                         GPS / Speed / Heading                                    │                         ┌──────────▼───────────┐                         │ Traffic Ingestion API│                         └──────────┬───────────┘                                    │                         ┌──────────▼───────────┐                         │ Validation / Queue   │                         └──────────┬───────────┘                                    │             ┌──────────────────────▼──────────────────────┐             │              Traffic Processor              │             │                                              │             │ GPS → Map Matching → Outlier Filter         │             │      → Speed Aggregation → Confidence       │             └──────────────────────┬──────────────────────┘                                    │                    ┌───────────────┴────────────────┐                    │                                │             ┌──────▼──────┐                  ┌──────▼──────┐             │    Redis    │                  │  PostGIS    │             │ Live Traffic│                  │  Historical  │             └──────┬──────┘                  └──────┬──────┘                    │                                │                    └───────────────┬────────────────┘                                    │                         ┌──────────▼──────────┐                         │    Traffic API      │                         └──────────┬──────────┘                                    │                  ┌─────────────────┴─────────────────┐                  │                                   │          ┌───────▼────────┐                 ┌────────▼────────┐          │ Navigation Map │                 │ Routing Service │          └────────────────┘                 └────────┬────────┘                                                     │                                                ┌────▼─────┐                                                │ Valhalla  │                                                └────┬─────┘                                                     │                                             Traffic-aware ETA
+The primary objective is to establish the data pipeline first: GPS → road_id → current speed → traffic status → historical traffic. Once this is stable, traffic-aware Valhalla routing should be integrated.

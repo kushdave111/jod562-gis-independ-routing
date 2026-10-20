@@ -22,6 +22,7 @@ from jod562_gis_backend.schemas.routing import (
     IsochroneRequest,
     RouteDirectionsRequest,
     TraceMatchRequest,
+    TrafficRoutingRequest,
 )
 from jod562_gis_backend.services.fleet.optimizer import RouteOptimizerService
 from jod562_gis_backend.services.routing import RoutingServiceDep
@@ -33,6 +34,19 @@ router = APIRouter()
 
 def _serialize(data: Any) -> Any:
     return data.model_dump() if hasattr(data, "model_dump") else data
+
+
+@router.post("", summary="Traffic-aware routing calculation")
+async def calculate_traffic_routing(
+    request: Request,
+    body: TrafficRoutingRequest,
+    service: RoutingServiceDep,
+    principal: CurrentPrincipal,
+) -> dict:
+    """Calculate traffic-aware route with congestion metrics and traffic-adjusted ETA."""
+    response = await service.calculate_traffic_routing(body)
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(_serialize(response), request_id=request_id).model_dump()
 
 
 @router.post("/directions", summary="Calculate route directions")

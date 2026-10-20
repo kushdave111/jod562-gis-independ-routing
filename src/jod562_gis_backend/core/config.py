@@ -123,6 +123,14 @@ class Settings(BaseSettings):
     VROOM_URL: str | None = None
     VROOM_TIMEOUT_SECONDS: float = 30.0
 
+    # Live Traffic Engine Configurations
+    TRAFFIC_CACHE_TTL_SECONDS: int = 90
+    TRAFFIC_STALE_THRESHOLD_SECONDS: int = 300
+    TRAFFIC_MAX_PLAUSIBLE_SPEED_KMH: float = 200.0
+    TRAFFIC_SEARCH_RADIUS_METERS: float = 50.0
+    TRAFFIC_MIN_OBSERVATIONS_FOR_IQR: int = 4
+    TRAFFIC_HISTORY_ROLLUP_INTERVAL_MINUTES: int = 15
+
     # Usage Tracking & Billing Sync
     APP_TEAM_USAGE_ENDPOINT: str | None = None
     APP_TEAM_HMAC_SECRET: str = ""

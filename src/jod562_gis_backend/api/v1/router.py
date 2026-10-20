@@ -10,6 +10,7 @@ from jod562_gis_backend.api.v1.endpoints import (
     routing,
     static_map,
     timezone,
+    traffic,
 )
 
 api_v1_router = APIRouter()
@@ -54,6 +55,18 @@ api_v1_router.include_router(
     routing.router,
     prefix="/route",
     tags=["Transportation & Route Engine"],
+)
+
+api_v1_router.include_router(
+    routing.router,
+    prefix="/routing",
+    tags=["Transportation & Route Engine"],
+)
+
+api_v1_router.include_router(
+    traffic.router,
+    prefix="/traffic",
+    tags=["Live Traffic Engine"],
 )
 
 api_v1_router.include_router(

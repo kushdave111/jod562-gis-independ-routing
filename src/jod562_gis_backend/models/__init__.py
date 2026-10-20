@@ -28,6 +28,7 @@ from jod562_gis_backend.models.places import (
     PoiBuilding,
     PointOfInterest,
 )
+from jod562_gis_backend.models.traffic import TrafficHistory, TrafficLive
 from jod562_gis_backend.models.transportation import (
     BusStopDownbound,
     BusStopUpbound,
@@ -58,6 +59,8 @@ __all__ = [
     "StateBoundary",
     "SubDistrict",
     "Task",
+    "TrafficHistory",
+    "TrafficLive",
     "TransportArea",
     "Trip",
     "TripBreadcrumb",
