@@ -57,8 +57,14 @@ from jod562_gis_backend.schemas.fleet import (
     TripWaypointUpdateRequest,
     VehicleAssignTasksRequest,
     VehicleBatchCreate,
+    VehicleBrandCreate,
+    VehicleBrandResponse,
+    VehicleBrandUpdate,
     VehicleCreate,
     VehicleLocationUpdateRequest,
+    VehicleModelCreate,
+    VehicleModelResponse,
+    VehicleModelUpdate,
     VehicleResponse,
     VehicleSearchRequest,
     VehicleTelemetryBatch,
@@ -80,6 +86,8 @@ from jod562_gis_backend.services.fleet import (
     create_tasks_batch,
     create_trip_manual,
     create_vehicle,
+    create_vehicle_brand,
+    create_vehicle_model,
     create_vehicles_batch,
     create_webhook,
     delete_delivery_vehicle,
@@ -107,7 +115,9 @@ from jod562_gis_backend.services.fleet import (
     get_trip_breadcrumbs,
     get_trip_replay,
     get_vehicle,
+    get_vehicle_brand,
     get_vehicle_history,
+    get_vehicle_model,
     get_webhook,
     ingest_telemetry_batch,
     ingest_vehicle_telemetry,
@@ -117,6 +127,8 @@ from jod562_gis_backend.services.fleet import (
     list_geofences,
     list_tasks,
     list_trips,
+    list_vehicle_brands,
+    list_vehicle_models,
     list_vehicles,
     list_webhooks,
     mark_task_arrived,
@@ -130,6 +142,7 @@ from jod562_gis_backend.services.fleet import (
     replace_vehicle,
     replace_webhook,
     search_nearby_vehicles,
+    seed_default_vehicle_catalog,
     suggest_vehicles_for_task,
     transition_task_status,
     trigger_sos_alert,
@@ -141,7 +154,9 @@ from jod562_gis_backend.services.fleet import (
     update_trip,
     update_trip_waypoint,
     update_vehicle,
+    update_vehicle_brand,
     update_vehicle_location,
+    update_vehicle_model,
     update_webhook,
 )
 
@@ -348,6 +363,215 @@ async def api_pair_driver_vehicle(
     return success_response(
         DriverResponse.model_validate(driver).model_dump(), request_id=request_id
     ).model_dump()
+
+
+# ==========================================
+# 1.5. Vehicle Brand & Model Catalog
+# ==========================================
+@router.post("/brands", status_code=status.HTTP_201_CREATED)
+async def api_create_vehicle_brand(
+    request: Request,
+    data: VehicleBrandCreate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Register a new vehicle OEM brand in the catalog."""
+    brand = await create_vehicle_brand(
+        session=session,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        VehicleBrandResponse.model_validate(brand).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.get("/brands")
+async def api_list_vehicle_brands(
+    request: Request,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+    country_code: Annotated[
+        str | None, Query(description="Filter by 2-letter ISO country code (e.g. IN)")
+    ] = None,
+    is_active: Annotated[
+        bool | None, Query(description="Filter by active status")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    """List vehicle OEM brands in catalog."""
+    brands = await list_vehicle_brands(
+        session=session,
+        country_code=country_code,
+        is_active=is_active,
+        limit=limit,
+        offset=offset,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        [VehicleBrandResponse.model_validate(b).model_dump() for b in brands],
+        request_id=request_id,
+        pagination=PaginationMeta(
+            total=len(brands),
+            limit=limit,
+            offset=offset,
+            has_more=len(brands) == limit,
+        ),
+    ).model_dump()
+
+
+@router.get("/brands/{brand_id}")
+async def api_get_vehicle_brand(
+    request: Request,
+    brand_id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Get vehicle OEM brand by ID."""
+    brand = await get_vehicle_brand(session, brand_id)
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        VehicleBrandResponse.model_validate(brand).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.patch("/brands/{brand_id}")
+async def api_update_vehicle_brand(
+    request: Request,
+    brand_id: uuid.UUID,
+    data: VehicleBrandUpdate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Update vehicle OEM brand details."""
+    brand = await update_vehicle_brand(
+        session=session,
+        brand_id=brand_id,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        VehicleBrandResponse.model_validate(brand).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.post("/models", status_code=status.HTTP_201_CREATED)
+async def api_create_vehicle_model(
+    request: Request,
+    data: VehicleModelCreate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Register a new vehicle model under a brand."""
+    model = await create_vehicle_model(
+        session=session,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        VehicleModelResponse.model_validate(model).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.get("/models")
+async def api_list_vehicle_models(
+    request: Request,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+    brand_id: Annotated[
+        uuid.UUID | None, Query(description="Filter by brand UUID")
+    ] = None,
+    category: Annotated[
+        str | None,
+        Query(description="Filter by category (TWO_WHEELER, FOUR_WHEELER, LCV, etc.)"),
+    ] = None,
+    body_type: Annotated[
+        str | None, Query(description="Filter by body type (SCOOTER, MINI_TRUCK, etc.)")
+    ] = None,
+    fuel_type: Annotated[
+        str | None,
+        Query(description="Filter by fuel type (petrol, diesel, electric, etc.)"),
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    """List vehicle models in catalog."""
+    models = await list_vehicle_models(
+        session=session,
+        brand_id=brand_id,
+        category=category,
+        body_type=body_type,
+        fuel_type=fuel_type,
+        limit=limit,
+        offset=offset,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        [VehicleModelResponse.model_validate(m).model_dump() for m in models],
+        request_id=request_id,
+        pagination=PaginationMeta(
+            total=len(models),
+            limit=limit,
+            offset=offset,
+            has_more=len(models) == limit,
+        ),
+    ).model_dump()
+
+
+@router.get("/models/{model_id}")
+async def api_get_vehicle_model(
+    request: Request,
+    model_id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Get vehicle model specifications by ID."""
+    model = await get_vehicle_model(session, model_id)
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        VehicleModelResponse.model_validate(model).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.patch("/models/{model_id}")
+async def api_update_vehicle_model(
+    request: Request,
+    model_id: uuid.UUID,
+    data: VehicleModelUpdate,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Update vehicle model specifications."""
+    model = await update_vehicle_model(
+        session=session,
+        model_id=model_id,
+        data=data,
+        actor_id=principal.id,
+        actor_role=principal.caller_type,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        VehicleModelResponse.model_validate(model).model_dump(), request_id=request_id
+    ).model_dump()
+
+
+@router.post("/catalog/seed", status_code=status.HTTP_200_OK)
+async def api_seed_catalog(
+    request: Request,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Seed or update standard Indian OEM brands and commercial vehicle models."""
+    stats = await seed_default_vehicle_catalog(session)
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(stats, request_id=request_id).model_dump()
 
 
 # ==========================================

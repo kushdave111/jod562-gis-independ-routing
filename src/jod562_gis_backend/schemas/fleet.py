@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from jod562_gis_backend.schemas.common import Coordinate
 
@@ -62,14 +62,115 @@ class DriverResponse(DriverBase):
 
 
 # ==========================================
-# 2. Vehicle Schemas
+# 2. Vehicle Brand & Model Catalog Schemas
+# ==========================================
+class VehicleBrandBase(BaseModel):
+    name: str = Field(..., max_length=64, description="Brand name, e.g. Tata Motors")
+    slug: str = Field(
+        ..., max_length=64, description="Normalized slug, e.g. tata-motors"
+    )
+    country_code: str = Field(default="IN", max_length=2)
+    logo_url: str | None = Field(None, max_length=256)
+    is_active: bool = True
+
+
+class VehicleBrandCreate(VehicleBrandBase):
+    pass
+
+
+class VehicleBrandUpdate(BaseModel):
+    name: str | None = Field(None, max_length=64)
+    slug: str | None = Field(None, max_length=64)
+    country_code: str | None = Field(None, max_length=2)
+    logo_url: str | None = Field(None, max_length=256)
+    is_active: bool | None = None
+
+
+class VehicleBrandResponse(VehicleBrandBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class VehicleModelBase(BaseModel):
+    brand_id: uuid.UUID = Field(..., description="Foreign key to VehicleBrand")
+    name: str = Field(..., max_length=64, description="Model name, e.g. Ace EV")
+    slug: str = Field(
+        ..., max_length=64, description="Normalized slug, e.g. tata-ace-ev"
+    )
+    category: str = Field(
+        default="LCV",
+        max_length=32,
+        description="TWO_WHEELER, THREE_WHEELER, FOUR_WHEELER, LCV, HCV",
+    )
+    body_type: str = Field(
+        default="MINI_TRUCK",
+        max_length=32,
+        description="SCOOTER, MOTORCYCLE, AUTO_RICKSHAW, MINI_TRUCK, CARGO_VAN, etc.",
+    )
+    fuel_type: str = Field(
+        default="petrol",
+        max_length=32,
+        description="petrol, diesel, cng, electric, hybrid",
+    )
+    nominal_payload_kg: float = Field(default=500.0, ge=0.0)
+    nominal_volume_m3: float = Field(default=2.5, ge=0.0)
+    height_m: float | None = Field(None, ge=0.0)
+    width_m: float | None = Field(None, ge=0.0)
+    length_m: float | None = Field(None, ge=0.0)
+    gross_weight_tons: float | None = Field(None, ge=0.0)
+    axle_count: int = Field(default=2, ge=2, le=10)
+    battery_capacity_kwh: float | None = Field(None, ge=0.0)
+    nominal_range_km: float | None = Field(None, ge=0.0)
+
+
+class VehicleModelCreate(VehicleModelBase):
+    pass
+
+
+class VehicleModelUpdate(BaseModel):
+    name: str | None = Field(None, max_length=64)
+    slug: str | None = Field(None, max_length=64)
+    category: str | None = None
+    body_type: str | None = None
+    fuel_type: str | None = None
+    nominal_payload_kg: float | None = Field(None, ge=0.0)
+    nominal_volume_m3: float | None = Field(None, ge=0.0)
+    height_m: float | None = None
+    width_m: float | None = None
+    length_m: float | None = None
+    gross_weight_tons: float | None = None
+    axle_count: int | None = None
+    battery_capacity_kwh: float | None = None
+    nominal_range_km: float | None = None
+
+
+class VehicleModelResponse(VehicleModelBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    brand: VehicleBrandResponse | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+# ==========================================
+# 3. Vehicle Schemas
 # ==========================================
 class VehicleBase(BaseModel):
     plate_number: str = Field(
         ..., max_length=32, description="Vehicle registration plate"
     )
-    vehicle_class: str = Field(
-        ..., max_length=32, description="Classification: 2W, 4W, Cargo Van, etc."
+    vehicle_class: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Classification: 2W, 4W, Cargo Van, etc.",
+    )
+    model_id: uuid.UUID | None = Field(None, description="Foreign key to VehicleModel")
+    vin: str | None = Field(
+        None, max_length=64, description="Vehicle Identification Number"
     )
     make: str | None = Field(None, max_length=64)
     model: str | None = Field(None, max_length=64)
@@ -84,7 +185,21 @@ class VehicleBase(BaseModel):
     max_volume_m3: float | None = Field(
         None, ge=0.0, description="Cargo volume capacity in cubic meters"
     )
+    height_m: float | None = Field(
+        None, ge=0.0, description="Clearance height in meters"
+    )
+    gross_weight_tons: float | None = Field(
+        None, ge=0.0, description="Gross vehicle weight in tons"
+    )
+    status: str = Field(
+        default="available", description="available, on_trip, maintenance, inactive"
+    )
     maintenance_flags: dict[str, Any] | None = Field(default_factory=dict)
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def set_default_status(cls, v: Any) -> str:
+        return v or "available"
 
 
 class VehicleCreate(VehicleBase):
@@ -103,6 +218,8 @@ class VehicleBatchCreate(BaseModel):
 class VehicleUpdate(BaseModel):
     plate_number: str | None = Field(None, max_length=32)
     vehicle_class: str | None = Field(None, max_length=32)
+    model_id: uuid.UUID | None = None
+    vin: str | None = Field(None, max_length=64)
     make: str | None = Field(None, max_length=64)
     model: str | None = Field(None, max_length=64)
     year: int | None = Field(None, ge=1900, le=2100)
@@ -110,6 +227,9 @@ class VehicleUpdate(BaseModel):
     odometer_km: float | None = Field(None, ge=0.0)
     max_weight_kg: float | None = Field(None, ge=0.0)
     max_volume_m3: float | None = Field(None, ge=0.0)
+    height_m: float | None = None
+    gross_weight_tons: float | None = None
+    status: str | None = None
     maintenance_flags: dict[str, Any] | None = None
     is_active: bool | None = None
 
@@ -118,9 +238,16 @@ class VehicleResponse(VehicleBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    vehicle_class: str = "4W"
     is_active: bool
+    model_spec: VehicleModelResponse | None = None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("vehicle_class", mode="before")
+    @classmethod
+    def set_default_vehicle_class(cls, v: Any) -> str:
+        return v or "4W"
 
 
 # ==========================================
@@ -793,11 +920,14 @@ class FleetMetricsResponse(BaseModel):
 # 18. Delivery Vehicle Schemas (LMFS)
 # ==========================================
 class DeliveryVehicleBase(BaseModel):
-    plate_number: str = Field(
-        ..., max_length=32, description="Vehicle license plate number"
+    plate_number: str | None = Field(
+        None, max_length=32, description="Vehicle license plate number"
     )
-    vehicle_class: str = Field(
-        default="Cargo Van",
+    vehicle_id: uuid.UUID | None = Field(
+        None, description="Optional foreign key to Vehicle asset"
+    )
+    vehicle_class: str | None = Field(
+        default=None,
         max_length=32,
         description="Vehicle class: Cargo Van, Box Truck, 2W, 4W, Semi",
     )
@@ -816,6 +946,7 @@ class DeliveryVehicleCreate(DeliveryVehicleBase):
 
 class DeliveryVehicleUpdate(BaseModel):
     plate_number: str | None = Field(None, max_length=32)
+    vehicle_id: uuid.UUID | None = None
     vehicle_class: str | None = Field(None, max_length=32)
     make: str | None = Field(None, max_length=64)
     model: str | None = Field(None, max_length=64)
@@ -833,9 +964,16 @@ class DeliveryVehicleResponse(DeliveryVehicleBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    plate_number: str
+    vehicle_class: str = "Cargo Van"
     remaining_weight_kg: float | None = None
     remaining_volume_m3: float | None = None
     assigned_task_ids: list[str] = Field(default_factory=list)
     is_active: bool
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("vehicle_class", mode="before")
+    @classmethod
+    def set_default_vehicle_class(cls, v: Any) -> str:
+        return v or "Cargo Van"
