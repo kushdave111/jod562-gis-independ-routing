@@ -432,9 +432,11 @@ async def export_postgis_to_osm(
                         lat_deg = pt[1]
                         is_endpoint = c_idx == 0 or c_idx == num_coords - 1
 
-                        # 64-bit bitpacked key for fast spatial hashing
-                        lon_int = round(lon_deg * 1e6) & 0xFFFFFFFF
-                        lat_int = round(lat_deg * 1e6) & 0xFFFFFFFF
+                        # 64-bit bitpacked key for fast spatial hashing.
+                        # Use 1e-5 tolerance (~1m) instead of 1e-6 (10cm) to prevent
+                        # graph disconnections from float precision drift in DB coordinates.
+                        lon_int = round(lon_deg * 1e5) & 0xFFFFFFFF
+                        lat_int = round(lat_deg * 1e5) & 0xFFFFFFFF
                         coord_key = (lon_int << 32) | lat_int
 
                         # Vertical-level aware node deduplication:
@@ -442,7 +444,12 @@ async def export_postgis_to_osm(
                         entries = node_cache.get(coord_key)
                         matched_nid: int | None = None
                         if entries:
-                            for exist_nid, exist_lvl, exist_is_link in entries:
+                            for (
+                                exist_nid,
+                                exist_lvl,
+                                exist_is_link,
+                                exist_is_endpoint,
+                            ) in entries:
                                 # Segments connect if on the exact same vertical level
                                 if abs(v_lvl - exist_lvl) < 1e-3:
                                     matched_nid = exist_nid
@@ -451,12 +458,14 @@ async def export_postgis_to_osm(
                                 if is_link or exist_is_link:
                                     matched_nid = exist_nid
                                     break
-                                # Ramp endpoints connect to ground level
-                                if (
-                                    is_endpoint
-                                    and (abs(v_lvl) < 1e-3 or abs(exist_lvl) < 1e-3)
-                                    and (is_link or exist_is_link)
-                                ):
+                                # Elevated bridge/tunnel endpoints connect to ground level
+                                elevated_is_endpoint = (
+                                    abs(v_lvl) >= 1e-3 and is_endpoint
+                                ) or (abs(exist_lvl) >= 1e-3 and exist_is_endpoint)
+                                has_ground_level = (
+                                    abs(v_lvl) < 1e-3 or abs(exist_lvl) < 1e-3
+                                )
+                                if elevated_is_endpoint and has_ground_level:
                                     matched_nid = exist_nid
                                     break
 
@@ -467,9 +476,11 @@ async def export_postgis_to_osm(
                             node_id_counter += 1
                             total_nodes += 1
                             if entries is None:
-                                node_cache[coord_key] = [(nid, v_lvl, is_link)]
+                                node_cache[coord_key] = [
+                                    (nid, v_lvl, is_link, is_endpoint)
+                                ]
                             else:
-                                entries.append((nid, v_lvl, is_link))
+                                entries.append((nid, v_lvl, is_link, is_endpoint))
                             nodes_file.write(
                                 f'  <node id="{nid}" lat="{lat_deg:.7f}" lon="{lon_deg:.7f}" '
                                 f'version="1" timestamp="2026-01-01T00:00:00Z" />\n'
@@ -518,6 +529,20 @@ async def export_postgis_to_osm(
                         ways_file.write(
                             f'    <tag k="oneway" v="{oneway_tag_val}" />\n'
                         )
+                        # In Indian city networks, two-wheelers/motorcycles are permitted bidirectional
+                        # passage on urban tertiary, secondary links, residential, unclassified, and service roads.
+                        if highway_tag in (
+                            "tertiary",
+                            "tertiary_link",
+                            "residential",
+                            "unclassified",
+                            "service",
+                            "living_street",
+                            "secondary_link",
+                        ):
+                            ways_file.write(
+                                '    <tag k="oneway:motorcycle" v="no" />\n'
+                            )
 
                     # Roundabout / Circle detection
                     is_roundabout = False

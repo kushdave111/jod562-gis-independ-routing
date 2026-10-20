@@ -112,6 +112,8 @@ def test_valhalla_costing_options_motorcycle():
     moto_opt = options["motorcycle"]
     assert moto_opt["use_highways"] == 0.0
     assert moto_opt["use_trails"] == 0.3
+    assert moto_opt["service_penalty"] == 0
+    assert moto_opt["service_factor"] == 1.0
 
 
 @pytest.mark.asyncio
@@ -468,6 +470,156 @@ async def test_routing_service_valhalla_fallback_to_osrm_for_car():
     assert resp.total_distance_meters == 8500.0
     mock_valhalla.route.assert_awaited_once()
     mock_osrm.route.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_routing_service_valhalla_corridor_divergence_alternative_fallback():
+    """Verify that when native Valhalla returns 0 alternates, the smart micro-divergence fallback
+    generates relevant, practically usable alternatives and filters out excessive, impractical detours."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None  # Cache miss
+
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    # Primary route with 10 points (2.0 km, 205 s)
+    primary_shape = encode_polyline6(
+        [
+            [73.1681, 22.3170],
+            [73.1691, 22.3174],
+            [73.1705, 22.3185],
+            [73.1708, 22.3188],
+            [73.1737, 22.3216],
+            [73.1761, 22.3221],
+            [73.1788, 22.3227],
+            [73.1818, 22.3230],
+            [73.1847, 22.3232],
+            [73.1853, 22.3235],
+        ]
+    )
+    # Practical alternative: 2.88 km, 354 s (via University Road / Nizampura)
+    alt1_shape = encode_polyline6(
+        [
+            [73.1681, 22.3170],
+            [73.1691, 22.3174],
+            [73.1705, 22.3185],
+            [73.1708, 22.3188],
+            [73.1737, 22.3216],
+            [73.1788, 22.3227],
+            [73.1800, 22.3260],
+            [73.1830, 22.3250],
+            [73.1853, 22.3235],
+        ]
+    )
+    # Impractical detour: 6.5 km, 720 s (should be rejected by usability filter)
+    alt_bad_shape = encode_polyline6(
+        [[73.1681, 22.3170], [73.1680, 22.3100], [73.1800, 22.3100], [73.1853, 22.3235]]
+    )
+
+    call_count = 0
+
+    def mock_route_side_effect(*args, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        if not kwargs.get("exclude_polygons"):
+            # Primary call: returns 2.0 km route, 0 native alternates
+            return {
+                "trip": {
+                    "summary": {"length": 2.0, "time": 205.0},
+                    "legs": [
+                        {
+                            "shape": primary_shape,
+                            "summary": {"length": 2.0, "time": 205.0},
+                            "maneuvers": [
+                                {
+                                    "type": 1,
+                                    "instruction": "Head east on Pandya Bridge",
+                                    "street_names": ["Pandya Bridge"],
+                                    "length": 2.0,
+                                    "time": 205.0,
+                                    "lat": 22.3170,
+                                    "lon": 73.1681,
+                                }
+                            ],
+                        }
+                    ],
+                },
+                "alternates": [],
+            }
+        else:
+            # Divergence calls: first returns practical route (2.88 km), subsequent returns excessive detour (6.5 km)
+            if call_count == 2:
+                return {
+                    "trip": {
+                        "summary": {"length": 2.88, "time": 354.0},
+                        "legs": [
+                            {
+                                "shape": alt1_shape,
+                                "summary": {"length": 2.88, "time": 354.0},
+                                "maneuvers": [
+                                    {
+                                        "type": 1,
+                                        "instruction": "Turn left onto University Road",
+                                        "street_names": ["University Road"],
+                                        "length": 2.88,
+                                        "time": 354.0,
+                                        "lat": 22.3170,
+                                        "lon": 73.1681,
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    "alternates": [],
+                }
+            else:
+                return {
+                    "trip": {
+                        "summary": {"length": 6.5, "time": 720.0},
+                        "legs": [
+                            {
+                                "shape": alt_bad_shape,
+                                "summary": {"length": 6.5, "time": 720.0},
+                                "maneuvers": [
+                                    {
+                                        "type": 1,
+                                        "instruction": "Detour south via Underpass",
+                                        "street_names": ["Underpass Road"],
+                                        "length": 6.5,
+                                        "time": 720.0,
+                                        "lat": 22.3170,
+                                        "lon": 73.1681,
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                    "alternates": [],
+                }
+
+    mock_valhalla.route.side_effect = mock_route_side_effect
+    mock_osrm = AsyncMock(spec=OSRMClient)
+
+    service = RoutingService(
+        db=mock_db,
+        redis=mock_redis,
+        valhalla_client=mock_valhalla,
+        osrm_client=mock_osrm,
+    )
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lat=22.3170, lng=73.1681),
+        destination=Coordinate(lat=22.3235, lng=73.1850),
+        profile=VehicleProfileType.CAR,
+        alternatives=True,
+        max_alternatives=2,
+    )
+
+    resp = await service.calculate_directions(req)
+    assert resp.total_distance_meters == 2000.0
+    assert resp.total_duration_seconds == 205.0
+    # Exactly 1 practical alternative accepted (the 2.88 km route); the 6.5 km excessive detour is filtered out!
+    assert len(resp.alternatives) == 1
+    assert resp.alternatives[0].total_distance_meters == 2880.0
+    assert resp.alternatives[0].total_duration_seconds == 354.0
 
 
 @pytest.mark.asyncio
@@ -1642,11 +1794,8 @@ async def test_valhalla_maneuver_begin_shape_index_mapping():
     assert steps[1].maneuver.location.lng == 73.1650
 
     # Step 2 should correspond to shape_points[2]
-    assert (
-        steps[2].maneuver.location.lat == 22.3173
-        if hasattr(steps[2].maneuver.location, "lat")
-        else True
-    )
+    assert steps[2].maneuver.location.lat == 22.3164
+    assert steps[2].maneuver.location.lng == 73.1610
 
 
 def test_websocket_navigation_driver_unauthorized():
@@ -1692,3 +1841,74 @@ def test_websocket_navigation_driver_authorized_api_key():
         ws.send_text(json.dumps({"type": "ping"}))
         reply = ws.receive_text()
         assert json.loads(reply).get("type") == "pong"
+
+
+def test_calculate_bearing():
+    from jod562_gis_backend.services.routing import calculate_bearing
+
+    # Due North: (0, 0) to (0, 1) -> 0.0°
+    assert calculate_bearing([0.0, 0.0], [0.0, 1.0]) == 0.0
+    # Due East: (0, 0) to (1, 0) -> 90.0°
+    assert calculate_bearing([0.0, 0.0], [1.0, 0.0]) == 90.0
+    # Due South: (0, 1) to (0, 0) -> 180.0°
+    assert calculate_bearing([0.0, 1.0], [0.0, 0.0]) == 180.0
+    # Due West: (1, 0) to (0, 0) -> 270.0°
+    assert calculate_bearing([1.0, 0.0], [0.0, 0.0]) == 270.0
+
+
+@pytest.mark.asyncio
+async def test_valhalla_maneuver_bearings_and_uturn_mapping():
+    from jod562_gis_backend.services.routing import RoutingService
+
+    service = RoutingService(db=AsyncMock(), redis=AsyncMock())
+    # Create a 3-point leg shape: East then South (making a right turn)
+    coords = [[73.168, 22.317], [73.170, 22.317], [73.170, 22.315]]
+    encoded_shape = encode_polyline6(coords)
+    trip_data = {
+        "summary": {"length": 0.5, "time": 60.0},
+        "legs": [
+            {
+                "shape": encoded_shape,
+                "summary": {"length": 0.5, "time": 60.0},
+                "maneuvers": [
+                    {
+                        "type": 1,
+                        "instruction": "Depart East",
+                        "begin_shape_index": 0,
+                        "length": 0.2,
+                        "time": 20.0,
+                    },
+                    {
+                        "type": 12,  # U-turn right in Valhalla
+                        "instruction": "Make a right U-turn",
+                        "begin_shape_index": 1,
+                        "length": 0.3,
+                        "time": 40.0,
+                    },
+                ],
+            }
+        ],
+    }
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lng=73.168, lat=22.317),
+        destination=Coordinate(lng=73.170, lat=22.315),
+        profile=VehicleProfileType.CAR,
+    )
+    _, _, _, _, _, legs, _ = service._parse_valhalla_trip_data(
+        trip_data, [req.origin, req.destination], req
+    )
+    assert len(legs) == 1
+    steps = legs[0].steps
+    assert len(steps) == 2
+
+    # Step 0: Depart
+    assert steps[0].maneuver.type == "depart"
+    assert steps[0].maneuver.bearing_after == pytest.approx(90.0, abs=1.0)
+    assert steps[0].speed_kmh == pytest.approx(36.0, abs=0.5)
+
+    # Step 1: U-turn mapping must be type="turn" and modifier="uturn"
+    assert steps[1].maneuver.type == "turn"
+    assert steps[1].maneuver.modifier == "uturn"
+    assert steps[1].maneuver.bearing_before == pytest.approx(90.0, abs=1.0)
+    assert steps[1].maneuver.bearing_after == pytest.approx(180.0, abs=1.0)
+    assert steps[1].speed_kmh == pytest.approx(27.0, abs=0.5)

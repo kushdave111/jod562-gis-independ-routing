@@ -9,7 +9,12 @@
   let map = null;
   let interactionMode = 'view'; // 'view' | 'origin' | 'dest' | 'snap'
   let originCoord = null;
+  let originName = '';
   let destCoord = null;
+  let destName = '';
+  let intermediateStops = [];
+  let stopIdSeq = 0;
+  let activeInputTarget = 'origin'; // 'origin' | 'dest' | 'stop_N'
   let originMarker = null;
   let destMarker = null;
   let snapMarker = null;
@@ -18,6 +23,14 @@
   let selectedRouteIdx = 0;
   let selectedProfile = 'car';
   let isInspectRoadActive = false;
+
+  // --- Turn-by-Turn Live Navigation Preview State ---
+  let isNavActive = false;
+  let currentNavStepIdx = 0;
+  let navSteps = [];
+  let isSimulating = false;
+  let simulationTimer = null;
+  let navVehicleMarker = null;
 
   // --- DOM Elements ---
   const elTopBar = document.getElementById('top-bar');
@@ -32,14 +45,27 @@
   const elBtnToggleSidebar = document.getElementById('btn-toggle-sidebar');
   const elSelectStyleUrl = document.getElementById('select-style-url');
   const elBtnRefreshMap = document.getElementById('btn-refresh-map');
-  const elBtnSetOrigin = document.getElementById('btn-set-origin');
-  const elBtnSetDest = document.getElementById('btn-set-dest');
+
+  // Connected Route Card DOM Elements
+  const elRouteTrackCol = document.getElementById('route-track-col');
+  const elStopsTrackNodes = document.getElementById('stops-track-nodes');
+  const elInputOrigin = document.getElementById('input-origin');
+  const elBtnGpsOrigin = document.getElementById('btn-gps-origin');
+  const elBtnClearOrigin = document.getElementById('btn-clear-origin');
+  const elDropdownOrigin = document.getElementById('dropdown-origin');
+  const elStopsContainerFields = document.getElementById('stops-container-fields');
+  const elInputDest = document.getElementById('input-dest');
+  const elBtnClearDest = document.getElementById('btn-clear-dest');
+  const elDropdownDest = document.getElementById('dropdown-dest');
+  const elBtnSwapLocations = document.getElementById('btn-swap-locations');
+  const elBtnAddStop = document.getElementById('btn-add-stop');
+  const elActivePickIndicator = document.getElementById('active-pick-indicator');
+  const elPickTargetName = document.getElementById('pick-target-name');
   const elBtnClearRoute = document.getElementById('btn-clear-route');
-  const elDispOrigin = document.getElementById('disp-origin');
-  const elDispDest = document.getElementById('disp-dest');
   const elSelectEngine = document.getElementById('select-engine');
   const elToggleAlternatives = document.getElementById('toggle-alternatives');
   const elBtnCalcRoute = document.getElementById('btn-calc-route');
+  const elBtnStartNav = document.getElementById('btn-start-nav');
   const elRouteResultsCard = document.getElementById('route-results-card');
   const elAltRoutesSection = document.getElementById('alt-routes-section');
   const elAltRoutesContainer = document.getElementById('alt-routes-container');
@@ -64,6 +90,27 @@
   const elHudStatus = document.getElementById('hud-status');
   const elHudLatency = document.getElementById('hud-latency');
   const elToast = document.getElementById('toast');
+
+  // --- Navigation Preview DOM Elements ---
+  const elNavOverlay = document.getElementById('nav-overlay');
+  const elNavIconBox = document.getElementById('nav-icon-box');
+  const elNavStepDist = document.getElementById('nav-step-dist');
+  const elNavStepInstruction = document.getElementById('nav-step-instruction');
+  const elNavSubBanner = document.getElementById('nav-sub-banner');
+  const elNavThenIcon = document.getElementById('nav-then-icon');
+  const elNavThenText = document.getElementById('nav-then-text');
+  const elNavThenDist = document.getElementById('nav-then-dist');
+  const elNavSummaryTime = document.getElementById('nav-summary-time');
+  const elNavSummaryDist = document.getElementById('nav-summary-dist');
+  const elNavSummaryEta = document.getElementById('nav-summary-eta');
+  const elNavStepCounter = document.getElementById('nav-step-counter');
+  const elNavBtnPrev = document.getElementById('nav-btn-prev');
+  const elNavBtnPlay = document.getElementById('nav-btn-play');
+  const elNavIconPlay = document.getElementById('nav-icon-play');
+  const elNavIconPause = document.getElementById('nav-icon-pause');
+  const elNavBtnNext = document.getElementById('nav-btn-next');
+  const elNavBtnSpeak = document.getElementById('nav-btn-speak');
+  const elNavBtnExit = document.getElementById('nav-btn-exit');
 
   // --- Toast ---
   let toastTimer = null;
@@ -411,22 +458,28 @@
         const group = props.category_group || '';
 
         const badgeHtml = group
-          ? `<span style="display:inline-block;padding:2px 8px;font-size:10px;font-weight:600;text-transform:uppercase;border-radius:12px;background:rgba(56,189,248,0.15);color:#38bdf8;border:1px solid rgba(56,189,248,0.3);">${group}</span>`
+          ? `<span class="poi-popup-badge">${group}</span>`
           : '';
 
         const safeName = name.replace(/'/g, "\\'").replace(/"/g, '&quot;');
         const popupHtml = `
-          <div style="font-family:inherit;min-width:180px;padding:6px 2px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px;">
-              <span style="font-size:11px;color:#94a3b8;font-weight:500;">${type}</span>
+          <div class="poi-popup-card">
+            <div class="poi-popup-header">
+              <span class="poi-popup-type">${type}</span>
               ${badgeHtml}
             </div>
-            <div style="font-size:14px;font-weight:600;color:#f8fafc;margin-bottom:10px;line-height:1.3;">
+            <div class="poi-popup-title">
               ${name}
             </div>
-            <div style="display:flex;gap:6px;margin-top:6px;">
-              <button onclick="window.jodSetOriginFromPoi(${e.lngLat.lng}, ${e.lngLat.lat}, '${safeName}')" style="flex:1;font-size:11px;font-weight:500;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.15);background:rgba(255,255,255,0.08);color:#f8fafc;cursor:pointer;">Start Here</button>
-              <button onclick="window.jodSetDestFromPoi(${e.lngLat.lng}, ${e.lngLat.lat}, '${safeName}')" style="flex:1;font-size:11px;font-weight:500;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.15);background:rgba(255,255,255,0.08);color:#f8fafc;cursor:pointer;">End Here</button>
+            <div class="poi-popup-actions">
+              <button class="poi-popup-btn btn-start" onclick="window.jodSetOriginFromPoi(${e.lngLat.lng}, ${e.lngLat.lat}, '${safeName}')">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor"/></svg>
+                Start Here
+              </button>
+              <button class="poi-popup-btn btn-end" onclick="window.jodSetDestFromPoi(${e.lngLat.lng}, ${e.lngLat.lat}, '${safeName}')">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+                End Here
+              </button>
             </div>
           </div>
         `;
@@ -440,57 +493,125 @@
   }
 
   window.jodSetOriginFromPoi = function (lng, lat, name) {
-    placeOrigin(lng, lat);
-    showToast(`Origin: ${name}`);
+    placeOrigin(lng, lat, name);
   };
 
   window.jodSetDestFromPoi = function (lng, lat, name) {
-    placeDestination(lng, lat);
-    showToast(`Destination: ${name}`);
+    placeDestination(lng, lat, name);
   };
+
+  function escapeHtml(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // --- Focus & Target Management ---
+  function setActiveTarget(target) {
+    activeInputTarget = target;
+
+    if (elInputOrigin) elInputOrigin.classList.remove('is-active');
+    if (elInputDest) elInputDest.classList.remove('is-active');
+    intermediateStops.forEach((s) => {
+      if (s.inputEl) s.inputEl.classList.remove('is-active');
+    });
+
+    if (target === 'origin') {
+      if (elInputOrigin) elInputOrigin.classList.add('is-active');
+      if (elPickTargetName) elPickTargetName.textContent = 'Origin';
+      setInteractionMode('origin');
+    } else if (target === 'dest') {
+      if (elInputDest) elInputDest.classList.add('is-active');
+      if (elPickTargetName) elPickTargetName.textContent = 'Destination';
+      setInteractionMode('dest');
+    } else {
+      const stop = intermediateStops.find((s) => s.id === target);
+      if (stop && stop.inputEl) stop.inputEl.classList.add('is-active');
+      const idx = intermediateStops.findIndex((s) => s.id === target);
+      if (elPickTargetName) elPickTargetName.textContent = `Stop ${idx + 1}`;
+      setInteractionMode('origin');
+    }
+  }
 
   // --- Mode Handling & Map Clicks ---
   function setInteractionMode(mode) {
     interactionMode = mode;
-    elBtnSetOrigin.classList.toggle('active', mode === 'origin');
-    elBtnSetDest.classList.toggle('active', mode === 'dest');
 
     if (mode === 'origin') {
-      elModeBadge.classList.add('mode-active');
-      elModeText.textContent = 'Click map for Origin';
-      map.getCanvas().style.cursor = 'crosshair';
+      if (elModeBadge) elModeBadge.classList.add('mode-active');
+      if (elModeText) elModeText.textContent = 'Click map for Origin';
+      if (map) map.getCanvas().style.cursor = 'crosshair';
     } else if (mode === 'dest') {
-      elModeBadge.classList.add('mode-active');
-      elModeText.textContent = 'Click map for Destination';
-      map.getCanvas().style.cursor = 'crosshair';
+      if (elModeBadge) elModeBadge.classList.add('mode-active');
+      if (elModeText) elModeText.textContent = 'Click map for Destination';
+      if (map) map.getCanvas().style.cursor = 'crosshair';
     } else if (mode === 'snap') {
-      elModeBadge.classList.add('mode-active');
-      elModeText.textContent = 'Click to Snap Road';
-      map.getCanvas().style.cursor = 'crosshair';
+      if (elModeBadge) elModeBadge.classList.add('mode-active');
+      if (elModeText) elModeText.textContent = 'Click to Snap Road';
+      if (map) map.getCanvas().style.cursor = 'crosshair';
     } else {
-      elModeBadge.classList.remove('mode-active');
-      elModeText.textContent = 'Map View';
-      map.getCanvas().style.cursor = '';
+      if (elModeBadge) elModeBadge.classList.remove('mode-active');
+      if (elModeText) elModeText.textContent = 'Map View';
+      if (map) map.getCanvas().style.cursor = '';
     }
   }
 
   function handleMapClick(e) {
     const { lng, lat } = e.lngLat;
 
-    if (interactionMode === 'origin') {
-      placeOrigin(lng, lat);
-      setInteractionMode('view');
-    } else if (interactionMode === 'dest') {
-      placeDestination(lng, lat);
-      setInteractionMode('view');
-    } else if (interactionMode === 'snap' || isInspectRoadActive) {
+    if (interactionMode === 'snap' || isInspectRoadActive) {
       inspectNearestRoad(lng, lat);
+      return;
+    }
+
+    // Attempt to extract place name from rendered vector tile features under cursor
+    let placeName = null;
+    try {
+      const features = map.queryRenderedFeatures(e.point);
+      for (const f of features) {
+        const p = f.properties;
+        if (p) {
+          const candidate = p.place_name || p.name || p.name_en;
+          if (candidate && typeof candidate === 'string' && candidate.trim()) {
+            placeName = candidate.trim();
+            break;
+          }
+        }
+      }
+    } catch (err) {
+      // non-critical fallback
+    }
+
+    if (activeInputTarget === 'origin') {
+      placeOrigin(lng, lat, placeName);
+    } else if (activeInputTarget === 'dest') {
+      placeDestination(lng, lat, placeName);
+    } else if (activeInputTarget && activeInputTarget.startsWith('stop_')) {
+      placeStop(activeInputTarget, lng, lat, placeName);
+    } else {
+      if (!originCoord) {
+        placeOrigin(lng, lat, placeName);
+      } else if (!destCoord) {
+        placeDestination(lng, lat, placeName);
+      } else {
+        placeDestination(lng, lat, placeName);
+      }
     }
   }
 
-  function placeOrigin(lng, lat) {
+  function placeOrigin(lng, lat, name = null) {
     originCoord = { lng, lat };
-    elDispOrigin.textContent = `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
+    originName = name || `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
+
+    if (elInputOrigin) {
+      elInputOrigin.value = originName;
+    }
+    if (elBtnClearOrigin) elBtnClearOrigin.style.display = 'flex';
+    if (elBtnGpsOrigin) elBtnGpsOrigin.style.display = 'none';
 
     if (!originMarker) {
       const el = document.createElement('div');
@@ -499,13 +620,26 @@
     } else {
       originMarker.setLngLat([lng, lat]);
     }
+
     checkCanCalculateRoute();
-    showToast('Origin point set');
+    showToast(`Origin: ${originName}`);
+
+    if (!destCoord) {
+      setActiveTarget('dest');
+      if (elInputDest) elInputDest.focus();
+    } else {
+      calculateRoute();
+    }
   }
 
-  function placeDestination(lng, lat) {
+  function placeDestination(lng, lat, name = null) {
     destCoord = { lng, lat };
-    elDispDest.textContent = `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
+    destName = name || `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
+
+    if (elInputDest) {
+      elInputDest.value = destName;
+    }
+    if (elBtnClearDest) elBtnClearDest.style.display = 'flex';
 
     if (!destMarker) {
       const el = document.createElement('div');
@@ -514,17 +648,471 @@
     } else {
       destMarker.setLngLat([lng, lat]);
     }
+
     checkCanCalculateRoute();
-    showToast('Destination point set');
+    showToast(`Destination: ${destName}`);
+
+    if (originCoord) {
+      calculateRoute();
+    }
+  }
+
+  function placeStop(stopId, lng, lat, name = null) {
+    const stop = intermediateStops.find((s) => s.id === stopId);
+    if (!stop) return;
+
+    stop.coord = { lng, lat };
+    stop.name = name || `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
+    if (stop.inputEl) {
+      stop.inputEl.value = stop.name;
+    }
+
+    if (!stop.marker) {
+      const el = document.createElement('div');
+      el.className = 'stop-marker-pin';
+      stop.marker = new maplibregl.Marker({ element: el }).setLngLat([lng, lat]).addTo(map);
+    } else {
+      stop.marker.setLngLat([lng, lat]);
+    }
+
+    checkCanCalculateRoute();
+    showToast(`Stop: ${stop.name}`);
+
+    if (originCoord && destCoord) {
+      calculateRoute();
+    }
+  }
+
+  function addIntermediateStop() {
+    stopIdSeq++;
+    const stopId = `stop_${stopIdSeq}`;
+    const stopIndex = intermediateStops.length + 1;
+
+    // 1. Left track node & connector line
+    const trackNode = document.createElement('div');
+    trackNode.className = 'track-node stop-node';
+    trackNode.id = `track-node-${stopId}`;
+    trackNode.title = `Stop ${stopIndex}`;
+
+    const trackLine = document.createElement('div');
+    trackLine.className = 'track-line';
+    trackLine.id = `track-line-${stopId}`;
+
+    if (elStopsTrackNodes) {
+      elStopsTrackNodes.appendChild(trackNode);
+      elStopsTrackNodes.appendChild(trackLine);
+    }
+
+    // 2. Middle input wrapper
+    const wrapEl = document.createElement('div');
+    wrapEl.className = 'stop-field-wrapper';
+    wrapEl.id = `wrap-${stopId}`;
+
+    const inputEl = document.createElement('input');
+    inputEl.type = 'text';
+    inputEl.className = 'route-search-input';
+    inputEl.id = `input-${stopId}`;
+    inputEl.placeholder = `Choose stop ${stopIndex}`;
+    inputEl.autocomplete = 'off';
+    inputEl.spellcheck = false;
+
+    const btnRemove = document.createElement('button');
+    btnRemove.type = 'button';
+    btnRemove.className = 'btn-remove-stop';
+    btnRemove.title = 'Remove stop';
+    btnRemove.innerHTML = '&times;';
+
+    const dropdownEl = document.createElement('div');
+    dropdownEl.className = 'search-autocomplete-dropdown';
+    dropdownEl.id = `dropdown-${stopId}`;
+    dropdownEl.style.display = 'none';
+
+    wrapEl.appendChild(inputEl);
+    wrapEl.appendChild(btnRemove);
+    wrapEl.appendChild(dropdownEl);
+
+    if (elStopsContainerFields) {
+      elStopsContainerFields.appendChild(wrapEl);
+    }
+
+    const stopObj = {
+      id: stopId,
+      coord: null,
+      name: '',
+      marker: null,
+      wrapEl,
+      inputEl,
+      dropdownEl,
+      trackNodeEl: trackNode,
+      trackLineEl: trackLine
+    };
+    intermediateStops.push(stopObj);
+
+    inputEl.addEventListener('focus', () => {
+      setActiveTarget(stopId);
+    });
+
+    btnRemove.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      removeIntermediateStop(stopId);
+    });
+
+    attachAutocomplete(inputEl, dropdownEl, (lng, lat, name) => {
+      placeStop(stopId, lng, lat, name);
+    });
+
+    setActiveTarget(stopId);
+    inputEl.focus();
+  }
+
+  function removeIntermediateStop(stopId) {
+    const idx = intermediateStops.findIndex((s) => s.id === stopId);
+    if (idx === -1) return;
+    const [stop] = intermediateStops.splice(idx, 1);
+
+    if (stop.marker) {
+      stop.marker.remove();
+    }
+    if (stop.wrapEl && stop.wrapEl.parentNode) {
+      stop.wrapEl.parentNode.removeChild(stop.wrapEl);
+    }
+    if (stop.trackNodeEl && stop.trackNodeEl.parentNode) {
+      stop.trackNodeEl.parentNode.removeChild(stop.trackNodeEl);
+    }
+    if (stop.trackLineEl && stop.trackLineEl.parentNode) {
+      stop.trackLineEl.parentNode.removeChild(stop.trackLineEl);
+    }
+
+    // Refresh remaining stop numbers
+    intermediateStops.forEach((s, i) => {
+      if (s.inputEl && !s.inputEl.value) {
+        s.inputEl.placeholder = `Choose stop ${i + 1}`;
+      }
+      if (s.trackNodeEl) {
+        s.trackNodeEl.title = `Stop ${i + 1}`;
+      }
+    });
+
+    if (activeInputTarget === stopId) {
+      setActiveTarget('dest');
+    }
+
+    checkCanCalculateRoute();
+    if (originCoord && destCoord) {
+      calculateRoute();
+    }
+  }
+
+  function clearOriginInput() {
+    originCoord = null;
+    originName = '';
+    if (elInputOrigin) elInputOrigin.value = '';
+    if (elBtnClearOrigin) elBtnClearOrigin.style.display = 'none';
+    if (elBtnGpsOrigin) elBtnGpsOrigin.style.display = 'flex';
+    if (originMarker) {
+      originMarker.remove();
+      originMarker = null;
+    }
+    checkCanCalculateRoute();
+    clearRouteLineOnly();
+    setActiveTarget('origin');
+    if (elInputOrigin) elInputOrigin.focus();
+  }
+
+  function clearDestInput() {
+    destCoord = null;
+    destName = '';
+    if (elInputDest) elInputDest.value = '';
+    if (elBtnClearDest) elBtnClearDest.style.display = 'none';
+    if (destMarker) {
+      destMarker.remove();
+      destMarker = null;
+    }
+    checkCanCalculateRoute();
+    clearRouteLineOnly();
+    setActiveTarget('dest');
+    if (elInputDest) elInputDest.focus();
+  }
+
+  function clearRouteLineOnly() {
+    exitNavigationPreview();
+    calculatedRoutes = [];
+    selectedRouteIdx = 0;
+    if (elRouteResultsCard) elRouteResultsCard.style.display = 'none';
+    if (elAltRoutesSection) elAltRoutesSection.style.display = 'none';
+    if (map && map.getSource('route-line-source')) {
+      map.getSource('route-line-source').setData({
+        type: 'FeatureCollection',
+        features: []
+      });
+    }
+    if (map && map.getSource('alt-routes-source')) {
+      map.getSource('alt-routes-source').setData({
+        type: 'FeatureCollection',
+        features: []
+      });
+    }
+  }
+
+  function swapLocations() {
+    if (elBtnSwapLocations) {
+      elBtnSwapLocations.classList.add('rotating');
+      setTimeout(() => elBtnSwapLocations.classList.remove('rotating'), 300);
+    }
+
+    const tmpCoord = originCoord;
+    originCoord = destCoord;
+    destCoord = tmpCoord;
+
+    const tmpName = originName;
+    originName = destName;
+    destName = tmpName;
+
+    if (elInputOrigin) elInputOrigin.value = originName || '';
+    if (elInputDest) elInputDest.value = destName || '';
+
+    if (elBtnClearOrigin) elBtnClearOrigin.style.display = originCoord ? 'flex' : 'none';
+    if (elBtnGpsOrigin) elBtnGpsOrigin.style.display = originCoord ? 'none' : 'flex';
+    if (elBtnClearDest) elBtnClearDest.style.display = destCoord ? 'flex' : 'none';
+
+    // Update map markers
+    if (originMarker) {
+      originMarker.remove();
+      originMarker = null;
+    }
+    if (destMarker) {
+      destMarker.remove();
+      destMarker = null;
+    }
+    if (originCoord) {
+      const el = document.createElement('div');
+      el.className = 'origin-marker-pin';
+      originMarker = new maplibregl.Marker({ element: el }).setLngLat([originCoord.lng, originCoord.lat]).addTo(map);
+    }
+    if (destCoord) {
+      const el = document.createElement('div');
+      el.className = 'dest-marker-pin';
+      destMarker = new maplibregl.Marker({ element: el }).setLngLat([destCoord.lng, destCoord.lat]).addTo(map);
+    }
+
+    if (intermediateStops.length > 1) {
+      intermediateStops.reverse();
+      if (elStopsContainerFields) {
+        intermediateStops.forEach((s) => elStopsContainerFields.appendChild(s.wrapEl));
+      }
+      if (elStopsTrackNodes) {
+        intermediateStops.forEach((s) => {
+          elStopsTrackNodes.appendChild(s.trackNodeEl);
+          elStopsTrackNodes.appendChild(s.trackLineEl);
+        });
+      }
+    }
+
+    checkCanCalculateRoute();
+    showToast('Swapped starting point and destination');
+
+    if (originCoord && destCoord) {
+      calculateRoute();
+    }
+  }
+
+  function handleGpsOrigin() {
+    if ('geolocation' in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          placeOrigin(lng, lat, 'My Current Location');
+          if (map) map.flyTo({ center: [lng, lat], zoom: 15 });
+        },
+        (err) => {
+          console.warn('Geolocation unavailable/denied, falling back to Easycater HQ:', err);
+          useEasycaterHqOrigin();
+        },
+        { timeout: 3500 }
+      );
+    } else {
+      useEasycaterHqOrigin();
+    }
+  }
+
+  function useEasycaterHqOrigin() {
+    const lat = 22.317076;
+    const lng = 73.168173;
+    const name = 'EASYCATER SERVICES PLATFORM PRIVATE LIMITED';
+    placeOrigin(lng, lat, name);
+    if (map) map.flyTo({ center: [lng, lat], zoom: 15.5 });
+  }
+
+  // --- Live Autocomplete Typeahead ---
+  function attachAutocomplete(inputEl, dropdownEl, onSelect) {
+    let debounceTimer = null;
+    let currentSuggestions = [];
+    let selectedIdx = -1;
+
+    function closeDropdown() {
+      dropdownEl.style.display = 'none';
+      dropdownEl.innerHTML = '';
+      currentSuggestions = [];
+      selectedIdx = -1;
+    }
+
+    function renderSuggestions(suggestions) {
+      dropdownEl.innerHTML = '';
+      currentSuggestions = suggestions;
+      selectedIdx = -1;
+
+      if (!suggestions || suggestions.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'ac-empty';
+        empty.textContent = 'No matching places found';
+        dropdownEl.appendChild(empty);
+        dropdownEl.style.display = 'block';
+        return;
+      }
+
+      suggestions.forEach((s, idx) => {
+        const item = document.createElement('div');
+        item.className = 'ac-item';
+        item.dataset.index = idx;
+
+        const iconBox = document.createElement('div');
+        iconBox.className = 'ac-icon';
+        iconBox.innerHTML = `
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+            <circle cx="12" cy="10" r="3"></circle>
+          </svg>
+        `;
+
+        const content = document.createElement('div');
+        content.className = 'ac-content';
+
+        const title = document.createElement('div');
+        title.className = 'ac-title';
+        title.textContent = s.name || s.primary_text || 'Place';
+
+        content.appendChild(title);
+
+        const subText = s.secondary_text || s.formatted_address || s.place_type;
+        if (subText) {
+          const sub = document.createElement('div');
+          sub.className = 'ac-sub';
+          sub.textContent = subText;
+          content.appendChild(sub);
+        }
+
+        item.appendChild(iconBox);
+        item.appendChild(content);
+
+        item.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const place = currentSuggestions[idx];
+          if (place && place.location) {
+            closeDropdown();
+            onSelect(place.location.lng, place.location.lat, place.name || place.primary_text);
+          }
+        });
+
+        dropdownEl.appendChild(item);
+      });
+
+      dropdownEl.style.display = 'block';
+    }
+
+    inputEl.addEventListener('input', () => {
+      const q = inputEl.value.trim();
+      clearTimeout(debounceTimer);
+
+      if (q.length < 1) {
+        closeDropdown();
+        return;
+      }
+
+      debounceTimer = setTimeout(async () => {
+        try {
+          let url = `/v1/places/autocomplete?q=${encodeURIComponent(q)}&limit=6`;
+          if (originCoord) {
+            url += `&lat=${originCoord.lat}&lng=${originCoord.lng}`;
+          } else if (map) {
+            const center = map.getCenter();
+            url += `&lat=${center.lat}&lng=${center.lng}`;
+          }
+
+          const res = await fetch(url, { headers: getAuthHeaders() });
+          if (!res.ok) return;
+          const json = await res.json();
+          const suggestions = (json.data && json.data.suggestions) || [];
+          renderSuggestions(suggestions);
+        } catch (err) {
+          console.warn('Autocomplete fetch error:', err);
+        }
+      }, 200);
+    });
+
+    inputEl.addEventListener('keydown', (e) => {
+      if (dropdownEl.style.display !== 'block' || !currentSuggestions.length) return;
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        selectedIdx = (selectedIdx + 1) % currentSuggestions.length;
+        highlightItem();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        selectedIdx = (selectedIdx - 1 + currentSuggestions.length) % currentSuggestions.length;
+        highlightItem();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (selectedIdx >= 0 && selectedIdx < currentSuggestions.length) {
+          const place = currentSuggestions[selectedIdx];
+          if (place && place.location) {
+            closeDropdown();
+            onSelect(place.location.lng, place.location.lat, place.name || place.primary_text);
+          }
+        }
+      } else if (e.key === 'Escape') {
+        closeDropdown();
+      }
+    });
+
+    function highlightItem() {
+      const items = dropdownEl.querySelectorAll('.ac-item');
+      items.forEach((it, i) => {
+        it.classList.toggle('ac-selected', i === selectedIdx);
+        if (i === selectedIdx) {
+          it.scrollIntoView({ block: 'nearest' });
+        }
+      });
+    }
+
+    document.addEventListener('click', (e) => {
+      if (!inputEl.contains(e.target) && !dropdownEl.contains(e.target)) {
+        closeDropdown();
+      }
+    });
   }
 
   function checkCanCalculateRoute() {
-    elBtnCalcRoute.disabled = !(originCoord && destCoord);
+    const hasOrigin = originCoord && originCoord.lng != null && originCoord.lat != null;
+    const hasDest = destCoord && destCoord.lng != null && destCoord.lat != null;
+    if (elBtnCalcRoute) {
+      elBtnCalcRoute.disabled = !(hasOrigin && hasDest);
+    }
   }
 
   function clearRoute() {
+    exitNavigationPreview();
     originCoord = null;
+    originName = '';
     destCoord = null;
+    destName = '';
+
+    if (elInputOrigin) elInputOrigin.value = '';
+    if (elInputDest) elInputDest.value = '';
+    if (elBtnClearOrigin) elBtnClearOrigin.style.display = 'none';
+    if (elBtnGpsOrigin) elBtnGpsOrigin.style.display = 'flex';
+    if (elBtnClearDest) elBtnClearDest.style.display = 'none';
+
     if (originMarker) {
       originMarker.remove();
       originMarker = null;
@@ -537,12 +1125,19 @@
       snapMarker.remove();
       snapMarker = null;
     }
-    elDispOrigin.textContent = "Click 'Set Origin' to place";
-    elDispDest.textContent = "Click 'Set Destination' to place";
-    elRouteResultsCard.style.display = 'none';
-    elSnapResultCard.style.display = 'none';
+
+    intermediateStops.forEach((s) => {
+      if (s.marker) s.marker.remove();
+    });
+    intermediateStops = [];
+    if (elStopsContainerFields) elStopsContainerFields.innerHTML = '';
+    if (elStopsTrackNodes) elStopsTrackNodes.innerHTML = '';
+
+    if (elRouteResultsCard) elRouteResultsCard.style.display = 'none';
+    if (elSnapResultCard) elSnapResultCard.style.display = 'none';
     if (elAltRoutesSection) elAltRoutesSection.style.display = 'none';
-    elBtnCalcRoute.disabled = true;
+    if (elBtnCalcRoute) elBtnCalcRoute.disabled = true;
+
     calculatedRoutes = [];
     selectedRouteIdx = 0;
 
@@ -558,7 +1153,8 @@
         features: []
       });
     }
-    setInteractionMode('view');
+
+    setActiveTarget('origin');
     showToast('Route & waypoints cleared');
   }
 
@@ -566,14 +1162,22 @@
   async function calculateRoute() {
     if (!originCoord || !destCoord) return;
 
-    elBtnCalcRoute.disabled = true;
-    elBtnCalcRoute.querySelector('span').textContent = 'Calculating...';
+    if (elBtnCalcRoute) {
+      elBtnCalcRoute.disabled = true;
+      const span = elBtnCalcRoute.querySelector('span');
+      if (span) span.textContent = 'Calculating...';
+    }
+
+    const waypoints = intermediateStops
+      .filter((s) => s.coord && s.coord.lng != null && s.coord.lat != null)
+      .map((s) => ({ lng: s.coord.lng, lat: s.coord.lat }));
 
     const payload = {
       origin: { lng: originCoord.lng, lat: originCoord.lat },
       destination: { lng: destCoord.lng, lat: destCoord.lat },
+      waypoints: waypoints,
       profile: selectedProfile,
-      engine_override: elSelectEngine.value || undefined,
+      engine_override: elSelectEngine ? elSelectEngine.value || undefined : undefined,
       alternatives: elToggleAlternatives ? elToggleAlternatives.checked : true,
       max_alternatives: 2
     };
@@ -587,9 +1191,11 @@
       });
 
       const elapsed = Math.round(performance.now() - startTime);
-      elHudLatency.textContent = `${elapsed} ms`;
-      elHudStatus.textContent = `${res.status} ${res.statusText || 'OK'}`;
-      elHudStatus.className = res.ok ? 'hud-val mono status-ok' : 'hud-val mono';
+      if (elHudLatency) elHudLatency.textContent = `${elapsed} ms`;
+      if (elHudStatus) {
+        elHudStatus.textContent = `${res.status} ${res.statusText || 'OK'}`;
+        elHudStatus.className = res.ok ? 'hud-val mono status-ok' : 'hud-val mono';
+      }
 
       const json = await res.json();
       if (!res.ok) {
@@ -603,8 +1209,11 @@
       console.error('Route error:', err);
       showToast(err.message, true);
     } finally {
-      elBtnCalcRoute.disabled = false;
-      elBtnCalcRoute.querySelector('span').textContent = 'Calculate Route';
+      if (elBtnCalcRoute) {
+        elBtnCalcRoute.disabled = false;
+        const span = elBtnCalcRoute.querySelector('span');
+        if (span) span.textContent = 'Calculate Route';
+      }
     }
   }
 
@@ -714,13 +1323,19 @@
     (route.legs || []).forEach((leg) => {
       (leg.steps || []).forEach((s) => steps.push(s));
     });
+    navSteps = steps;
 
     if (steps.length === 0) {
       elStepsContainer.innerHTML = '<div class="step-item"><span class="step-instruction">Follow designated route.</span></div>';
     } else {
       steps.forEach((st, idx) => {
         const item = document.createElement('div');
-        item.className = 'step-item';
+        item.className = 'step-item clickable';
+        item.title = 'Click to preview this maneuver';
+        item.onclick = () => {
+          if (!isNavActive) startNavigationPreview();
+          updateNavDisplay(idx, true);
+        };
         const distStr = st.distance_meters > 1000 ? `${(st.distance_meters / 1000).toFixed(1)} km` : `${Math.round(st.distance_meters)} m`;
         item.innerHTML = `
           <span style="font-size: 10px; color: var(--text-muted);">${idx + 1}.</span>
@@ -779,6 +1394,270 @@
         }
       });
       map.fitBounds(bounds, { padding: 80, duration: 600 });
+    }
+  }
+
+  // --- Turn-by-Turn Navigation Preview ---
+
+  function getManeuverIconSvg(maneuver, size = 32) {
+    const type = (maneuver?.type || 'turn').toLowerCase();
+    const mod = (maneuver?.modifier || '').toLowerCase().replace('-', '_');
+
+    // U-turn
+    if (mod === 'uturn' || type === 'uturn') {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="9 10 4 15 9 20"></polyline>
+        <path d="M20 4v7a4 4 0 0 1-4 4H4"></path>
+      </svg>`;
+    }
+    // Slight Right / Bear Right
+    if (mod.includes('slight_right') || mod.includes('slight right')) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="7" y1="17" x2="17" y2="7"></line>
+        <polyline points="7 7 17 7 17 17"></polyline>
+      </svg>`;
+    }
+    // Sharp Right
+    if (mod.includes('sharp_right') || mod.includes('sharp right')) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="16 16 20 12 16 8"></polyline>
+        <path d="M4 20v-5a3 3 0 0 1 3-3h13"></path>
+      </svg>`;
+    }
+    // Turn Right
+    if (mod === 'right') {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="14 7 19 12 14 17"></polyline>
+        <path d="M5 20v-5a3 3 0 0 1 3-3h11"></path>
+      </svg>`;
+    }
+    // Slight Left / Bear Left
+    if (mod.includes('slight_left') || mod.includes('slight left')) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="17" y1="17" x2="7" y2="7"></line>
+        <polyline points="17 7 7 7 7 17"></polyline>
+      </svg>`;
+    }
+    // Sharp Left
+    if (mod.includes('sharp_left') || mod.includes('sharp left')) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="8 16 4 12 8 8"></polyline>
+        <path d="M20 20v-5a3 3 0 0 0-3-3H4"></path>
+      </svg>`;
+    }
+    // Turn Left
+    if (mod === 'left') {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="10 7 5 12 10 17"></polyline>
+        <path d="M19 20v-5a3 3 0 0 0-3-3H5"></path>
+      </svg>`;
+    }
+    // Arrive
+    if (type === 'arrive') {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 22s-8-4.5-8-11.8A8 8 0 0 1 12 2a8 8 0 0 1 8 8.2c0 7.3-8 11.8-8 11.8z"></path>
+        <circle cx="12" cy="10" r="3"></circle>
+      </svg>`;
+    }
+    // Roundabout
+    if (type.includes('roundabout')) {
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="7"></circle>
+        <polyline points="12 5 12 2 15 2"></polyline>
+      </svg>`;
+    }
+    // Straight / Continue / Depart
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="12" y1="19" x2="12" y2="5"></line>
+      <polyline points="5 12 12 5 19 12"></polyline>
+    </svg>`;
+  }
+
+  function startNavigationPreview() {
+    if (!navSteps || navSteps.length === 0) {
+      showToast('No turn-by-turn route available', true);
+      return;
+    }
+
+    isNavActive = true;
+    document.body.classList.add('nav-mode-active');
+    if (elNavOverlay) elNavOverlay.style.display = 'flex';
+    currentNavStepIdx = 0;
+    updateNavDisplay(0, true);
+    showToast('Navigation Preview active');
+  }
+
+  function updateNavDisplay(stepIdx, speak = false) {
+    if (!navSteps || navSteps.length === 0) return;
+    currentNavStepIdx = Math.max(0, Math.min(stepIdx, navSteps.length - 1));
+    const curStep = navSteps[currentNavStepIdx];
+    if (!curStep) return;
+
+    // 1. Top Maneuver Banner
+    if (elNavIconBox) elNavIconBox.innerHTML = getManeuverIconSvg(curStep.maneuver, 32);
+    const distM = curStep.distance_meters || 0;
+    if (elNavStepDist) elNavStepDist.textContent = distM > 1000 ? `${(distM / 1000).toFixed(1)} km` : `${Math.round(distM)} m`;
+    if (elNavStepInstruction) elNavStepInstruction.textContent = curStep.instruction || 'Continue on route';
+
+    // 2. Secondary 'THEN' Sub-Banner
+    if (currentNavStepIdx + 1 < navSteps.length) {
+      const nextStep = navSteps[currentNavStepIdx + 1];
+      if (elNavSubBanner) elNavSubBanner.style.display = 'flex';
+      if (elNavThenIcon) elNavThenIcon.innerHTML = getManeuverIconSvg(nextStep.maneuver, 14);
+      if (elNavThenText) elNavThenText.textContent = nextStep.instruction || 'Follow route';
+      const nextDistM = nextStep.distance_meters || 0;
+      if (elNavThenDist) elNavThenDist.textContent = nextDistM > 1000 ? `${(nextDistM / 1000).toFixed(1)} km` : `${Math.round(nextDistM)} m`;
+    } else {
+      if (elNavSubBanner) elNavSubBanner.style.display = 'none';
+    }
+
+    // 3. Bottom Summary Bar
+    let remDist = 0;
+    let remDur = 0;
+    for (let i = currentNavStepIdx; i < navSteps.length; i++) {
+      remDist += navSteps[i].distance_meters || 0;
+      remDur += navSteps[i].duration_seconds || 0;
+    }
+    const remKm = (remDist / 1000).toFixed(1);
+    const remMin = Math.max(1, Math.round(remDur / 60));
+    const now = new Date();
+    now.setSeconds(now.getSeconds() + remDur);
+    const etaStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+    if (elNavSummaryTime) elNavSummaryTime.textContent = `${remMin} min`;
+    if (elNavSummaryDist) elNavSummaryDist.textContent = `${remKm} km`;
+    if (elNavSummaryEta) elNavSummaryEta.textContent = `ETA ${etaStr}`;
+    if (elNavStepCounter) elNavStepCounter.textContent = `Step ${currentNavStepIdx + 1}/${navSteps.length}`;
+
+    // Update Route Progress Fill Bar
+    const elNavProgressFill = document.getElementById('nav-progress-fill');
+    if (elNavProgressFill) {
+      const progressPct = navSteps.length > 1 ? Math.round((currentNavStepIdx / (navSteps.length - 1)) * 100) : 100;
+      elNavProgressFill.style.width = `${progressPct}%`;
+    }
+
+    // 4. Highlight active step in sidebar list
+    if (elStepsContainer) {
+      const stepItems = elStepsContainer.querySelectorAll('.step-item');
+      stepItems.forEach((el, i) => {
+        el.classList.toggle('active-nav-step', i === currentNavStepIdx);
+        if (i === currentNavStepIdx) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      });
+    }
+
+    // 5. Vehicle Map Marker & Dynamic Camera Follow
+    const loc = curStep.maneuver?.location;
+    if (loc && map) {
+      const lngLat = [loc.lng, loc.lat];
+      const bearing = curStep.maneuver?.bearing_after ?? 0;
+
+      if (!navVehicleMarker) {
+        const el = document.createElement('div');
+        el.className = 'vehicle-nav-marker';
+        el.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>`;
+        navVehicleMarker = new maplibregl.Marker({ element: el }).setLngLat(lngLat).addTo(map);
+      } else {
+        navVehicleMarker.setLngLat(lngLat);
+      }
+
+      const markerEl = navVehicleMarker.getElement();
+      if (markerEl) {
+        markerEl.style.transform = `${markerEl.style.transform.replace(/rotate\([^)]*\)/, '')} rotate(${bearing}deg)`;
+      }
+
+      map.easeTo({
+        center: lngLat,
+        zoom: 17,
+        bearing: bearing,
+        pitch: 45,
+        duration: 900
+      });
+    }
+
+    // 6. Audio Guidance (Speech Synthesis)
+    if (speak && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(curStep.instruction);
+        utterance.rate = 1.0;
+        window.speechSynthesis.speak(utterance);
+      } catch (e) {
+        console.warn('Speech synthesis error:', e);
+      }
+    }
+  }
+
+  function nextNavStep(speak = false) {
+    if (currentNavStepIdx < navSteps.length - 1) {
+      updateNavDisplay(currentNavStepIdx + 1, speak);
+    } else {
+      showToast('Final step: Destination reached');
+    }
+  }
+
+  function prevNavStep(speak = false) {
+    if (currentNavStepIdx > 0) {
+      updateNavDisplay(currentNavStepIdx - 1, speak);
+    }
+  }
+
+  function toggleNavSimulation() {
+    isSimulating = !isSimulating;
+    if (elNavIconPlay) elNavIconPlay.style.display = isSimulating ? 'none' : 'block';
+    if (elNavIconPause) elNavIconPause.style.display = isSimulating ? 'block' : 'none';
+
+    if (isSimulating) {
+      showToast('Drive simulation started');
+      if (currentNavStepIdx >= navSteps.length - 1) {
+        currentNavStepIdx = 0;
+        updateNavDisplay(0, true);
+      } else {
+        updateNavDisplay(currentNavStepIdx, true);
+      }
+
+      simulationTimer = setInterval(() => {
+        if (currentNavStepIdx < navSteps.length - 1) {
+          nextNavStep(true);
+        } else {
+          toggleNavSimulation();
+          showToast('You have reached your destination!');
+        }
+      }, 3600);
+    } else {
+      if (simulationTimer) {
+        clearInterval(simulationTimer);
+        simulationTimer = null;
+      }
+      showToast('Drive simulation paused');
+    }
+  }
+
+  function exitNavigationPreview() {
+    isNavActive = false;
+    document.body.classList.remove('nav-mode-active');
+    if (isSimulating) {
+      toggleNavSimulation();
+    }
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (e) {}
+    }
+    if (elNavOverlay) {
+      elNavOverlay.style.display = 'none';
+    }
+    if (navVehicleMarker) {
+      navVehicleMarker.remove();
+      navVehicleMarker = null;
+    }
+    if (map) {
+      map.easeTo({ pitch: 0, bearing: 0, duration: 600 });
+    }
+    if (elStepsContainer) {
+      const stepItems = elStepsContainer.querySelectorAll('.step-item');
+      stepItems.forEach((el) => el.classList.remove('active-nav-step'));
     }
   }
 
@@ -920,16 +1799,59 @@
       });
     });
 
-    // Placement buttons
-    elBtnSetOrigin.addEventListener('click', () => {
-      setInteractionMode(interactionMode === 'origin' ? 'view' : 'origin');
-    });
+    // Connected Route Card Events
+    if (elInputOrigin) {
+      elInputOrigin.addEventListener('focus', () => setActiveTarget('origin'));
+      attachAutocomplete(elInputOrigin, elDropdownOrigin, (lng, lat, name) => {
+        placeOrigin(lng, lat, name);
+      });
+    }
 
-    elBtnSetDest.addEventListener('click', () => {
-      setInteractionMode(interactionMode === 'dest' ? 'view' : 'dest');
-    });
+    if (elInputDest) {
+      elInputDest.addEventListener('focus', () => setActiveTarget('dest'));
+      attachAutocomplete(elInputDest, elDropdownDest, (lng, lat, name) => {
+        placeDestination(lng, lat, name);
+      });
+    }
 
-    elBtnClearRoute.addEventListener('click', clearRoute);
+    if (elBtnGpsOrigin) {
+      elBtnGpsOrigin.addEventListener('click', (e) => {
+        e.stopPropagation();
+        handleGpsOrigin();
+      });
+    }
+
+    if (elBtnClearOrigin) {
+      elBtnClearOrigin.addEventListener('click', (e) => {
+        e.stopPropagation();
+        clearOriginInput();
+      });
+    }
+
+    if (elBtnClearDest) {
+      elBtnClearDest.addEventListener('click', (e) => {
+        e.stopPropagation();
+        clearDestInput();
+      });
+    }
+
+    if (elBtnSwapLocations) {
+      elBtnSwapLocations.addEventListener('click', (e) => {
+        e.stopPropagation();
+        swapLocations();
+      });
+    }
+
+    if (elBtnAddStop) {
+      elBtnAddStop.addEventListener('click', (e) => {
+        e.stopPropagation();
+        addIntermediateStop();
+      });
+    }
+
+    if (elBtnClearRoute) {
+      elBtnClearRoute.addEventListener('click', clearRoute);
+    }
 
     // Profile buttons
     document.querySelectorAll('.profile-btn').forEach((btn) => {
@@ -942,6 +1864,16 @@
 
     // Calculate route
     elBtnCalcRoute.addEventListener('click', calculateRoute);
+
+    // Turn-by-turn navigation preview
+    if (elBtnStartNav) elBtnStartNav.addEventListener('click', startNavigationPreview);
+    if (elNavBtnNext) elNavBtnNext.addEventListener('click', () => nextNavStep(true));
+    if (elNavBtnPrev) elNavBtnPrev.addEventListener('click', () => prevNavStep(true));
+    if (elNavBtnPlay) elNavBtnPlay.addEventListener('click', toggleNavSimulation);
+    if (elNavBtnSpeak) elNavBtnSpeak.addEventListener('click', () => {
+      if (navSteps[currentNavStepIdx]) updateNavDisplay(currentNavStepIdx, true);
+    });
+    if (elNavBtnExit) elNavBtnExit.addEventListener('click', exitNavigationPreview);
 
     // Road snapping toggle
     elBtnToggleInspectRoad.addEventListener('click', () => {

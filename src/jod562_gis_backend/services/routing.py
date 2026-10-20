@@ -1,6 +1,8 @@
 import hashlib
 import json
 import logging
+import math
+from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends
@@ -45,6 +47,68 @@ from jod562_gis_backend.services.base import BaseGISService
 from jod562_gis_backend.services.cost_engine import CostOverlayEngine
 
 logger = logging.getLogger(__name__)
+
+
+def calculate_bearing(p1: Sequence[float], p2: Sequence[float]) -> float:
+    """Calculate forward azimuth (0.0 to 359.9 degrees) from p1 [lon, lat] to p2 [lon, lat]."""
+    lon1, lat1 = math.radians(p1[0]), math.radians(p1[1])
+    lon2, lat2 = math.radians(p2[0]), math.radians(p2[1])
+    dlon = lon2 - lon1
+    y = math.sin(dlon) * math.cos(lat2)
+    x = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(
+        dlon
+    )
+    initial_bearing = math.degrees(math.atan2(y, x))
+    return round((initial_bearing + 360.0) % 360.0, 1)
+
+
+# Valhalla integer maneuver type → (type, modifier) mapping.
+# Reference: https://valhalla.github.io/valhalla/api/turn-by-turn/api-reference/#maneuver-types
+_VALHALLA_MANEUVER_MAP: dict[int, tuple[str, str | None]] = {
+    0: ("none", None),
+    1: ("depart", None),
+    2: ("depart", "right"),
+    3: ("depart", "left"),
+    4: ("arrive", None),
+    5: ("arrive", "right"),
+    6: ("arrive", "left"),
+    7: ("new_name", None),
+    8: ("continue", "straight"),
+    9: ("turn", "slight_right"),
+    10: ("turn", "right"),
+    11: ("turn", "sharp_right"),
+    12: ("turn", "uturn"),
+    13: ("turn", "uturn"),
+    14: ("turn", "sharp_left"),
+    15: ("turn", "left"),
+    16: ("turn", "slight_left"),
+    17: ("on_ramp", "straight"),
+    18: ("on_ramp", "right"),
+    19: ("on_ramp", "left"),
+    20: ("off_ramp", "right"),
+    21: ("off_ramp", "left"),
+    22: ("continue", "straight"),
+    23: ("fork", "right"),
+    24: ("fork", "left"),
+    25: ("merge", None),
+    26: ("roundabout", None),
+    27: ("exit_roundabout", None),
+    28: ("ferry", None),
+    29: ("ferry", None),
+    30: ("transit", None),
+    31: ("transit", None),
+    32: ("transit", None),
+    33: ("transit", None),
+    34: ("transit", None),
+    35: ("transit", None),
+    36: ("transit", None),
+    37: ("merge", "right"),
+    38: ("merge", "left"),
+}
+
+_VALHALLA_MANEUVER_TYPE_MAP: dict[int, str] = {
+    k: v[0] for k, v in _VALHALLA_MANEUVER_MAP.items()
+}
 
 
 class RoutingService(BaseGISService):
@@ -241,14 +305,33 @@ class RoutingService(BaseGISService):
                     )
 
                 begin_idx = m.get("begin_shape_index")
+                num_coords = len(leg_coords)
+                b_before: float | None = None
+                b_after: float | None = None
                 if (
                     begin_idx is not None
                     and isinstance(begin_idx, int)
-                    and 0 <= begin_idx < len(leg_coords)
+                    and 0 <= begin_idx < num_coords
                 ):
                     # leg_coords is in GeoJSON format: [lon, lat]
                     m_lng, m_lat = leg_coords[begin_idx]
                     step_coord = Coordinate(lat=m_lat, lng=m_lng)
+
+                    # Compute bearing_before
+                    if begin_idx > 0:
+                        b_before = calculate_bearing(
+                            leg_coords[begin_idx - 1], leg_coords[begin_idx]
+                        )
+                    elif num_coords > 1:
+                        b_before = calculate_bearing(leg_coords[0], leg_coords[1])
+
+                    # Compute bearing_after
+                    if begin_idx < num_coords - 1:
+                        b_after = calculate_bearing(
+                            leg_coords[begin_idx], leg_coords[begin_idx + 1]
+                        )
+                    elif num_coords > 1:
+                        b_after = calculate_bearing(leg_coords[-2], leg_coords[-1])
                 elif "lat" in m and "lon" in m:
                     step_coord = Coordinate(
                         lat=float(m["lat"]),
@@ -261,23 +344,57 @@ class RoutingService(BaseGISService):
                         else coordinates[0]
                     )
                     step_coord = default_c
-                maneuver = Maneuver(
-                    type=str(m.get("type", "turn")),
-                    modifier=m.get("verbal_transition_alert"),
-                    location=step_coord,
-                    bearing_after=m.get("bearing_after"),
-                    bearing_before=m.get("bearing_before"),
+
+                raw_type = m.get("type", 0)
+                try:
+                    type_int = int(raw_type)
+                except ValueError, TypeError:
+                    type_int = 0
+                mapped_type, default_modifier = _VALHALLA_MANEUVER_MAP.get(
+                    type_int, (str(raw_type), None)
                 )
+                raw_modifier = m.get("modifier")
+                modifier_val = (
+                    raw_modifier.strip()
+                    if isinstance(raw_modifier, str) and raw_modifier.strip()
+                    else default_modifier
+                )
+
+                # Prioritize upstream bearing if given, else use calculated geometry bearing
+                bearing_after_val = m.get("bearing_after")
+                if bearing_after_val is None:
+                    bearing_after_val = b_after
+                bearing_before_val = m.get("bearing_before")
+                if bearing_before_val is None:
+                    bearing_before_val = b_before
+
+                maneuver = Maneuver(
+                    type=mapped_type,
+                    modifier=modifier_val,
+                    location=step_coord,
+                    bearing_after=bearing_after_val,
+                    bearing_before=bearing_before_val,
+                )
+
+                step_dist_km = float(m.get("length", 0.0))
+                step_time_s = float(m.get("time", 0.0))
+                speed_kmh = (
+                    round((step_dist_km / (step_time_s / 3600.0)), 1)
+                    if step_time_s > 0
+                    else None
+                )
+
                 leg_steps.append(
                     RouteStep(
                         instruction=m.get("instruction", ""),
-                        distance_meters=float(m.get("length", 0.0)) * 1000.0,
-                        duration_seconds=float(m.get("time", 0.0)),
+                        distance_meters=step_dist_km * 1000.0,
+                        duration_seconds=step_time_s,
                         maneuver=maneuver,
                         name=m.get("street_names", [None])[0]
                         if m.get("street_names")
                         else None,
                         lanes=lanes_list,
+                        speed_kmh=speed_kmh,
                     )
                 )
 
@@ -353,6 +470,33 @@ class RoutingService(BaseGISService):
             cost_overlay,
         )
 
+    @staticmethod
+    def _is_practically_usable_alternative(
+        alt_dist_m: float,
+        alt_dur_s: float,
+        primary_dist_m: float,
+        primary_dur_s: float,
+    ) -> bool:
+        """Validate that an alternative route provides a practically usable, relevant variation
+        rather than an excessive, irrelevant detour."""
+        dist_diff = abs(alt_dist_m - primary_dist_m)
+        dur_diff = abs(alt_dur_s - primary_dur_s)
+        # Avoid near-identical overlapping lines
+        if dist_diff < 40.0 and dur_diff < 10.0:
+            return False
+
+        # Relevance & Detour caps:
+        # Short routes (<= 3 km): allow up to +2000m or 1.75x distance, and +6 min or 1.75x duration
+        # Longer routes: allow up to 1.45x distance and 1.50x duration (+10 min)
+        if primary_dist_m <= 3000.0:
+            max_dist = max(primary_dist_m * 1.75, primary_dist_m + 2000.0)
+            max_dur = max(primary_dur_s * 1.75, primary_dur_s + 360.0)
+        else:
+            max_dist = primary_dist_m * 1.45
+            max_dur = max(primary_dur_s * 1.50, primary_dur_s + 600.0)
+
+        return alt_dist_m <= max_dist and alt_dur_s <= max_dur
+
     async def _route_with_valhalla(
         self,
         coordinates: list[Coordinate],
@@ -412,7 +556,9 @@ class RoutingService(BaseGISService):
         alternatives_list: list[RouteAlternative] = []
         if request.alternatives:
             raw_alternates = data.get("alternates", [])
-            for alt_item in raw_alternates[: request.max_alternatives]:
+            for alt_item in raw_alternates:
+                if len(alternatives_list) >= request.max_alternatives:
+                    break
                 alt_trip = (
                     alt_item.get("trip", alt_item)
                     if isinstance(alt_item, dict)
@@ -433,20 +579,121 @@ class RoutingService(BaseGISService):
                     leg_type=leg_type,
                     is_alternative=True,
                 )
-                alternatives_list.append(
-                    RouteAlternative(
-                        summary=alt_summary,
-                        total_distance_meters=round(alt_dist_m, 1),
-                        total_duration_seconds=round(alt_dur_s, 1),
-                        delta_distance_meters=round(alt_dist_m - total_dist_m, 1),
-                        delta_duration_seconds=round(alt_dur_s - total_dur_s, 1),
-                        overview_polyline=alt_polyline,
-                        geojson=alt_geojson,
-                        legs=alt_legs,
-                        cost_overlay=alt_cost,
-                        engine_used=engine_label,
-                    )
+                is_distinct = (
+                    alt_polyline != overview_polyline
+                    or abs(alt_dist_m - total_dist_m) > 50.0
                 )
+                if (
+                    is_distinct
+                    and not any(
+                        a.overview_polyline == alt_polyline
+                        and abs(a.total_distance_meters - alt_dist_m) < 10
+                        for a in alternatives_list
+                    )
+                    and self._is_practically_usable_alternative(
+                        alt_dist_m, alt_dur_s, total_dist_m, total_dur_s
+                    )
+                ):
+                    alternatives_list.append(
+                        RouteAlternative(
+                            summary=alt_summary,
+                            total_distance_meters=round(alt_dist_m, 1),
+                            total_duration_seconds=round(alt_dur_s, 1),
+                            delta_distance_meters=round(alt_dist_m - total_dist_m, 1),
+                            delta_duration_seconds=round(alt_dur_s - total_dur_s, 1),
+                            overview_polyline=alt_polyline,
+                            geojson=alt_geojson,
+                            legs=alt_legs,
+                            cost_overlay=alt_cost,
+                            engine_used=engine_label,
+                        )
+                    )
+
+            # Smart micro-divergence sampling along the route corridor
+            if len(alternatives_list) < request.max_alternatives:
+                try:
+                    primary_coords = decode_polyline6(overview_polyline)
+                    if len(primary_coords) >= 6:
+                        # Test candidate divergence points: destination approaches (0.90, 0.85),
+                        # origin approaches (0.14, 0.12), and mid-corridors (0.75, 0.25)
+                        candidate_pcts = [0.90, 0.14, 0.85, 0.12, 0.75, 0.25]
+                        delta = 0.0006  # Tight micro-exclusion (~60m)
+                        for pct in candidate_pcts:
+                            if len(alternatives_list) >= request.max_alternatives:
+                                break
+                            idx = max(
+                                2,
+                                min(
+                                    len(primary_coords) - 3,
+                                    int(len(primary_coords) * pct),
+                                ),
+                            )
+                            pt = primary_coords[idx]
+                            box = [
+                                [pt[0] - delta, pt[1] - delta],
+                                [pt[0] + delta, pt[1] - delta],
+                                [pt[0] + delta, pt[1] + delta],
+                                [pt[0] - delta, pt[1] + delta],
+                                [pt[0] - delta, pt[1] - delta],
+                            ]
+                            combined_excludes = list(exclude_polygons or []) + [box]
+                            div_data = await self.valhalla.route(
+                                locations=coordinates,
+                                profile=request.profile,
+                                truck_attributes=request.truck_attributes,
+                                objective=request.objective,
+                                avoid_tolls=request.avoid_tolls,
+                                avoid_highways=request.avoid_highways,
+                                exclude_polygons=combined_excludes,
+                                alternates=0,
+                            )
+                            div_trip = div_data.get("trip", {})
+                            if not div_trip:
+                                continue
+                            (
+                                div_summary,
+                                div_dist_m,
+                                div_dur_s,
+                                div_polyline,
+                                div_geojson,
+                                div_legs,
+                                div_cost,
+                            ) = self._parse_valhalla_trip_data(
+                                div_trip,
+                                coordinates,
+                                request,
+                                leg_type=leg_type,
+                                is_alternative=True,
+                            )
+                            is_dup = div_polyline == overview_polyline or any(
+                                a.overview_polyline == div_polyline
+                                for a in alternatives_list
+                            )
+                            if not is_dup and self._is_practically_usable_alternative(
+                                div_dist_m, div_dur_s, total_dist_m, total_dur_s
+                            ):
+                                alternatives_list.append(
+                                    RouteAlternative(
+                                        summary=div_summary,
+                                        total_distance_meters=round(div_dist_m, 1),
+                                        total_duration_seconds=round(div_dur_s, 1),
+                                        delta_distance_meters=round(
+                                            div_dist_m - total_dist_m, 1
+                                        ),
+                                        delta_duration_seconds=round(
+                                            div_dur_s - total_dur_s, 1
+                                        ),
+                                        overview_polyline=div_polyline,
+                                        geojson=div_geojson,
+                                        legs=div_legs,
+                                        cost_overlay=div_cost,
+                                        engine_used=engine_label,
+                                    )
+                                )
+                except Exception as exc:
+                    logger.debug(
+                        "Smart micro-divergence alternative fallback skipped: %s", exc
+                    )
 
         return RouteDirectionsResponse(
             summary=summary_text,
@@ -616,20 +863,29 @@ class RoutingService(BaseGISService):
                     leg_type=leg_type,
                     is_alternative=True,
                 )
-                alternatives_list.append(
-                    RouteAlternative(
-                        summary=alt_summary,
-                        total_distance_meters=round(alt_dist_m, 1),
-                        total_duration_seconds=round(alt_dur_s, 1),
-                        delta_distance_meters=round(alt_dist_m - total_dist_m, 1),
-                        delta_duration_seconds=round(alt_dur_s - total_dur_s, 1),
-                        overview_polyline=alt_polyline,
-                        geojson=alt_geojson,
-                        legs=alt_legs,
-                        cost_overlay=alt_cost,
-                        engine_used=engine_label,
+                if (
+                    alt_polyline != overview_polyline
+                    and not any(
+                        a.overview_polyline == alt_polyline for a in alternatives_list
                     )
-                )
+                    and self._is_practically_usable_alternative(
+                        alt_dist_m, alt_dur_s, total_dist_m, total_dur_s
+                    )
+                ):
+                    alternatives_list.append(
+                        RouteAlternative(
+                            summary=alt_summary,
+                            total_distance_meters=round(alt_dist_m, 1),
+                            total_duration_seconds=round(alt_dur_s, 1),
+                            delta_distance_meters=round(alt_dist_m - total_dist_m, 1),
+                            delta_duration_seconds=round(alt_dur_s - total_dur_s, 1),
+                            overview_polyline=alt_polyline,
+                            geojson=alt_geojson,
+                            legs=alt_legs,
+                            cost_overlay=alt_cost,
+                            engine_used=engine_label,
+                        )
+                    )
 
         return RouteDirectionsResponse(
             summary=summary_text,

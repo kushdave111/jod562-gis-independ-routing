@@ -33,31 +33,37 @@
       "radius": 0
     },
     "service_limits": {
+      "max_alternates": 2,
       "auto": {
+        "max_alternates": 2,
         "max_distance": 5000000.0,
         "max_locations": 100,
         "max_matrix_distance": 400000.0,
         "max_matrix_locations": 100
       },
       "truck": {
+        "max_alternates": 2,
         "max_distance": 5000000.0,
         "max_locations": 100,
         "max_matrix_distance": 400000.0,
         "max_matrix_locations": 100
       },
       "motorcycle": {
+        "max_alternates": 2,
         "max_distance": 5000000.0,
         "max_locations": 100,
         "max_matrix_distance": 400000.0,
         "max_matrix_locations": 100
       },
       "bicycle": {
+        "max_alternates": 2,
         "max_distance": 500000.0,
         "max_locations": 50,
         "max_matrix_distance": 200000.0,
         "max_matrix_locations": 50
       },
       "pedestrian": {
+        "max_alternates": 2,
         "max_distance": 250000.0,
         "max_locations": 50,
         "max_matrix_distance": 50000.0,
@@ -106,7 +112,9 @@
     }
   },
   "service_limits": {
+    "max_alternates": 2,
     "pedestrian": {
+      "max_alternates": 2,
       "max_distance": 250000.0,
       "max_locations": 50,
       "max_matrix_distance": 200000.0,
