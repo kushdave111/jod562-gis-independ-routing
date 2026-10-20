@@ -267,13 +267,25 @@ class PlacesService(BaseGISService):
         chips.append(q_clean.title())
         seen_chips.add(q_lower)
 
-        # 2. Extract distinct starting phrases from candidate names
+        # 2. Extract distinct starting phrases from candidate names or secondary addresses
         for c in suggestions:
-            title = c.primary_text or c.name
+            title = (c.primary_text or c.name or "").strip()
             if title.lower().startswith(q_lower):
                 words = title.split()
                 # Take up to first 3 words for a concise query chip
-                chip_phrase = " ".join(words[:3]) if len(words) > 3 else title
+                chip_phrase = (
+                    " ".join(words[:3]).rstrip(",; -") if len(words) > 3 else title
+                )
+                if chip_phrase.lower() not in seen_chips:
+                    seen_chips.add(chip_phrase.lower())
+                    chips.append(chip_phrase)
+            elif c.secondary_text and c.secondary_text.lower().startswith(q_lower):
+                # For address, use the primary address segment (e.g. before comma)
+                first_part = c.secondary_text.split(",")[0].strip()
+                words = first_part.split()
+                chip_phrase = (
+                    " ".join(words[:3]).rstrip(",; -") if len(words) > 3 else first_part
+                )
                 if chip_phrase.lower() not in seen_chips:
                     seen_chips.add(chip_phrase.lower())
                     chips.append(chip_phrase)

@@ -79,12 +79,16 @@ class PlacesRepository(BaseRepository):
         """Build filter expressions for either PointOfInterest or PoiBuilding."""
         conditions: list[Any] = []
         if query:
-            # Expand query with synonyms for broader category/name matching
+            # Expand query with synonyms for broader category/name/address matching
             terms = expand_query(query)
-            name_conditions = [model.place_name.ilike(f"%{t}%") for t in terms]
             from sqlalchemy import or_
 
-            conditions.append(or_(*name_conditions))
+            match_conditions = []
+            for t in terms:
+                match_conditions.append(model.place_name.ilike(f"%{t}%"))
+                if hasattr(model, "full_address"):
+                    match_conditions.append(model.full_address.ilike(f"%{t}%"))
+            conditions.append(or_(*match_conditions))
         if category_group:
             if hasattr(model, "category_group"):
                 conditions.append(model.category_group == category_group)
@@ -717,22 +721,40 @@ class PlacesRepository(BaseRepository):
         # ------------------------------------------------------------------ #
         tokens = clean_query.split()
         for model in self._get_poi_models():
-            poi_sim = func.greatest(
-                *[func.similarity(model.place_name, literal(t)) for t in sim_candidates]
-            )
-            # Base clauses: substring matches + trigram matches on expanded phrases
+            sim_exprs = []
+            for t in sim_candidates:
+                sim_exprs.append(func.similarity(model.place_name, literal(t)))
+                if hasattr(model, "full_address"):
+                    sim_exprs.append(
+                        func.similarity(
+                            func.coalesce(model.full_address, literal("")), literal(t)
+                        )
+                    )
+            poi_sim = func.greatest(*sim_exprs)
+
+            # Base clauses: substring matches + trigram matches on expanded phrases (place_name & full_address)
             poi_clauses = [model.place_name.ilike(f"%{t}%") for t in syn_terms[:8]]
             poi_clauses.extend([model.place_name.op("%")(t) for t in syn_terms[:3]])
+            if hasattr(model, "full_address"):
+                poi_clauses.extend(
+                    [model.full_address.ilike(f"%{t}%") for t in syn_terms[:8]]
+                )
+                poi_clauses.extend(
+                    [model.full_address.op("%")(t) for t in syn_terms[:3]]
+                )
 
-            # Token-aware matching for multi-word queries (e.g. 'aanand enterpriz')
-            # Matches records where all transformed tokens appear anywhere in the name
+            # Token-aware matching for multi-word queries (e.g. 'aanand enterpriz', 'apollo station road')
+            # Matches records where all transformed tokens appear anywhere in place_name or full_address
             if len(tokens) > 1:
                 token_match_clauses = []
                 for tok in tokens:
                     tok_vars = generate_phonetic_variants(tok)
-                    token_match_clauses.append(
-                        or_(*[model.place_name.ilike(f"%{v}%") for v in tok_vars])
-                    )
+                    tok_or = [model.place_name.ilike(f"%{v}%") for v in tok_vars]
+                    if hasattr(model, "full_address"):
+                        tok_or.extend(
+                            [model.full_address.ilike(f"%{v}%") for v in tok_vars]
+                        )
+                    token_match_clauses.append(or_(*tok_or))
                 poi_clauses.append(and_(*token_match_clauses))
 
             poi_text_filter = or_(*poi_clauses)
@@ -807,6 +829,10 @@ class PlacesRepository(BaseRepository):
                 base_text_sim = float(text_sim or 0.0)
                 if p_name.lower().startswith(clean_query.lower()):
                     base_text_sim = min(1.0, base_text_sim + 0.20)
+                elif p.full_address and p.full_address.lower().startswith(
+                    clean_query.lower()
+                ):
+                    base_text_sim = min(1.0, base_text_sim + 0.15)
 
                 score = min(1.0, _weighted_score(base_text_sim, dist_m_f))
                 poi_candidates.append(

@@ -506,3 +506,69 @@ async def test_places_service_poi_priority_and_prefixes():
     assert res_bld.id == 18851
     assert res_bld.place_name == "Annexe Chem Private Limited"
     mock_repo.get_building_by_id.assert_awaited_with(18851)
+
+
+def test_build_poi_conditions_includes_full_address():
+    """Verify that _build_poi_conditions generates SQL conditions for both place_name and full_address."""
+    from jod562_gis_backend.models.places import PoiBuilding, PointOfInterest
+
+    mock_session = AsyncMock()
+    repo = PlacesRepository(session=mock_session)
+
+    # 1. PointOfInterest
+    poi_conds = repo._build_poi_conditions(
+        PointOfInterest,
+        query="Station Road",
+        category_group=None,
+        place_type=None,
+        center_geom=None,
+        radius_meters=1000.0,
+    )
+    assert len(poi_conds) == 1
+    sql_str = str(poi_conds[0]).lower()
+    assert "points_of_interest.place_name" in sql_str
+    assert "points_of_interest.full_address" in sql_str
+
+    # 2. PoiBuilding
+    bld_conds = repo._build_poi_conditions(
+        PoiBuilding,
+        query="Business Park",
+        category_group=None,
+        place_type=None,
+        center_geom=None,
+        radius_meters=1000.0,
+    )
+    assert len(bld_conds) == 1
+    bld_sql_str = str(bld_conds[0]).lower()
+    assert "pois_buildings.place_name" in bld_sql_str
+    assert "pois_buildings.full_address" in bld_sql_str
+
+
+@pytest.mark.asyncio
+async def test_autocomplete_chips_from_secondary_address():
+    """Verify autocomplete service derives prediction chips from address when address matches query."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_repo = AsyncMock(spec=PlacesRepository)
+
+    candidate = GeocodeCandidate(
+        id="poi_99",
+        name="Apollo Pharmacy",
+        primary_text="Apollo Pharmacy",
+        secondary_text="Station Road, Sayajiganj, Vadodara",
+        formatted_address="Apollo Pharmacy, Station Road, Sayajiganj, Vadodara",
+        place_type="pharmacy",
+        location=Coordinate(lat=22.3100, lng=73.1800),
+        confidence_score=0.88,
+        distance_meters=200.0,
+    )
+    mock_repo.forward_geocode_and_autocomplete.return_value = [candidate]
+
+    service = PlacesService(db=mock_db, redis=mock_redis, repo=mock_repo)
+    result = await service.autocomplete(query="station", limit=5)
+
+    assert result.query == "station"
+    assert len(result.suggestions) == 1
+    # First chip is query title, second chip is extracted from secondary_text
+    assert "Station" in result.query_predictions
+    assert "Station Road" in result.query_predictions
