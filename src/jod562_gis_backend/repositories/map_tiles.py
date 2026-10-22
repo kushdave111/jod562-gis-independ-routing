@@ -70,7 +70,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
         "table": "rail_networks",
         "description": "Railway tracks and lines",
         "minzoom": 8,
-        "maxzoom": 20,
+        "maxzoom": 22,
         "geom_type": "MULTILINESTRING",
         "fields": {
             "id": "Number",
@@ -85,7 +85,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
         "table": "waterbody_line",
         "description": "Linear waterways, rivers, and streams",
         "minzoom": 5,
-        "maxzoom": 20,
+        "maxzoom": 22,
         "geom_type": "MULTILINESTRING",
         "fields": {
             "id": "Number",
@@ -99,7 +99,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
         "table": "waterbody_polygon",
         "description": "Areal waterbodies, lakes, and reservoirs",
         "minzoom": 5,
-        "maxzoom": 20,
+        "maxzoom": 22,
         "geom_type": "MULTIPOLYGON",
         "fields": {
             "id": "Number",
@@ -113,7 +113,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
         "table": "transport_areas",
         "description": "Transportation hubs, depots, and terminals",
         "minzoom": 6,
-        "maxzoom": 20,
+        "maxzoom": 22,
         "geom_type": "MULTIPOLYGON",
         "fields": {
             "id": "Number",
@@ -127,7 +127,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
         "table": "lulc",
         "description": "Land use and land cover classification zones",
         "minzoom": 3,
-        "maxzoom": 20,
+        "maxzoom": 22,
         "geom_type": "MULTIPOLYGON",
         "fields": {
             "id": "Number",

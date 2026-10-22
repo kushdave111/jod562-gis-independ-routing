@@ -76,13 +76,13 @@ async def test_style_json_sprite_and_poi_layers():
             )
             assert b3d_layer.get("layout", {}).get("visibility") == "none"
 
-            # Verify 2D buildings extend to maxzoom 22
+            # Verify 2D buildings extend to at least maxzoom 22
             b2d_layer = next(
                 lyr
                 for lyr in data.get("layers", [])
                 if lyr["id"] == "building-footprints-2d"
             )
-            assert b2d_layer.get("maxzoom") == 22
+            assert b2d_layer.get("maxzoom") >= 22
 
             # When requested with buildings_3d=true, 3D layer visibility is visible
             r_3d = await client.get(

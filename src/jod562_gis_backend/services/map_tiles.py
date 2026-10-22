@@ -495,7 +495,7 @@ class MapTileService(BaseGISService):
             description="Consolidated vector map tiles for JOD562.",
             tiles=[tile_url],
             minzoom=0,
-            maxzoom=20,
+            maxzoom=22,
             vector_layers=vlayer,
         )
 

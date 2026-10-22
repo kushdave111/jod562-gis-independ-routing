@@ -12,16 +12,24 @@ def get_mapbox_style(
     Supported styles:
       - 'light' (default light theme)
       - 'dark' (high-contrast dark theme)
-      - 'satellite-hybrid' / 'hybrid' (satellite imagery raster base + vector overlays)
+      - 'satellite-hybrid' / 'hybrid' (Copernicus Sentinel-2 raster base + vector overlays)
+      - 'satellite' / 'sentinel2' (pure Copernicus Sentinel-2 satellite imagery)
       - 'topo' / 'topographic' (contour and terrain aesthetic)
     """
     normalized = (style_id or "light").lower().removesuffix(".json").strip()
     if normalized in ("dark", "night"):
         return _build_dark_style(clean_base, tile_url, buildings_3d=buildings_3d)
-    elif normalized in ("satellite", "satellite-hybrid", "hybrid"):
+    elif normalized in (
+        "satellite-hybrid",
+        "hybrid",
+        "sentinel2-hybrid",
+        "sentinel-2-hybrid",
+    ):
         return _build_satellite_hybrid_style(
             clean_base, tile_url, buildings_3d=buildings_3d
         )
+    elif normalized in ("satellite", "sentinel2", "sentinel-2", "pure-satellite"):
+        return _build_pure_satellite_style(clean_base, tile_url=tile_url)
     elif normalized in ("topo", "topographic"):
         return _build_topo_style(clean_base, tile_url, buildings_3d=buildings_3d)
     return _build_light_style(clean_base, tile_url, buildings_3d=buildings_3d)
@@ -265,7 +273,7 @@ def _build_poi_layers(theme: str = "light") -> list[dict[str, Any]]:
             "source": "jod562",
             "source-layer": "points_of_interest",
             "minzoom": 11,
-            "maxzoom": 22,
+            "maxzoom": 24,
             "filter": [
                 "any",
                 ["in", "category_group", "transport", "healthcare"],
@@ -288,7 +296,7 @@ def _build_poi_layers(theme: str = "light") -> list[dict[str, Any]]:
             "source": "jod562",
             "source-layer": "points_of_interest",
             "minzoom": 13,
-            "maxzoom": 22,
+            "maxzoom": 24,
             "filter": [
                 "any",
                 ["in", "category_group", "finance", "leisure", "education"],
@@ -312,7 +320,7 @@ def _build_poi_layers(theme: str = "light") -> list[dict[str, Any]]:
             "source": "jod562",
             "source-layer": "points_of_interest",
             "minzoom": 15,
-            "maxzoom": 22,
+            "maxzoom": 24,
             "filter": [
                 "all",
                 [
@@ -549,7 +557,7 @@ def _build_place_layers(theme: str = "light") -> list[dict[str, Any]]:
             "source": "jod562",
             "source-layer": "places_name",
             "minzoom": 12,
-            "maxzoom": 22,
+            "maxzoom": 24,
             "filter": ["in", "feature", "VILLAGE", "HAMLET", "LOCALITY NAME"],
             "layout": {
                 "text-field": bilingual_text_expr,
@@ -602,7 +610,7 @@ def _build_building_layers(
             "source": "jod562",
             "source-layer": "building_footprints",
             "minzoom": 14,
-            "maxzoom": 22,
+            "maxzoom": 24,
             "paint": {
                 "fill-color": fill_color,
                 "fill-outline-color": outline_color,
@@ -625,7 +633,7 @@ def _build_building_layers(
             "source": "jod562",
             "source-layer": "building_footprints",
             "minzoom": 16,
-            "maxzoom": 22,
+            "maxzoom": 24,
             "layout": {
                 "visibility": "visible" if buildings_3d else "none",
             },
@@ -719,7 +727,7 @@ def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
             "source": "jod562",
             "source-layer": "road_networks",
             "minzoom": 13,
-            "maxzoom": 22,
+            "maxzoom": 24,
             "filter": [
                 "!in",
                 "road_class",
@@ -758,7 +766,7 @@ def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
             "source": "jod562",
             "source-layer": "road_networks",
             "minzoom": 8,
-            "maxzoom": 22,
+            "maxzoom": 24,
             "filter": [
                 "in",
                 "road_class",
@@ -793,7 +801,7 @@ def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
             "source": "jod562",
             "source-layer": "road_networks",
             "minzoom": 4,
-            "maxzoom": 22,
+            "maxzoom": 24,
             "filter": [
                 "in",
                 "road_class",
@@ -829,7 +837,7 @@ def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
             "source": "jod562",
             "source-layer": "road_networks",
             "minzoom": 13,
-            "maxzoom": 22,
+            "maxzoom": 24,
             "filter": [
                 "!in",
                 "road_class",
@@ -868,7 +876,7 @@ def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
             "source": "jod562",
             "source-layer": "road_networks",
             "minzoom": 8,
-            "maxzoom": 22,
+            "maxzoom": 24,
             "filter": [
                 "in",
                 "road_class",
@@ -903,7 +911,7 @@ def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
             "source": "jod562",
             "source-layer": "road_networks",
             "minzoom": 4,
-            "maxzoom": 22,
+            "maxzoom": 24,
             "filter": [
                 "in",
                 "road_class",
@@ -939,7 +947,7 @@ def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
             "source": "jod562",
             "source-layer": "road_networks",
             "minzoom": 6,
-            "maxzoom": 22,
+            "maxzoom": 24,
             "layout": {
                 "symbol-placement": "line",
                 "text-field": [
@@ -977,7 +985,7 @@ def _build_light_style(
                 "type": "vector",
                 "tiles": [tile_url],
                 "minzoom": 0,
-                "maxzoom": 20,
+                "maxzoom": 22,
             }
         },
         "layers": [
@@ -992,7 +1000,7 @@ def _build_light_style(
                 "source": "jod562",
                 "source-layer": "lulc",
                 "minzoom": 3,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "fill-color": "#d8f3dc",
                     "fill-opacity": 0.6,
@@ -1004,7 +1012,7 @@ def _build_light_style(
                 "source": "jod562",
                 "source-layer": "transport_areas",
                 "minzoom": 6,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "fill-color": "#ffe8d6",
                     "fill-outline-color": "#cb997e",
@@ -1017,7 +1025,7 @@ def _build_light_style(
                 "source": "jod562",
                 "source-layer": "waterbody_polygon",
                 "minzoom": 5,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "fill-color": "#aadaff",
                     "fill-opacity": 1,
@@ -1029,7 +1037,7 @@ def _build_light_style(
                 "source": "jod562",
                 "source-layer": "waterbody_line",
                 "minzoom": 5,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "line-color": "#aadaff",
                     "line-width": [
@@ -1090,7 +1098,7 @@ def _build_light_style(
                 "source": "jod562",
                 "source-layer": "rail_networks",
                 "minzoom": 8,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "line-color": "#475569",
                     "line-width": 1.2,
@@ -1104,7 +1112,7 @@ def _build_light_style(
                 "source": "jod562",
                 "source-layer": "waterbody_polygon",
                 "minzoom": 8,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "filter": [
                     "all",
                     ["has", "name"],
@@ -1150,7 +1158,7 @@ def _build_light_style(
                 "source": "jod562",
                 "source-layer": "watermark",
                 "minzoom": 0,
-                "maxzoom": 22,
+                "maxzoom": 24,
                 "paint": {
                     "line-color": "#dc2626",
                     "line-width": 1.5,
@@ -1164,7 +1172,7 @@ def _build_light_style(
                 "source": "jod562",
                 "source-layer": "watermark",
                 "minzoom": 0,
-                "maxzoom": 22,
+                "maxzoom": 24,
                 "layout": {
                     "text-field": "{text}",
                     "text-font": ["Open Sans Bold"],
@@ -1201,7 +1209,7 @@ def _build_dark_style(
                 "type": "vector",
                 "tiles": [tile_url],
                 "minzoom": 0,
-                "maxzoom": 20,
+                "maxzoom": 22,
             }
         },
         "layers": [
@@ -1216,7 +1224,7 @@ def _build_dark_style(
                 "source": "jod562",
                 "source-layer": "lulc",
                 "minzoom": 6,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "fill-color": "#111827",
                     "fill-opacity": 0.8,
@@ -1228,7 +1236,7 @@ def _build_dark_style(
                 "source": "jod562",
                 "source-layer": "transport_areas",
                 "minzoom": 6,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "fill-color": "#1f2937",
                     "fill-outline-color": "#374151",
@@ -1241,7 +1249,7 @@ def _build_dark_style(
                 "source": "jod562",
                 "source-layer": "waterbody_polygon",
                 "minzoom": 5,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "fill-color": "#0369a1",
                     "fill-outline-color": "#38bdf8",
@@ -1254,7 +1262,7 @@ def _build_dark_style(
                 "source": "jod562",
                 "source-layer": "waterbody_line",
                 "minzoom": 5,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "line-color": "#38bdf8",
                     "line-width": 1.5,
@@ -1303,7 +1311,7 @@ def _build_dark_style(
                 "source": "jod562",
                 "source-layer": "rail_networks",
                 "minzoom": 8,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "line-color": "#64748b",
                     "line-width": 1.2,
@@ -1317,7 +1325,7 @@ def _build_dark_style(
                 "source": "jod562",
                 "source-layer": "waterbody_polygon",
                 "minzoom": 8,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "filter": [
                     "all",
                     ["has", "name"],
@@ -1361,32 +1369,36 @@ def _build_dark_style(
     }
 
 
-def _build_satellite_hybrid_style(
-    clean_base: str, tile_url: str, buildings_3d: bool = False
-) -> dict[str, Any]:
+SENTINEL2_TILE_URL = "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg"
+SENTINEL2_ATTRIBUTION = (
+    '&copy; <a href="https://s2maps.eu" target="_blank">Sentinel-2 cloudless - s2maps.eu</a> '
+    'by <a href="https://eox.at" target="_blank">EOX IT Services GmbH</a> '
+    "(Contains modified Copernicus Sentinel data)"
+)
+
+
+def _build_pure_satellite_style(clean_base: str, tile_url: str = "") -> dict[str, Any]:
+    sat_tile_url = f"{clean_base}/satellite/{{z}}/{{x}}/{{y}}.jpg"
+    if "?" in tile_url:
+        qs = tile_url.split("?", 1)[1]
+        sat_tile_url = f"{sat_tile_url}?{qs}"
+
     return {
         "version": 8,
-        "name": "JOD562 Basemap (Satellite Hybrid)",
+        "name": "JOD562 Basemap (Copernicus Sentinel-2 Satellite)",
         "metadata": {
-            "description": "Satellite Imagery with Vector Overlays for JOD562 GIS Platform",
-            "style_id": "satellite-hybrid",
+            "description": "Copernicus Sentinel-2 Cloudless Satellite Imagery for JOD562 GIS Platform",
+            "style_id": "satellite",
         },
         "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
         "sprite": f"{clean_base}/sprite",
         "sources": {
             "satellite-tiles": {
                 "type": "raster",
-                "tiles": [
-                    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-                ],
+                "tiles": [sat_tile_url],
                 "tileSize": 256,
-                "maxzoom": 19,
-            },
-            "jod562": {
-                "type": "vector",
-                "tiles": [tile_url],
-                "minzoom": 0,
-                "maxzoom": 20,
+                "maxzoom": 14,
+                "attribution": SENTINEL2_ATTRIBUTION,
             },
         },
         "layers": [
@@ -1395,7 +1407,51 @@ def _build_satellite_hybrid_style(
                 "type": "raster",
                 "source": "satellite-tiles",
                 "minzoom": 0,
+                "maxzoom": 24,
+            },
+        ],
+    }
+
+
+def _build_satellite_hybrid_style(
+    clean_base: str, tile_url: str, buildings_3d: bool = False
+) -> dict[str, Any]:
+    sat_tile_url = f"{clean_base}/satellite/{{z}}/{{x}}/{{y}}.jpg"
+    if "?" in tile_url:
+        qs = tile_url.split("?", 1)[1]
+        sat_tile_url = f"{sat_tile_url}?{qs}"
+
+    return {
+        "version": 8,
+        "name": "JOD562 Basemap (Satellite Hybrid)",
+        "metadata": {
+            "description": "Sentinel-2 Satellite Imagery with Vector Overlays for JOD562 GIS Platform",
+            "style_id": "satellite-hybrid",
+        },
+        "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
+        "sprite": f"{clean_base}/sprite",
+        "sources": {
+            "satellite-tiles": {
+                "type": "raster",
+                "tiles": [sat_tile_url],
+                "tileSize": 256,
+                "maxzoom": 14,
+                "attribution": SENTINEL2_ATTRIBUTION,
+            },
+            "jod562": {
+                "type": "vector",
+                "tiles": [tile_url],
+                "minzoom": 0,
                 "maxzoom": 22,
+            },
+        },
+        "layers": [
+            {
+                "id": "satellite-base",
+                "type": "raster",
+                "source": "satellite-tiles",
+                "minzoom": 0,
+                "maxzoom": 24,
             },
             {
                 "id": "states-border",
@@ -1449,7 +1505,7 @@ def _build_topo_style(
                 "type": "vector",
                 "tiles": [tile_url],
                 "minzoom": 0,
-                "maxzoom": 20,
+                "maxzoom": 22,
             }
         },
         "layers": [
@@ -1464,7 +1520,7 @@ def _build_topo_style(
                 "source": "jod562",
                 "source-layer": "lulc",
                 "minzoom": 6,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "fill-color": "#d8ebd4",
                     "fill-opacity": 0.75,
@@ -1476,7 +1532,7 @@ def _build_topo_style(
                 "source": "jod562",
                 "source-layer": "waterbody_polygon",
                 "minzoom": 5,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "fill-color": "#a2d2ff",
                     "fill-outline-color": "#0284c7",
@@ -1489,7 +1545,7 @@ def _build_topo_style(
                 "source": "jod562",
                 "source-layer": "waterbody_line",
                 "minzoom": 5,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "line-color": "#0284c7",
                     "line-width": 1.6,
@@ -1526,7 +1582,7 @@ def _build_topo_style(
                 "source": "jod562",
                 "source-layer": "rail_networks",
                 "minzoom": 8,
-                "maxzoom": 20,
+                "maxzoom": 24,
                 "paint": {
                     "line-color": "#57534e",
                     "line-width": 1.2,

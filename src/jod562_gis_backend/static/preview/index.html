@@ -197,9 +197,13 @@
           </div>
           <div class="select-wrapper">
             <select id="select-style-url" class="field-select">
-              <option value="/v1/tiles/style.json">JOD562 Vector Basemap (/v1/tiles/style.json)</option>
-              <option value="https://demotiles.maplibre.org/style.json">MapLibre Demo Vector Style</option>
+              <option value="/v1/tiles/style.json">JOD562 Vector Basemap (Light)</option>
+              <option value="/v1/tiles/styles/satellite-hybrid.json">JOD562 Satellite Hybrid (Sentinel-2 + Vectors)</option>
+              <option value="sentinel2-pure">Copernicus Sentinel-2 (Pure Satellite)</option>
+              <option value="/v1/tiles/styles/dark.json">JOD562 Dark Theme</option>
+              <option value="/v1/tiles/styles/topo.json">JOD562 Topographic Contours</option>
               <option value="osm-raster">OpenStreetMap (Raster Fallback)</option>
+              <option value="https://demotiles.maplibre.org/style.json">MapLibre Demo Vector Style</option>
             </select>
           </div>
           <div class="field-hint">Tiles served via local Martin engine on <code>/v1/tiles/{z}/{x}/{y}.pbf</code></div>
@@ -561,6 +565,6 @@
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 
   <!-- Studio Client Script -->
-  <script src="/static/preview/app.js"></script>
+  <script src="/static/preview/app.js?v=satellite-clean-6"></script>
 </body>
 </html>

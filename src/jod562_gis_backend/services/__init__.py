@@ -15,6 +15,11 @@ from jod562_gis_backend.services.routing import (
     RoutingServiceDep,
     get_routing_service,
 )
+from jod562_gis_backend.services.satellite_tiles import (
+    SatelliteTileService,
+    SatelliteTileServiceDep,
+    get_satellite_tile_service,
+)
 
 __all__ = [
     "BaseGISService",
@@ -27,6 +32,9 @@ __all__ = [
     "PlacesServiceDep",
     "RoutingService",
     "RoutingServiceDep",
+    "SatelliteTileService",
+    "SatelliteTileServiceDep",
     "get_map_tile_service",
     "get_routing_service",
+    "get_satellite_tile_service",
 ]

@@ -236,6 +236,7 @@ class ValhallaClient(BaseHTTPClient):
         exclude_polygons: list[list[list[float]]] | None = None,
         directions_options: dict[str, Any] | None = None,
         alternates: int = 0,
+        exclude_bridge_on_endpoints: bool = True,
     ) -> dict[str, Any]:
         """Compute a turn-by-turn route using Valhalla."""
         costing = self.map_vehicle_profile(profile)
@@ -250,15 +251,33 @@ class ValhallaClient(BaseHTTPClient):
         formatted_locations: list[dict[str, Any]] = []
         for loc in locations:
             if isinstance(loc, Coordinate):
-                formatted_locations.append(
-                    {"lon": loc.lng, "lat": loc.lat, "type": "break", "radius": 50}
-                )
+                loc_entry: dict[str, Any] = {
+                    "lon": loc.lng,
+                    "lat": loc.lat,
+                    "type": "break",
+                    "radius": 50,
+                }
+                if exclude_bridge_on_endpoints:
+                    loc_entry["search_filter"] = {
+                        "exclude_bridge": True,
+                        "exclude_tunnel": False,
+                    }
+                formatted_locations.append(loc_entry)
             elif isinstance(loc, dict):
                 loc_dict = dict(loc)
                 if "lng" in loc_dict and "lon" not in loc_dict:
                     loc_dict["lon"] = loc_dict.pop("lng")
                 loc_dict.setdefault("type", "break")
                 loc_dict.setdefault("radius", 50)
+                if (
+                    exclude_bridge_on_endpoints
+                    and "search_filter" not in loc_dict
+                    and loc_dict.get("type") == "break"
+                ):
+                    loc_dict["search_filter"] = {
+                        "exclude_bridge": True,
+                        "exclude_tunnel": False,
+                    }
                 formatted_locations.append(loc_dict)
 
         payload: dict[str, Any] = {

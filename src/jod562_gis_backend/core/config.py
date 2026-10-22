@@ -113,6 +113,12 @@ class Settings(BaseSettings):
     MARTIN_MAX_CONCURRENT_REQUESTS: int = 20
     MAP_TILE_CACHE_TTL_SECONDS: int = 86400  # 1 day
 
+    # Self-Hosted Sentinel-2 Satellite Tile Configuration
+    SENTINEL2_MBTILES_PATH: str | None = "data/tiles/sentinel2_india.mbtiles"
+    SENTINEL2_MAX_ZOOM: int = 14
+    SENTINEL2_WATERMARK_TEXT: str = "JOD562 EVALUATION ONLY"
+    SENTINEL2_CACHE_TTL_SECONDS: int = 604800  # 7 days
+
     # Routing Engine Configurations
     VALHALLA_URL: str | None = "http://localhost:8012"
     VALHALLA_TIMEOUT_SECONDS: float = 10.0

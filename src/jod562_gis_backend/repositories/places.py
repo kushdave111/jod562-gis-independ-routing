@@ -825,7 +825,7 @@ class PlacesRepository(BaseRepository):
                     p.full_address or f"{primary_text}, {secondary_text}"
                 )
 
-                # Score calculation with Prefix Boost
+                # Score calculation with Prefix Boost and Landmark Prominence Boost
                 base_text_sim = float(text_sim or 0.0)
                 if p_name.lower().startswith(clean_query.lower()):
                     base_text_sim = min(1.0, base_text_sim + 0.20)
@@ -834,7 +834,41 @@ class PlacesRepository(BaseRepository):
                 ):
                     base_text_sim = min(1.0, base_text_sim + 0.15)
 
-                score = min(1.0, _weighted_score(base_text_sim, dist_m_f))
+                p_type = (
+                    p.place_type or ("building" if model is PoiBuilding else "poi")
+                ).lower()
+                is_landmark_type = p_type in (
+                    "roundabout",
+                    "traffic_circle",
+                    "junction",
+                    "rotary",
+                    "locality",
+                    "landmark",
+                )
+                is_landmark_query = any(
+                    w in clean_query.lower()
+                    for w in (
+                        "circle",
+                        "chowk",
+                        "junction",
+                        "crossroad",
+                        "rotary",
+                        "square",
+                    )
+                )
+
+                # Prioritize true landmarks/traffic circles over commercial building/office units
+                landmark_boost = 0.0
+                if is_landmark_type:
+                    landmark_boost = 0.35 if is_landmark_query else 0.20
+                elif model is PoiBuilding or p_type == "building":
+                    if is_landmark_query and not is_landmark_type:
+                        landmark_boost = -0.10
+
+                score = min(
+                    1.0,
+                    max(0.0, _weighted_score(base_text_sim, dist_m_f) + landmark_boost),
+                )
                 poi_candidates.append(
                     GeocodeCandidate(
                         id=f"{prefix}{p.id}",
