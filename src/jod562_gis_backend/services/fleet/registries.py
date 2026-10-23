@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -22,6 +23,7 @@ from jod562_gis_backend.models.fleet import (
 from jod562_gis_backend.schemas.fleet import (
     DriverBatchCreate,
     DriverCreate,
+    DriverResponse,
     DriverUpdate,
     TelemetryPoint,
     VehicleBatchCreate,
@@ -30,12 +32,34 @@ from jod562_gis_backend.schemas.fleet import (
     VehicleCreate,
     VehicleModelCreate,
     VehicleModelUpdate,
+    VehicleResponse,
     VehicleUpdate,
 )
 from jod562_gis_backend.services.fleet.audit import record_audit_log
 from jod562_gis_backend.services.fleet.dispatch import haversine_distance_meters
+from jod562_gis_backend.services.fleet.webhooks import dispatch_webhook_event
 
 logger = logging.getLogger(__name__)
+
+
+def _dispatch_bg_webhook(
+    session: AsyncSession,
+    org_id: str | None,
+    event_type: str,
+    payload: dict[str, Any],
+) -> None:
+    if org_id:
+        try:
+            asyncio.create_task(
+                dispatch_webhook_event(
+                    session=session,
+                    org_id=org_id,
+                    event_type=event_type,
+                    payload=payload,
+                )
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Failed to spawn webhook background task: %s", e)
 
 
 # ==========================================
@@ -46,6 +70,7 @@ async def create_driver(
     data: DriverCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Driver:
     """Create a new driver under the organization schema."""
     driver = Driver(
@@ -67,6 +92,12 @@ async def create_driver(
         actor_role=actor_role,
         new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
     )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "driver.created",
+        DriverResponse.model_validate(driver).model_dump(mode="json"),
+    )
     return driver
 
 
@@ -75,6 +106,7 @@ async def create_drivers_batch(
     data: DriverBatchCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> list[Driver]:
     phones = [d.phone.strip() for d in data.drivers]
     if len(phones) != len(set(phones)):
@@ -118,6 +150,12 @@ async def create_drivers_batch(
                 "name": driver.name,
                 "phone": driver.phone,
             },
+        )
+        _dispatch_bg_webhook(
+            session,
+            org_id,
+            "driver.created",
+            DriverResponse.model_validate(driver).model_dump(mode="json"),
         )
 
     return created_drivers
@@ -166,6 +204,7 @@ async def update_driver(
     data: DriverUpdate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Driver:
     """Update driver details or operational status."""
     driver = await get_driver(session, driver_id)
@@ -193,6 +232,19 @@ async def update_driver(
         old_state=old_state,
         new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
     )
+    driver_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+    _dispatch_bg_webhook(session, org_id, "driver.updated", driver_dict)
+    if data.status is not None and data.status != old_state["status"]:
+        _dispatch_bg_webhook(
+            session,
+            org_id,
+            "driver.status_changed",
+            {
+                "driver_id": str(driver.id),
+                "previous_status": old_state["status"],
+                "current_status": driver.status,
+            },
+        )
     return driver
 
 
@@ -202,6 +254,7 @@ async def replace_driver(
     data: DriverCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Driver:
     """Full replacement update of driver specifications."""
     driver = await get_driver(session, driver_id)
@@ -224,6 +277,19 @@ async def replace_driver(
         old_state=old_state,
         new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
     )
+    driver_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+    _dispatch_bg_webhook(session, org_id, "driver.updated", driver_dict)
+    if data.status != old_state["status"]:
+        _dispatch_bg_webhook(
+            session,
+            org_id,
+            "driver.status_changed",
+            {
+                "driver_id": str(driver.id),
+                "previous_status": old_state["status"],
+                "current_status": driver.status,
+            },
+        )
     return driver
 
 
@@ -232,6 +298,7 @@ async def delete_driver(
     driver_id: uuid.UUID,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Driver:
     """Deactivate/delete driver and unpair from current vehicle."""
     driver = await get_driver(session, driver_id)
@@ -251,6 +318,12 @@ async def delete_driver(
         old_state={"status": old_status},
         new_state={"status": "inactive"},
     )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "driver.deleted",
+        DriverResponse.model_validate(driver).model_dump(mode="json"),
+    )
     return driver
 
 
@@ -260,6 +333,7 @@ async def pair_driver_vehicle(
     vehicle_id: uuid.UUID,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Driver:
     """Assign an active fleet vehicle to a driver for a shift, unpairing previous assignments."""
     driver = await get_driver(session, driver_id)
@@ -287,6 +361,15 @@ async def pair_driver_vehicle(
             actor_role=actor_role,
             details={"previous_vehicle_id": str(vehicle_id)},
         )
+        _dispatch_bg_webhook(
+            session,
+            org_id,
+            "driver.vehicle_unassigned",
+            {
+                "driver_id": str(other_driver.id),
+                "previous_vehicle_id": str(vehicle_id),
+            },
+        )
 
     old_vehicle_id = (
         str(driver.current_vehicle_id) if driver.current_vehicle_id else None
@@ -304,6 +387,16 @@ async def pair_driver_vehicle(
         old_state={"current_vehicle_id": old_vehicle_id},
         new_state={"current_vehicle_id": str(vehicle.id)},
         details={"vehicle_plate": vehicle.plate_number},
+    )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "driver.vehicle_assigned",
+        {
+            "driver_id": str(driver.id),
+            "vehicle_id": str(vehicle.id),
+            "plate_number": vehicle.plate_number,
+        },
     )
     return driver
 
@@ -589,6 +682,7 @@ async def create_vehicle(
     data: VehicleCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Vehicle:
     """Register a vehicle under the organization schema."""
     # Check plate uniqueness
@@ -647,6 +741,12 @@ async def create_vehicle(
             "vehicle_class": vehicle.vehicle_class,
         },
     )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "vehicle.created",
+        VehicleResponse.model_validate(vehicle).model_dump(mode="json"),
+    )
     return vehicle
 
 
@@ -655,6 +755,7 @@ async def create_vehicles_batch(
     data: VehicleBatchCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> list[Vehicle]:
     """Register a batch of fleet vehicles atomically in the organization schema."""
     plates = [v.plate_number.strip().upper() for v in data.vehicles]
@@ -722,6 +823,12 @@ async def create_vehicles_batch(
                 "vehicle_class": veh.vehicle_class,
             },
         )
+        _dispatch_bg_webhook(
+            session,
+            org_id,
+            "vehicle.created",
+            VehicleResponse.model_validate(veh).model_dump(mode="json"),
+        )
 
     return created_vehicles
 
@@ -772,6 +879,7 @@ async def update_vehicle(
     data: VehicleUpdate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Vehicle:
     """Update vehicle specifications or maintenance status."""
     vehicle = await get_vehicle(session, vehicle_id)
@@ -821,6 +929,12 @@ async def update_vehicle(
         old_state=old_state,
         new_state={"is_active": vehicle.is_active, "odometer_km": vehicle.odometer_km},
     )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "vehicle.updated",
+        VehicleResponse.model_validate(vehicle).model_dump(mode="json"),
+    )
     return vehicle
 
 
@@ -830,6 +944,7 @@ async def replace_vehicle(
     data: VehicleCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Vehicle:
     """Full replacement update of vehicle specifications."""
     vehicle = await get_vehicle(session, vehicle_id)
@@ -882,6 +997,12 @@ async def replace_vehicle(
             "vehicle_class": vehicle.vehicle_class,
         },
     )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "vehicle.updated",
+        VehicleResponse.model_validate(vehicle).model_dump(mode="json"),
+    )
     return vehicle
 
 
@@ -890,6 +1011,7 @@ async def delete_vehicle(
     vehicle_id: uuid.UUID,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Vehicle:
     """Deactivate vehicle and unpair any drivers."""
     vehicle = await get_vehicle(session, vehicle_id)
@@ -901,6 +1023,15 @@ async def delete_vehicle(
     drivers = list(res.scalars().all())
     for d in drivers:
         d.current_vehicle_id = None
+        _dispatch_bg_webhook(
+            session,
+            org_id,
+            "driver.vehicle_unassigned",
+            {
+                "driver_id": str(d.id),
+                "previous_vehicle_id": str(vehicle_id),
+            },
+        )
 
     await session.flush()
     await record_audit_log(
@@ -912,6 +1043,12 @@ async def delete_vehicle(
         actor_role=actor_role,
         old_state={"is_active": True},
         new_state={"is_active": False},
+    )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "vehicle.deleted",
+        VehicleResponse.model_validate(vehicle).model_dump(mode="json"),
     )
     return vehicle
 

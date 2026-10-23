@@ -1,14 +1,12 @@
 import logging
-from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
-from jod562_gis_backend.core.config import settings
+from jod562_gis_backend.auth.dependencies import verify_internal_secret
 from jod562_gis_backend.core.exceptions import (
     BadRequestError,
-    InsufficientPermissionsError,
 )
 from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.db.tenant import ensure_org_schema
@@ -34,16 +32,6 @@ class ApiKeySyncRequest(BaseModel):
         default=True,
         description="Automatically provision PostgreSQL tenant schema and fleet tables",
     )
-
-
-def verify_internal_secret(
-    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
-) -> None:
-    """Validate internal service secret for service-to-service replication calls."""
-    if not x_internal_secret or x_internal_secret != settings.INTERNAL_SERVICE_SECRET:
-        raise InsufficientPermissionsError(
-            "Invalid or missing 'X-Internal-Secret' header"
-        )
 
 
 @router.post(

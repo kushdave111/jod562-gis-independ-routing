@@ -18,7 +18,7 @@ _PROVISION_LOCK = asyncio.Lock()
 
 
 def get_fleet_table_classes() -> list[type[Base]]:
-    """Automatically discover all SQLAlchemy model classes defined in fleet models."""
+    """Automatically discover all SQLAlchemy model classes defined in fleet models that belong to tenant schemas."""
     return [
         obj
         for _, obj in inspect.getmembers(fleet_models, inspect.isclass)
@@ -27,6 +27,7 @@ def get_fleet_table_classes() -> list[type[Base]]:
             and obj is not Base
             and hasattr(obj, "__table__")
             and obj.__module__ == fleet_models.__name__
+            and getattr(obj.__table__, "schema", None) is None
         )
     ]
 
@@ -37,7 +38,11 @@ def get_fleet_tables() -> list[Table]:
         getattr(c, "__tablename__", getattr(c.__table__, "name", ""))
         for c in get_fleet_table_classes()
     }
-    return [t for t in Base.metadata.sorted_tables if t.name in fleet_table_names]
+    return [
+        t
+        for t in Base.metadata.sorted_tables
+        if t.name in fleet_table_names and getattr(t, "schema", None) is None
+    ]
 
 
 # Alias for backward compatibility
@@ -113,11 +118,37 @@ async def _create_schema_and_tables(conn: AsyncConnection, schema_name: str) -> 
 
     # Helper function executed synchronously via run_sync
     def _sync_create_tables(sync_conn: Any) -> None:
-        # Set search path on connection so tables without schema prefix resolve to this schema
-        sync_conn.execute(text(f'SET search_path TO "{schema_name}", public;'))
+        # Set search path on connection so tables without schema prefix resolve to this schema and common
+        sync_conn.execute(text(f'SET search_path TO "{schema_name}", common, public;'))
         Base.metadata.create_all(sync_conn, tables=get_fleet_tables(), checkfirst=True)
 
     await conn.run_sync(_sync_create_tables)
+
+    # Ensure missing columns on tables created prior to newer model definitions are added
+    migration_ddls = [
+        # vehicles table
+        f'ALTER TABLE "{schema_name}"."vehicles" ADD COLUMN IF NOT EXISTS model_id UUID REFERENCES "common"."vehicle_models"(id) ON DELETE SET NULL;',
+        f'ALTER TABLE "{schema_name}"."vehicles" ADD COLUMN IF NOT EXISTS vin VARCHAR(64);',
+        f'ALTER TABLE "{schema_name}"."vehicles" ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT \'available\';',
+        f'ALTER TABLE "{schema_name}"."vehicles" ADD COLUMN IF NOT EXISTS height_m DOUBLE PRECISION;',
+        f'ALTER TABLE "{schema_name}"."vehicles" ADD COLUMN IF NOT EXISTS gross_weight_tons DOUBLE PRECISION;',
+        f'CREATE UNIQUE INDEX IF NOT EXISTS ix_{schema_name[:40]}_vehicles_vin ON "{schema_name}"."vehicles" (vin);',
+        f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:40]}_vehicles_model_id ON "{schema_name}"."vehicles" (model_id);',
+        f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:40]}_vehicles_status ON "{schema_name}"."vehicles" (status);',
+        # delivery_vehicles table
+        f'ALTER TABLE "{schema_name}"."delivery_vehicles" ADD COLUMN IF NOT EXISTS vehicle_id UUID REFERENCES "{schema_name}"."vehicles"(id) ON DELETE SET NULL;',
+        f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:40]}_delivery_vehicles_vehicle_id ON "{schema_name}"."delivery_vehicles" (vehicle_id);',
+    ]
+    for ddl in migration_ddls:
+        try:
+            await conn.execute(text(ddl))
+        except Exception as exc:
+            logger.debug(
+                "Schema %s column migration DDL notice: %s",
+                schema_name,
+                exc,
+            )
+
     fleet_tables = get_fleet_tables()
     logger.info(
         "Successfully provisioned schema %s with %d fleet tables.",
@@ -127,8 +158,8 @@ async def _create_schema_and_tables(conn: AsyncConnection, schema_name: str) -> 
 
 
 async def set_tenant_search_path(session: AsyncSession, schema_name: str) -> None:
-    """Set the session's active search_path to the org's schema and public."""
-    await session.execute(text(f'SET search_path TO "{schema_name}", public;'))
+    """Set the session's active search_path to the org's schema, common, and public."""
+    await session.execute(text(f'SET search_path TO "{schema_name}", common, public;'))
 
 
 async def list_org_schemas(

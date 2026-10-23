@@ -110,26 +110,27 @@ def categorize_endpoint(path: str, method: str) -> tuple[str, str]:
             "Pillar 1: Consumer & Developer GIS APIs",
             "Group 7: Routing, Directions & Navigation",
         )
+    if path.startswith("/v1/user/vehicles"):
+        return (
+            "Pillar 1: Consumer & Developer GIS APIs",
+            "Group 8: Consumer Vehicles & Garage",
+        )
+    if path.startswith("/v1/vehicles"):
+        return (
+            "Pillar 1: Consumer & Developer GIS APIs",
+            "Group 9: Vehicle Specifications & Brand Catalog",
+        )
 
     # Fleet Engine groups
     if path.startswith("/v1/fleet/tenants"):
         return (
             "Pillar 2: Enterprise Fleet Engine & Operations",
-            "Group 8: Tenant Provisioning & Schema Isolation",
+            "Group 10: Tenant Provisioning & Schema Isolation",
         )
     if path.startswith("/v1/fleet/drivers"):
         return (
             "Pillar 2: Enterprise Fleet Engine & Operations",
-            "Group 9: Driver Registries & Vehicle Pairing",
-        )
-    if (
-        path.startswith("/v1/fleet/brands")
-        or path.startswith("/v1/fleet/models")
-        or path.startswith("/v1/fleet/catalog")
-    ):
-        return (
-            "Pillar 2: Enterprise Fleet Engine & Operations",
-            "Group 10: Vehicle Catalog (Brands & Models)",
+            "Group 11: Driver Registries & Vehicle Pairing",
         )
     if path.startswith("/v1/fleet/vehicles"):
         return (

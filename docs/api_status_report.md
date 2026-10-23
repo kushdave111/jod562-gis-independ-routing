@@ -5,22 +5,22 @@
 
 ## Executive Summary
 
-This report presents an exhaustive, audit-ready status breakdown of all **145 API interfaces** across **115 distinct route paths** created in the `jod562-gis-backend` platform.
+This report presents an exhaustive, audit-ready status breakdown of all **154 API interfaces** across **121 distinct route paths** created in the `jod562-gis-backend` platform.
 Every endpoint listed below is fully implemented, mounted, covered by automated integration test suites, and operates under strict multi-tenant database isolation.
 
 ### High-Level Pillar Distribution
 
 | Pillar | Focus Area | API Count | Protocols Supported | Multi-Tenant Model |
 | :--- | :--- | :--- | :--- | :--- |
-| **Pillar 1: Consumer & Developer GIS APIs** | Places, Geocoding, Navigation, Vector/Satellite Tiles, Static Maps, Roads, Timezone | **47 APIs** | REST JSON, Vector MVT, Raster WebP/JPEG, SSE, WebSocket | API Key / User Token / Public evaluation |
-| **Pillar 2: Enterprise Fleet Engine & Operations** | Multi-Tenant Fleet, Drivers, Vehicles, Tasks, Trips, Dispatch Matching, Live Tracking, Geofences, Webhooks, Tour Optimization, Analytics | **86 APIs** | REST JSON, Real-Time Fleet WebSocket | Strict PostgreSQL Schema-per-Org (`org_<id>`) |
+| **Pillar 1: Consumer & Developer GIS APIs** | Places, Geocoding, Navigation, Vector/Satellite Tiles, Static Maps, Roads, Timezone | **61 APIs** | REST JSON, Vector MVT, Raster WebP/JPEG, SSE, WebSocket | API Key / User Token / Public evaluation |
+| **Pillar 2: Enterprise Fleet Engine & Operations** | Multi-Tenant Fleet, Drivers, Vehicles, Tasks, Trips, Dispatch Matching, Live Tracking, Geofences, Webhooks, Tour Optimization, Analytics | **81 APIs** | REST JSON, Real-Time Fleet WebSocket | Strict PostgreSQL Schema-per-Org (`org_<id>`) |
 | **Pillar 3: Core System & Infrastructure** | System Health, PostGIS/Redis status, Dual-Auth verification, Prometheus Metrics, Key Hash Replication, Cache Invalidation | **12 APIs** | REST JSON, Prometheus exposition, Internal Secret | System Global & Replication Replica |
-| **TOTAL PLATFORM APIS** | **Complete Platform Capability Surface** | **145 APIs** | **REST, SSE, WebSocket, Binary** | **100% Production Ready** |
+| **TOTAL PLATFORM APIS** | **Complete Platform Capability Surface** | **154 APIs** | **REST, SSE, WebSocket, Binary** | **100% Production Ready** |
 
 ```mermaid
 pie title Total Platform APIs by Functional Category
-    "Fleet Engine & Operations (86)" : 86
-    "Consumer & Developer GIS (47)" : 47
+    "Fleet Engine & Operations (81)" : 81
+    "Consumer & Developer GIS (61)" : 61
     "System & Replication Infrastructure (12)" : 12
 ```
 
@@ -110,15 +110,39 @@ pie title Total Platform APIs by Functional Category
 | 8 | `POST` | `/v1/route/optimize` | REST (JSON) | Authenticated (Bearer JWT or API Key) | Multi-Stop Route Optimizer (CVRP/VRPTW) | 100% Production Ready |
 | 9 | `WEBSOCKET` | `/v1/route/ws/navigation/{session_id}` | WebSocket (Bi-directional) | Bearer JWT or API Key (Public for ?share=true) | Websocket Navigation | 100% Production Ready |
 
+### Group 8: Consumer Vehicles & Garage (6 APIs)
+
+| # | Method | Endpoint Path | Protocol | Authentication | Feature / Operation Description | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | `GET` | `/v1/user/vehicles` | REST (JSON) | Bearer JWT (User Token) | List authenticated user's vehicles | 100% Production Ready |
+| 2 | `POST` | `/v1/user/vehicles` | REST (JSON) | Bearer JWT (User Token) | Register a personal vehicle | 100% Production Ready |
+| 3 | `GET` | `/v1/user/vehicles/{vehicle_id}` | REST (JSON) | Bearer JWT (User Token) | Get user vehicle details | 100% Production Ready |
+| 4 | `PATCH` | `/v1/user/vehicles/{vehicle_id}` | REST (JSON) | Bearer JWT (User Token) | Update user vehicle profile | 100% Production Ready |
+| 5 | `DELETE` | `/v1/user/vehicles/{vehicle_id}` | REST (JSON) | Bearer JWT (User Token) | Delete user vehicle (soft-delete) | 100% Production Ready |
+| 6 | `POST` | `/v1/user/vehicles/{vehicle_id}/default` | REST (JSON) | Bearer JWT (User Token) | Set vehicle as primary default | 100% Production Ready |
+
+### Group 9: Vehicle Specifications & Brand Catalog (8 APIs)
+
+| # | Method | Endpoint Path | Protocol | Authentication | Feature / Operation Description | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | `GET` | `/v1/vehicles/brands` | REST (JSON) | Optional (Public evaluation or Authenticated) | List OEM vehicle brands catalog | 100% Production Ready |
+| 2 | `POST` | `/v1/vehicles/brands` | REST (JSON) | Internal Secret (X-Internal-Secret) | Create new vehicle brand in catalog (Admin only) | 100% Production Ready |
+| 3 | `GET` | `/v1/vehicles/brands/{brand_id}` | REST (JSON) | Optional (Public evaluation or Authenticated) | Get vehicle brand details | 100% Production Ready |
+| 4 | `PATCH` | `/v1/vehicles/brands/{brand_id}` | REST (JSON) | Internal Secret (X-Internal-Secret) | Update vehicle brand details (Admin only) | 100% Production Ready |
+| 5 | `GET` | `/v1/vehicles/models` | REST (JSON) | Optional (Public evaluation or Authenticated) | List vehicle models catalog | 100% Production Ready |
+| 6 | `POST` | `/v1/vehicles/models` | REST (JSON) | Internal Secret (X-Internal-Secret) | Create new vehicle model in catalog (Admin only) | 100% Production Ready |
+| 7 | `GET` | `/v1/vehicles/models/{model_id}` | REST (JSON) | Optional (Public evaluation or Authenticated) | Get vehicle model details | 100% Production Ready |
+| 8 | `PATCH` | `/v1/vehicles/models/{model_id}` | REST (JSON) | Internal Secret (X-Internal-Secret) | Update vehicle model specifications (Admin only) | 100% Production Ready |
+
 ## Pillar 2: Enterprise Fleet Engine & Operations
 
-### Group 8: Tenant Provisioning & Schema Isolation (1 APIs)
+### Group 10: Tenant Provisioning & Schema Isolation (1 APIs)
 
 | # | Method | Endpoint Path | Protocol | Authentication | Feature / Operation Description | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | 1 | `POST` | `/v1/fleet/tenants/provision` | REST (JSON) | Authenticated (Bearer JWT or API Key) | Explicitly provision an organization-isolated PostgreSQL schema and all 7 fleet tables. | 100% Production Ready |
 
-### Group 9: Driver Registries & Vehicle Pairing (9 APIs)
+### Group 11: Driver Registries & Vehicle Pairing (9 APIs)
 
 | # | Method | Endpoint Path | Protocol | Authentication | Feature / Operation Description | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -131,20 +155,6 @@ pie title Total Platform APIs by Functional Category
 | 7 | `PATCH` | `/v1/fleet/drivers/{id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Update driver attributes or operational status. | 100% Production Ready |
 | 8 | `DELETE` | `/v1/fleet/drivers/{id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Deactivate / delete a driver from the organization fleet. | 100% Production Ready |
 | 9 | `POST` | `/v1/fleet/drivers/{id}/pair-vehicle` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Assign a vehicle to a driver for a shift. | 100% Production Ready |
-
-### Group 10: Vehicle Catalog (Brands & Models) (9 APIs)
-
-| # | Method | Endpoint Path | Protocol | Authentication | Feature / Operation Description | Status |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | `POST` | `/v1/fleet/brands` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Register a new vehicle OEM brand in the catalog. | 100% Production Ready |
-| 2 | `GET` | `/v1/fleet/brands` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | List vehicle OEM brands in catalog. | 100% Production Ready |
-| 3 | `GET` | `/v1/fleet/brands/{brand_id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Get vehicle OEM brand by ID. | 100% Production Ready |
-| 4 | `PATCH` | `/v1/fleet/brands/{brand_id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Update vehicle OEM brand details. | 100% Production Ready |
-| 5 | `POST` | `/v1/fleet/catalog/seed` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Seed or update standard Indian OEM brands and commercial vehicle models. | 100% Production Ready |
-| 6 | `POST` | `/v1/fleet/models` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Register a new vehicle model under a brand. | 100% Production Ready |
-| 7 | `GET` | `/v1/fleet/models` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | List vehicle models in catalog. | 100% Production Ready |
-| 8 | `GET` | `/v1/fleet/models/{model_id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Get vehicle model specifications by ID. | 100% Production Ready |
-| 9 | `PATCH` | `/v1/fleet/models/{model_id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Update vehicle model specifications. | 100% Production Ready |
 
 ### Group 11: Enterprise Fleet Vehicles (13 APIs)
 
@@ -229,7 +239,7 @@ pie title Total Platform APIs by Functional Category
 | 4 | `DELETE` | `/v1/fleet/geofences/{geofence_id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Delete a geofence. | 100% Production Ready |
 | 5 | `POST` | `/v1/fleet/sos` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Trigger high-priority driver SOS emergency signal with multi-channel fan-out. | 100% Production Ready |
 
-### Group 17: Webhooks & Event Notifications (8 APIs)
+### Group 17: Webhooks & Event Notifications (12 APIs)
 
 | # | Method | Endpoint Path | Protocol | Authentication | Feature / Operation Description | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -237,10 +247,14 @@ pie title Total Platform APIs by Functional Category
 | 2 | `GET` | `/v1/fleet/events/{id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Get single operational fleet event by integer ID. | 100% Production Ready |
 | 3 | `POST` | `/v1/fleet/webhooks` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Register a webhook endpoint for organization fleet events. | 100% Production Ready |
 | 4 | `GET` | `/v1/fleet/webhooks` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | List registered webhooks for the organization. | 100% Production Ready |
-| 5 | `GET` | `/v1/fleet/webhooks/{id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Get webhook subscription details by ID. | 100% Production Ready |
-| 6 | `PUT` | `/v1/fleet/webhooks/{id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Full update / replace a webhook subscription. | 100% Production Ready |
-| 7 | `PATCH` | `/v1/fleet/webhooks/{id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Partial update of a webhook subscription. | 100% Production Ready |
-| 8 | `DELETE` | `/v1/fleet/webhooks/{id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Delete a webhook subscription. | 100% Production Ready |
+| 5 | `GET` | `/v1/fleet/webhooks/deliveries` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | List webhook delivery execution logs and call history for the organization. | 100% Production Ready |
+| 6 | `GET` | `/v1/fleet/webhooks/event-types` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | List all supported webhook event types, descriptions, and payload schemas for registering webhooks. | 100% Production Ready |
+| 7 | `GET` | `/v1/fleet/webhooks/{id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Get webhook subscription details by ID. | 100% Production Ready |
+| 8 | `PUT` | `/v1/fleet/webhooks/{id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Full update / replace a webhook subscription. | 100% Production Ready |
+| 9 | `PATCH` | `/v1/fleet/webhooks/{id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Partial update of a webhook subscription. | 100% Production Ready |
+| 10 | `DELETE` | `/v1/fleet/webhooks/{id}` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Delete a webhook subscription. | 100% Production Ready |
+| 11 | `GET` | `/v1/fleet/webhooks/{id}/deliveries` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | List historical delivery attempts and execution logs for a specific webhook. | 100% Production Ready |
+| 12 | `POST` | `/v1/fleet/webhooks/{id}/test` | REST (JSON) | Enterprise Org Auth (JWT/Key bound to Org) | Send an immediate test event ping to verify webhook receiver endpoint and log result in delivery history. | 100% Production Ready |
 
 ### Group 18: Route Tour Optimization (CVRP/VRPTW) (1 APIs)
 

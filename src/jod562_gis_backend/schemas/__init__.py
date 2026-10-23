@@ -8,7 +8,9 @@ from jod562_gis_backend.schemas.common import (
     PaginationMeta,
 )
 from jod562_gis_backend.schemas.fleet import (
+    WEBHOOK_EVENT_CATALOG,
     AuditLogResponse,
+    CatalogSeedRequest,
     DispatchMatchRequest,
     DispatchMatchResponse,
     DriverBatchCreate,
@@ -44,7 +46,12 @@ from jod562_gis_backend.schemas.fleet import (
     VehicleResponse,
     VehicleUpdate,
     WebhookCreate,
+    WebhookEventCatalogResponse,
+    WebhookEventCategory,
+    WebhookEventType,
+    WebhookEventTypeInfo,
     WebhookResponse,
+    WebhookUpdate,
 )
 from jod562_gis_backend.schemas.geojson import (
     BBox,
@@ -128,6 +135,7 @@ __all__ = [
     "AuditLogResponse",
     "AutocompleteResponse",
     "BBox",
+    "CatalogSeedRequest",
     "Coordinate",
     "CostOverlaySummary",
     "DispatchMatchRequest",
@@ -229,7 +237,13 @@ __all__ = [
     "VehicleResponse",
     "VehicleUpdate",
     "VectorLayerSchema",
+    "WEBHOOK_EVENT_CATALOG",
     "WebhookCreate",
+    "WebhookEventCatalogResponse",
+    "WebhookEventCategory",
+    "WebhookEventType",
+    "WebhookEventTypeInfo",
     "WebhookResponse",
+    "WebhookUpdate",
     "to_geojson_geometry",
 ]

@@ -1,5 +1,6 @@
 from enum import StrEnum
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -248,6 +249,10 @@ class RouteDirectionsRequest(BaseModel):
         ge=1,
         le=3,
         description="Maximum number of alternative routes to compute (1-3, default 2)",
+    )
+    vehicle_id: UUID | None = Field(
+        default=None,
+        description="Optional saved personal vehicle ID from common.user_vehicles for auto-profile & EV tuning",
     )
 
 

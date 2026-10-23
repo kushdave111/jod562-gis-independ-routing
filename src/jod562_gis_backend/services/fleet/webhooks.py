@@ -195,13 +195,16 @@ async def delete_webhook(
 
 
 async def _send_single_webhook(
+    webhook_id: uuid.UUID,
     url: str,
     secret: str,
     org_id: str,
     event_type: str,
     payload_bytes: bytes,
-) -> None:
-    """Asynchronously post a signed webhook payload."""
+    payload_dict: dict[str, Any],
+) -> dict[str, Any]:
+    """Asynchronously post a signed webhook payload and record delivery log."""
+    start_time = time.perf_counter()
     timestamp = int(time.time())
     sig = generate_webhook_signature(secret, payload_bytes, timestamp)
     headers = {
@@ -211,10 +214,18 @@ async def _send_single_webhook(
         "X-Fleet-Signature": f"t={timestamp},v1={sig}",
     }
 
+    status_code: int | None = None
+    response_body: str | None = None
+    error_msg: str | None = None
+    is_success = False
+
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.post(url, content=payload_bytes, headers=headers)
-            if resp.status_code >= 400:
+            status_code = resp.status_code
+            is_success = 200 <= status_code < 300
+            response_body = resp.text[:1000] if resp.text else None
+            if not is_success:
                 logger.warning(
                     "Webhook endpoint %s returned HTTP %s for event %s",
                     url,
@@ -222,7 +233,49 @@ async def _send_single_webhook(
                     event_type,
                 )
     except Exception as e:  # noqa: BLE001
+        error_msg = str(e)[:500]
         logger.warning("Failed to dispatch webhook to %s: %s", url, e)
+
+    duration_ms = int((time.perf_counter() - start_time) * 1000)
+
+    # Persist delivery history log in organization schema
+    try:
+        from jod562_gis_backend.db.session import AsyncSessionLocal
+        from jod562_gis_backend.db.tenant import (
+            sanitize_schema_name,
+            set_tenant_search_path,
+        )
+        from jod562_gis_backend.models.fleet import WebhookDeliveryLog
+
+        async with AsyncSessionLocal() as bg_session:
+            schema = sanitize_schema_name(org_id)
+            await set_tenant_search_path(bg_session, schema)
+            log_entry = WebhookDeliveryLog(
+                webhook_id=webhook_id,
+                event_type=event_type,
+                target_url=url,
+                status_code=status_code,
+                is_success=is_success,
+                execution_duration_ms=duration_ms,
+                payload_json=payload_dict,
+                response_body=response_body,
+                error_message=error_msg,
+            )
+            bg_session.add(log_entry)
+            await bg_session.commit()
+    except Exception as log_err:  # noqa: BLE001
+        logger.debug("Failed to record webhook delivery log: %s", log_err)
+
+    return {
+        "webhook_id": str(webhook_id),
+        "event_type": event_type,
+        "target_url": url,
+        "status_code": status_code,
+        "is_success": is_success,
+        "execution_duration_ms": duration_ms,
+        "response_body": response_body,
+        "error_message": error_msg,
+    }
 
 
 async def dispatch_webhook_event(
@@ -236,10 +289,14 @@ async def dispatch_webhook_event(
     res = await session.execute(stmt)
     subs = list(res.scalars().all())
 
+    category_wildcard = f"{event_type.split('.')[0]}.*" if "." in event_type else None
+
     matching = [
         s
         for s in subs
-        if event_type in s.subscribed_events or "*" in s.subscribed_events
+        if event_type in s.subscribed_events
+        or "*" in s.subscribed_events
+        or (category_wildcard and category_wildcard in s.subscribed_events)
     ]
     if not matching:
         return 0
@@ -255,12 +312,73 @@ async def dispatch_webhook_event(
     for sub in matching:
         asyncio.create_task(
             _send_single_webhook(
+                webhook_id=sub.id,
                 url=sub.url,
                 secret=sub.secret_token,
                 org_id=org_id,
                 event_type=event_type,
                 payload_bytes=payload_bytes,
+                payload_dict=envelope,
             )
         )
 
     return len(matching)
+
+
+async def send_test_webhook(
+    session: AsyncSession,
+    webhook_id: uuid.UUID,
+    org_id: str,
+    event_type: str = "webhook.test",
+    custom_payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Manually dispatch a signed test ping event to verify webhook receiver endpoint."""
+    sub = await get_webhook(session, webhook_id)
+    payload_data = custom_payload or {
+        "test": True,
+        "message": "Ping event from JOD562 GIS Fleet Engine",
+        "webhook_id": str(sub.id),
+        "target_url": sub.url,
+        "dispatched_at": int(time.time()),
+    }
+    envelope = {
+        "event": event_type,
+        "org_id": org_id,
+        "timestamp": int(time.time()),
+        "data": payload_data,
+    }
+    payload_bytes = orjson.dumps(envelope)
+    return await _send_single_webhook(
+        webhook_id=sub.id,
+        url=sub.url,
+        secret=sub.secret_token,
+        org_id=org_id,
+        event_type=event_type,
+        payload_bytes=payload_bytes,
+        payload_dict=envelope,
+    )
+
+
+async def list_webhook_deliveries(
+    session: AsyncSession,
+    webhook_id: uuid.UUID | None = None,
+    is_success: bool | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[Any]:
+    """Retrieve historical delivery attempts for a webhook or organization."""
+    from jod562_gis_backend.models.fleet import WebhookDeliveryLog
+
+    stmt = (
+        select(WebhookDeliveryLog)
+        .order_by(WebhookDeliveryLog.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    if webhook_id:
+        stmt = stmt.where(WebhookDeliveryLog.webhook_id == webhook_id)
+    if is_success is not None:
+        stmt = stmt.where(WebhookDeliveryLog.is_success == is_success)
+
+    res = await session.execute(stmt)
+    return list(res.scalars().all())

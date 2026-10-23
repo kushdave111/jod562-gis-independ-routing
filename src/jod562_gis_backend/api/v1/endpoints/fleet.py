@@ -22,9 +22,13 @@ from jod562_gis_backend.auth.dependencies import (
 from jod562_gis_backend.auth.jwt import verify_user_token
 from jod562_gis_backend.core.exceptions import BadRequestError
 from jod562_gis_backend.core.responses import success_response
-from jod562_gis_backend.db.tenant import ensure_org_schema, get_fleet_tables
+from jod562_gis_backend.db.tenant import (
+    ensure_org_schema,
+    get_fleet_tables,
+)
 from jod562_gis_backend.schemas.common import PaginationMeta
 from jod562_gis_backend.schemas.fleet import (
+    WEBHOOK_EVENT_CATALOG,
     AuditLogResponse,
     DeliveryVehicleCreate,
     DeliveryVehicleResponse,
@@ -57,21 +61,18 @@ from jod562_gis_backend.schemas.fleet import (
     TripWaypointUpdateRequest,
     VehicleAssignTasksRequest,
     VehicleBatchCreate,
-    VehicleBrandCreate,
-    VehicleBrandResponse,
-    VehicleBrandUpdate,
     VehicleCreate,
     VehicleLocationUpdateRequest,
-    VehicleModelCreate,
-    VehicleModelResponse,
-    VehicleModelUpdate,
     VehicleResponse,
     VehicleSearchRequest,
     VehicleTelemetryBatch,
     VehicleUnassignTasksRequest,
     VehicleUpdate,
     WebhookCreate,
+    WebhookDeliveryResponse,
+    WebhookEventCatalogResponse,
     WebhookResponse,
+    WebhookTestRequest,
     WebhookUpdate,
 )
 from jod562_gis_backend.services.fleet import (
@@ -86,8 +87,6 @@ from jod562_gis_backend.services.fleet import (
     create_tasks_batch,
     create_trip_manual,
     create_vehicle,
-    create_vehicle_brand,
-    create_vehicle_model,
     create_vehicles_batch,
     create_webhook,
     delete_delivery_vehicle,
@@ -115,9 +114,7 @@ from jod562_gis_backend.services.fleet import (
     get_trip_breadcrumbs,
     get_trip_replay,
     get_vehicle,
-    get_vehicle_brand,
     get_vehicle_history,
-    get_vehicle_model,
     get_webhook,
     ingest_telemetry_batch,
     ingest_vehicle_telemetry,
@@ -127,9 +124,8 @@ from jod562_gis_backend.services.fleet import (
     list_geofences,
     list_tasks,
     list_trips,
-    list_vehicle_brands,
-    list_vehicle_models,
     list_vehicles,
+    list_webhook_deliveries,
     list_webhooks,
     mark_task_arrived,
     mark_task_completed,
@@ -142,7 +138,7 @@ from jod562_gis_backend.services.fleet import (
     replace_vehicle,
     replace_webhook,
     search_nearby_vehicles,
-    seed_default_vehicle_catalog,
+    send_test_webhook,
     suggest_vehicles_for_task,
     transition_task_status,
     trigger_sos_alert,
@@ -154,9 +150,7 @@ from jod562_gis_backend.services.fleet import (
     update_trip,
     update_trip_waypoint,
     update_vehicle,
-    update_vehicle_brand,
     update_vehicle_location,
-    update_vehicle_model,
     update_webhook,
 )
 
@@ -211,6 +205,7 @@ async def api_create_driver(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -231,6 +226,7 @@ async def api_create_drivers_batch(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -293,6 +289,7 @@ async def api_replace_driver(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -315,6 +312,7 @@ async def api_update_driver(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -335,6 +333,7 @@ async def api_delete_driver(
         driver_id=id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -358,220 +357,12 @@ async def api_pair_driver_vehicle(
         vehicle_id=data.vehicle_id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
         DriverResponse.model_validate(driver).model_dump(), request_id=request_id
     ).model_dump()
-
-
-# ==========================================
-# 1.5. Vehicle Brand & Model Catalog
-# ==========================================
-@router.post("/brands", status_code=status.HTTP_201_CREATED)
-async def api_create_vehicle_brand(
-    request: Request,
-    data: VehicleBrandCreate,
-    session: OrgDbSessionDep,
-    principal: OrgPrincipalDep,
-) -> dict:
-    """Register a new vehicle OEM brand in the catalog."""
-    brand = await create_vehicle_brand(
-        session=session,
-        data=data,
-        actor_id=principal.id,
-        actor_role=principal.caller_type,
-    )
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(
-        VehicleBrandResponse.model_validate(brand).model_dump(), request_id=request_id
-    ).model_dump()
-
-
-@router.get("/brands")
-async def api_list_vehicle_brands(
-    request: Request,
-    session: OrgDbSessionDep,
-    principal: OrgPrincipalDep,
-    country_code: Annotated[
-        str | None, Query(description="Filter by 2-letter ISO country code (e.g. IN)")
-    ] = None,
-    is_active: Annotated[
-        bool | None, Query(description="Filter by active status")
-    ] = None,
-    limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
-) -> dict:
-    """List vehicle OEM brands in catalog."""
-    brands = await list_vehicle_brands(
-        session=session,
-        country_code=country_code,
-        is_active=is_active,
-        limit=limit,
-        offset=offset,
-    )
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(
-        [VehicleBrandResponse.model_validate(b).model_dump() for b in brands],
-        request_id=request_id,
-        pagination=PaginationMeta(
-            total=len(brands),
-            limit=limit,
-            offset=offset,
-            has_more=len(brands) == limit,
-        ),
-    ).model_dump()
-
-
-@router.get("/brands/{brand_id}")
-async def api_get_vehicle_brand(
-    request: Request,
-    brand_id: uuid.UUID,
-    session: OrgDbSessionDep,
-    principal: OrgPrincipalDep,
-) -> dict:
-    """Get vehicle OEM brand by ID."""
-    brand = await get_vehicle_brand(session, brand_id)
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(
-        VehicleBrandResponse.model_validate(brand).model_dump(), request_id=request_id
-    ).model_dump()
-
-
-@router.patch("/brands/{brand_id}")
-async def api_update_vehicle_brand(
-    request: Request,
-    brand_id: uuid.UUID,
-    data: VehicleBrandUpdate,
-    session: OrgDbSessionDep,
-    principal: OrgPrincipalDep,
-) -> dict:
-    """Update vehicle OEM brand details."""
-    brand = await update_vehicle_brand(
-        session=session,
-        brand_id=brand_id,
-        data=data,
-        actor_id=principal.id,
-        actor_role=principal.caller_type,
-    )
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(
-        VehicleBrandResponse.model_validate(brand).model_dump(), request_id=request_id
-    ).model_dump()
-
-
-@router.post("/models", status_code=status.HTTP_201_CREATED)
-async def api_create_vehicle_model(
-    request: Request,
-    data: VehicleModelCreate,
-    session: OrgDbSessionDep,
-    principal: OrgPrincipalDep,
-) -> dict:
-    """Register a new vehicle model under a brand."""
-    model = await create_vehicle_model(
-        session=session,
-        data=data,
-        actor_id=principal.id,
-        actor_role=principal.caller_type,
-    )
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(
-        VehicleModelResponse.model_validate(model).model_dump(), request_id=request_id
-    ).model_dump()
-
-
-@router.get("/models")
-async def api_list_vehicle_models(
-    request: Request,
-    session: OrgDbSessionDep,
-    principal: OrgPrincipalDep,
-    brand_id: Annotated[
-        uuid.UUID | None, Query(description="Filter by brand UUID")
-    ] = None,
-    category: Annotated[
-        str | None,
-        Query(description="Filter by category (TWO_WHEELER, FOUR_WHEELER, LCV, etc.)"),
-    ] = None,
-    body_type: Annotated[
-        str | None, Query(description="Filter by body type (SCOOTER, MINI_TRUCK, etc.)")
-    ] = None,
-    fuel_type: Annotated[
-        str | None,
-        Query(description="Filter by fuel type (petrol, diesel, electric, etc.)"),
-    ] = None,
-    limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
-) -> dict:
-    """List vehicle models in catalog."""
-    models = await list_vehicle_models(
-        session=session,
-        brand_id=brand_id,
-        category=category,
-        body_type=body_type,
-        fuel_type=fuel_type,
-        limit=limit,
-        offset=offset,
-    )
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(
-        [VehicleModelResponse.model_validate(m).model_dump() for m in models],
-        request_id=request_id,
-        pagination=PaginationMeta(
-            total=len(models),
-            limit=limit,
-            offset=offset,
-            has_more=len(models) == limit,
-        ),
-    ).model_dump()
-
-
-@router.get("/models/{model_id}")
-async def api_get_vehicle_model(
-    request: Request,
-    model_id: uuid.UUID,
-    session: OrgDbSessionDep,
-    principal: OrgPrincipalDep,
-) -> dict:
-    """Get vehicle model specifications by ID."""
-    model = await get_vehicle_model(session, model_id)
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(
-        VehicleModelResponse.model_validate(model).model_dump(), request_id=request_id
-    ).model_dump()
-
-
-@router.patch("/models/{model_id}")
-async def api_update_vehicle_model(
-    request: Request,
-    model_id: uuid.UUID,
-    data: VehicleModelUpdate,
-    session: OrgDbSessionDep,
-    principal: OrgPrincipalDep,
-) -> dict:
-    """Update vehicle model specifications."""
-    model = await update_vehicle_model(
-        session=session,
-        model_id=model_id,
-        data=data,
-        actor_id=principal.id,
-        actor_role=principal.caller_type,
-    )
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(
-        VehicleModelResponse.model_validate(model).model_dump(), request_id=request_id
-    ).model_dump()
-
-
-@router.post("/catalog/seed", status_code=status.HTTP_200_OK)
-async def api_seed_catalog(
-    request: Request,
-    session: OrgDbSessionDep,
-    principal: OrgPrincipalDep,
-) -> dict:
-    """Seed or update standard Indian OEM brands and commercial vehicle models."""
-    stats = await seed_default_vehicle_catalog(session)
-    request_id = getattr(request.state, "request_id", None)
-    return success_response(stats, request_id=request_id).model_dump()
 
 
 # ==========================================
@@ -590,6 +381,7 @@ async def api_create_vehicle(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -610,6 +402,7 @@ async def api_create_vehicles_batch(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -683,6 +476,7 @@ async def api_replace_vehicle(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -705,6 +499,7 @@ async def api_update_vehicle(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -725,6 +520,7 @@ async def api_delete_vehicle(
         vehicle_id=vehicle_id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -895,6 +691,7 @@ async def api_create_task(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -915,6 +712,7 @@ async def api_create_tasks_batch(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -1029,6 +827,7 @@ async def api_delete_task(
         task_id=id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -1050,6 +849,7 @@ async def api_task_arrive(
         task_id=id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -1070,6 +870,7 @@ async def api_task_complete(
         task_id=id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -1176,6 +977,7 @@ async def api_transition_task(
         req=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -1677,6 +1479,64 @@ async def api_list_webhooks(
     ).model_dump()
 
 
+@router.get("/webhooks/event-types")
+async def api_get_webhook_event_types(
+    request: Request,
+    principal: OrgPrincipalDep,
+    category: Annotated[
+        str | None,
+        Query(
+            description="Filter events by category (e.g. task, trip, geofence, waypoint, safety, driver, vehicle)"
+        ),
+    ] = None,
+) -> dict:
+    """List all supported webhook event types, descriptions, and payload schemas for registering webhooks."""
+    events = WEBHOOK_EVENT_CATALOG
+    if category:
+        cat_lower = category.strip().lower()
+        events = [e for e in events if e.category.lower() == cat_lower]
+
+    catalog_data = WebhookEventCatalogResponse(events=events).model_dump()
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(catalog_data, request_id=request_id).model_dump()
+
+
+@router.get("/webhooks/deliveries")
+async def api_list_all_webhook_deliveries(
+    request: Request,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+    webhook_id: Annotated[
+        uuid.UUID | None,
+        Query(description="Filter deliveries by specific webhook subscription ID"),
+    ] = None,
+    is_success: Annotated[
+        bool | None, Query(description="Filter by delivery success status")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    """List webhook delivery execution logs and call history for the organization."""
+    logs = await list_webhook_deliveries(
+        session=session,
+        webhook_id=webhook_id,
+        is_success=is_success,
+        limit=limit,
+        offset=offset,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        [WebhookDeliveryResponse.model_validate(log).model_dump() for log in logs],
+        request_id=request_id,
+        pagination=PaginationMeta(
+            total=len(logs),
+            limit=limit,
+            offset=offset,
+            has_more=len(logs) == limit,
+        ),
+    ).model_dump()
+
+
 @router.get("/webhooks/{id}")
 async def api_get_webhook(
     request: Request,
@@ -1754,6 +1614,61 @@ async def api_delete_webhook(
     return success_response(
         {"deleted": True, "webhook_id": str(id)}, request_id=request_id
     ).model_dump()
+
+
+@router.get("/webhooks/{id}/deliveries")
+async def api_list_webhook_deliveries(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+    is_success: Annotated[
+        bool | None, Query(description="Filter by delivery success status")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    """List historical delivery attempts and execution logs for a specific webhook."""
+    await get_webhook(session, id)
+    logs = await list_webhook_deliveries(
+        session=session,
+        webhook_id=id,
+        is_success=is_success,
+        limit=limit,
+        offset=offset,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        [WebhookDeliveryResponse.model_validate(log).model_dump() for log in logs],
+        request_id=request_id,
+        pagination=PaginationMeta(
+            total=len(logs),
+            limit=limit,
+            offset=offset,
+            has_more=len(logs) == limit,
+        ),
+    ).model_dump()
+
+
+@router.post("/webhooks/{id}/test")
+async def api_test_webhook(
+    request: Request,
+    id: uuid.UUID,
+    data: WebhookTestRequest,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Send an immediate test event ping to verify webhook receiver endpoint and log result in delivery history."""
+    assert principal.org_id is not None
+    result = await send_test_webhook(
+        session=session,
+        webhook_id=id,
+        org_id=principal.org_id,
+        event_type=data.event_type,
+        custom_payload=data.payload,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(result, request_id=request_id).model_dump()
 
 
 # ==========================================

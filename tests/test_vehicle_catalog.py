@@ -483,6 +483,7 @@ async def test_brand_and_model_api_endpoints():
         height_m=1.90,
         gross_weight_tons=2.80,
         axle_count=2,
+        is_active=True,
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
     )
@@ -493,10 +494,10 @@ async def test_brand_and_model_api_endpoints():
         res = MagicMock()
         # Query inspect
         sql_str = str(args[0]) if args else ""
-        if "FROM vehicle_brands" in sql_str:
+        if "vehicle_brands" in sql_str:
             res.scalar_one_or_none.return_value = mock_brand
             res.scalars.return_value.all.return_value = [mock_brand]
-        elif "FROM vehicle_models" in sql_str:
+        elif "vehicle_models" in sql_str:
             res.scalar_one_or_none.return_value = mock_model
             res.scalars.return_value.all.return_value = [mock_model]
         else:
@@ -505,6 +506,11 @@ async def test_brand_and_model_api_endpoints():
         return res
 
     mock_db.execute = AsyncMock(side_effect=mock_exec)
+    mock_db.get = AsyncMock(
+        side_effect=lambda entity_cls, ident: (
+            mock_brand if entity_cls == VehicleBrand else mock_model
+        )
+    )
 
     app.dependency_overrides[get_redis] = lambda: fake_redis
     app.dependency_overrides[get_db_session] = lambda: mock_db
@@ -513,29 +519,39 @@ async def test_brand_and_model_api_endpoints():
     transport = ASGITransport(app=app)
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # 1. GET /v1/fleet/brands
-        resp = await client.get("/v1/fleet/brands", headers=headers)
+        # 1. GET /v1/vehicles/brands (Public / OptionalPrincipal)
+        resp = await client.get("/v1/vehicles/brands", headers=headers)
         assert resp.status_code == 200
         data = resp.json()["data"]
         assert len(data) == 1
         assert data[0]["name"] == "Ashok Leyland"
 
-        # 2. GET /v1/fleet/brands/{id}
-        resp = await client.get(f"/v1/fleet/brands/{brand_id}", headers=headers)
+        # 2. GET /v1/vehicles/brands/{id}
+        resp = await client.get(f"/v1/vehicles/brands/{brand_id}", headers=headers)
         assert resp.status_code == 200
         assert resp.json()["data"]["slug"] == "ashok-leyland"
 
-        # 3. GET /v1/fleet/models
-        resp = await client.get("/v1/fleet/models", headers=headers)
+        # 3. GET /v1/vehicles/models (With vehicle_type query filter)
+        resp = await client.get(
+            "/v1/vehicles/models?vehicle_type=truck", headers=headers
+        )
         assert resp.status_code == 200
         data = resp.json()["data"]
         assert len(data) == 1
         assert data[0]["name"] == "Dost+"
         assert data[0]["brand"]["name"] == "Ashok Leyland"
 
-        # 4. GET /v1/fleet/models/{id}
-        resp = await client.get(f"/v1/fleet/models/{model_id}", headers=headers)
+        # 4. GET /v1/vehicles/models/{id}
+        resp = await client.get(f"/v1/vehicles/models/{model_id}", headers=headers)
         assert resp.status_code == 200
         assert resp.json()["data"]["nominal_payload_kg"] == 1500.0
+
+        # 5. POST /v1/vehicles/brands without X-Internal-Secret -> 403 Forbidden
+        resp_unauthorized = await client.post(
+            "/v1/vehicles/brands",
+            json={"name": "New Brand", "slug": "new-brand"},
+            headers=headers,
+        )
+        assert resp_unauthorized.status_code == 403
 
     app.dependency_overrides.clear()

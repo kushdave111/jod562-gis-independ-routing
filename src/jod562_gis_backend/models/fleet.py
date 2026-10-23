@@ -83,6 +83,7 @@ class VehicleBrand(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """Global OEM vehicle brand catalog (e.g., Tata, Mahindra, Bajaj)."""
 
     __tablename__ = "vehicle_brands"
+    __table_args__ = {"schema": "common"}
 
     name: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     slug: Mapped[str] = mapped_column(
@@ -102,10 +103,11 @@ class VehicleModel(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """Global vehicle specifications catalog linking to VehicleBrand."""
 
     __tablename__ = "vehicle_models"
+    __table_args__ = {"schema": "common"}
 
     brand_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("vehicle_brands.id", ondelete="RESTRICT"),
+        ForeignKey("common.vehicle_brands.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -135,6 +137,7 @@ class VehicleModel(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # EV Powertrain specs
     battery_capacity_kwh: Mapped[float | None] = mapped_column(Float, nullable=True)
     nominal_range_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     # Relationships
     brand: Mapped[VehicleBrand] = relationship("VehicleBrand", back_populates="models")
@@ -153,7 +156,7 @@ class Vehicle(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )  # 2W, 4W, Cargo Van, etc.
     model_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("vehicle_models.id", ondelete="SET NULL"),
+        ForeignKey("common.vehicle_models.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -442,6 +445,41 @@ class WebhookSubscription(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         Boolean, default=True, nullable=False, index=True
     )
     description: Mapped[str | None] = mapped_column(String(256), nullable=True)
+
+    deliveries: Mapped[list[WebhookDeliveryLog]] = relationship(
+        "WebhookDeliveryLog",
+        back_populates="subscription",
+        cascade="all, delete-orphan",
+        order_by="desc(WebhookDeliveryLog.created_at)",
+    )
+
+
+class WebhookDeliveryLog(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Execution and response history for dispatched webhook calls."""
+
+    __tablename__ = "webhook_delivery_logs"
+
+    webhook_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("webhook_subscriptions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_url: Mapped[str] = mapped_column(String(512), nullable=False)
+    status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_success: Mapped[bool] = mapped_column(Boolean, nullable=False, index=True)
+    execution_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    response_body: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+    subscription: Mapped[WebhookSubscription] = relationship(
+        "WebhookSubscription",
+        back_populates="deliveries",
+    )
 
 
 class DeliveryVehicle(Base, UUIDPrimaryKeyMixin, TimestampMixin):

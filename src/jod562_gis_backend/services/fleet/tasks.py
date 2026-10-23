@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -27,6 +28,7 @@ from jod562_gis_backend.schemas.fleet import (
     LiveLocationPoint,
     TaskBatchCreate,
     TaskCreate,
+    TaskResponse,
     TaskTransitionRequest,
     TaskUpdate,
     TrackingInfoResponse,
@@ -41,8 +43,30 @@ from jod562_gis_backend.services.fleet.dispatch import (
     match_dispatch_drivers,
 )
 from jod562_gis_backend.services.fleet.registries import get_driver
+from jod562_gis_backend.services.fleet.webhooks import dispatch_webhook_event
 
 logger = logging.getLogger(__name__)
+
+
+def _dispatch_task_webhook(
+    session: AsyncSession,
+    org_id: str | None,
+    event_type: str,
+    task: Task,
+) -> None:
+    if org_id:
+        try:
+            payload = TaskResponse.model_validate(task).model_dump(mode="json")
+            asyncio.create_task(
+                dispatch_webhook_event(
+                    session=session,
+                    org_id=org_id,
+                    event_type=event_type,
+                    payload=payload,
+                )
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Failed to spawn task webhook background task: %s", e)
 
 
 # ==========================================
@@ -53,6 +77,7 @@ async def create_task(
     data: TaskCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Task:
     """Create a task with idempotency validation."""
     if data.idempotency_key:
@@ -93,6 +118,7 @@ async def create_task(
         actor_role=actor_role,
         new_state={"status": task.status, "service_type": task.service_type},
     )
+    _dispatch_task_webhook(session, org_id, "task.created", task)
     return task
 
 
@@ -101,6 +127,7 @@ async def create_tasks_batch(
     data: TaskBatchCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> list[Task]:
     """Create a batch of tasks atomically in the organization schema with idempotency deduplication."""
     idempotency_keys = [t.idempotency_key for t in data.tasks if t.idempotency_key]
@@ -160,6 +187,7 @@ async def create_tasks_batch(
                 actor_role=actor_role,
                 new_state={"status": task.status, "service_type": task.service_type},
             )
+            _dispatch_task_webhook(session, org_id, "task.created", task)
 
     return results
 
@@ -215,6 +243,7 @@ async def transition_task_status(
     req: TaskTransitionRequest,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Task:
     """Enforce server-side authoritative state machine transitions."""
     task = await get_task(session, task_id)
@@ -372,6 +401,17 @@ async def transition_task_status(
         },
         details={"reason": req.reason},
     )
+
+    event_map = {
+        "assigned": "task.assigned",
+        "en_route": "task.en_route",
+        "completed": "task.completed",
+        "cancelled": "task.cancelled",
+    }
+    event_name = event_map.get(task.status)
+    if event_name:
+        _dispatch_task_webhook(session, org_id, event_name, task)
+
     return task
 
 
@@ -530,6 +570,7 @@ async def delete_task(
     task_id: uuid.UUID,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Task:
     """Cancel / soft-delete a task and unassign resources."""
     task = await get_task(session, task_id)
@@ -538,7 +579,7 @@ async def delete_task(
 
     req = TaskTransitionRequest(status="cancelled", reason="Deleted by operator")
     return await transition_task_status(
-        session, task_id, req, actor_id=actor_id, actor_role=actor_role
+        session, task_id, req, actor_id=actor_id, actor_role=actor_role, org_id=org_id
     )
 
 
@@ -547,6 +588,7 @@ async def mark_task_arrived(
     task_id: uuid.UUID,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Task:
     """Mark task as arrived at destination or pickup."""
     task = await get_task(session, task_id)
@@ -577,6 +619,7 @@ async def mark_task_arrived(
         actor_role=actor_role,
         new_state={"status": task.status},
     )
+    _dispatch_task_webhook(session, org_id, "task.arrived", task)
     return task
 
 
@@ -585,6 +628,7 @@ async def mark_task_completed(
     task_id: uuid.UUID,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Task:
     """Complete a task and its associated trip."""
     task = await get_task(session, task_id)
@@ -597,7 +641,7 @@ async def mark_task_completed(
         status="completed", reason="Marked completed via action endpoint"
     )
     return await transition_task_status(
-        session, task_id, req, actor_id=actor_id, actor_role=actor_role
+        session, task_id, req, actor_id=actor_id, actor_role=actor_role, org_id=org_id
     )
 
 
@@ -635,7 +679,12 @@ async def auto_assign_task(
         reason=f"Auto-assigned (score: {best.match_score:.2f})",
     )
     return await transition_task_status(
-        session, task_id, trans_req, actor_id=actor_id, actor_role=actor_role
+        session,
+        task_id,
+        trans_req,
+        actor_id=actor_id,
+        actor_role=actor_role,
+        org_id=org_id,
     )
 
 

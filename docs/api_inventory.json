@@ -1,5 +1,5 @@
 {
-  "total_apis": 145,
+  "total_apis": 154,
   "apis": [
     {
       "pillar": "Pillar 3: Core System, Replication & Observability",
@@ -98,6 +98,160 @@
       "summary": "Preview Root",
       "auth": "Public",
       "protocol": "HTTP (HTML/Web)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 9: Vehicle Specifications & Brand Catalog",
+      "method": "GET",
+      "path": "/v1/vehicles/brands",
+      "name": "list_vehicle_brands",
+      "summary": "List OEM vehicle brands catalog",
+      "auth": "Optional (Public evaluation or Authenticated)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 9: Vehicle Specifications & Brand Catalog",
+      "method": "GET",
+      "path": "/v1/vehicles/brands/{brand_id}",
+      "name": "get_vehicle_brand",
+      "summary": "Get vehicle brand details",
+      "auth": "Optional (Public evaluation or Authenticated)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 9: Vehicle Specifications & Brand Catalog",
+      "method": "POST",
+      "path": "/v1/vehicles/brands",
+      "name": "create_vehicle_brand",
+      "summary": "Create new vehicle brand in catalog (Admin only)",
+      "auth": "Internal Secret (X-Internal-Secret)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 9: Vehicle Specifications & Brand Catalog",
+      "method": "PATCH",
+      "path": "/v1/vehicles/brands/{brand_id}",
+      "name": "update_vehicle_brand",
+      "summary": "Update vehicle brand details (Admin only)",
+      "auth": "Internal Secret (X-Internal-Secret)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 9: Vehicle Specifications & Brand Catalog",
+      "method": "GET",
+      "path": "/v1/vehicles/models",
+      "name": "list_vehicle_models",
+      "summary": "List vehicle models catalog",
+      "auth": "Optional (Public evaluation or Authenticated)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 9: Vehicle Specifications & Brand Catalog",
+      "method": "GET",
+      "path": "/v1/vehicles/models/{model_id}",
+      "name": "get_vehicle_model",
+      "summary": "Get vehicle model details",
+      "auth": "Optional (Public evaluation or Authenticated)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 9: Vehicle Specifications & Brand Catalog",
+      "method": "POST",
+      "path": "/v1/vehicles/models",
+      "name": "create_vehicle_model",
+      "summary": "Create new vehicle model in catalog (Admin only)",
+      "auth": "Internal Secret (X-Internal-Secret)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 9: Vehicle Specifications & Brand Catalog",
+      "method": "PATCH",
+      "path": "/v1/vehicles/models/{model_id}",
+      "name": "update_vehicle_model",
+      "summary": "Update vehicle model specifications (Admin only)",
+      "auth": "Internal Secret (X-Internal-Secret)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 8: Consumer Vehicles & Garage",
+      "method": "GET",
+      "path": "/v1/user/vehicles",
+      "name": "list_user_vehicles",
+      "summary": "List authenticated user's vehicles",
+      "auth": "Bearer JWT (User Token)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 8: Consumer Vehicles & Garage",
+      "method": "POST",
+      "path": "/v1/user/vehicles",
+      "name": "create_user_vehicle",
+      "summary": "Register a personal vehicle",
+      "auth": "Bearer JWT (User Token)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 8: Consumer Vehicles & Garage",
+      "method": "GET",
+      "path": "/v1/user/vehicles/{vehicle_id}",
+      "name": "get_user_vehicle",
+      "summary": "Get user vehicle details",
+      "auth": "Bearer JWT (User Token)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 8: Consumer Vehicles & Garage",
+      "method": "PATCH",
+      "path": "/v1/user/vehicles/{vehicle_id}",
+      "name": "update_user_vehicle",
+      "summary": "Update user vehicle profile",
+      "auth": "Bearer JWT (User Token)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 8: Consumer Vehicles & Garage",
+      "method": "POST",
+      "path": "/v1/user/vehicles/{vehicle_id}/default",
+      "name": "set_default_vehicle",
+      "summary": "Set vehicle as primary default",
+      "auth": "Bearer JWT (User Token)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 1: Consumer & Developer GIS APIs",
+      "group": "Group 8: Consumer Vehicles & Garage",
+      "method": "DELETE",
+      "path": "/v1/user/vehicles/{vehicle_id}",
+      "name": "delete_user_vehicle",
+      "summary": "Delete user vehicle (soft-delete)",
+      "auth": "Bearer JWT (User Token)",
+      "protocol": "REST (JSON)",
       "status": "100% Production Ready"
     },
     {
@@ -619,7 +773,7 @@
     },
     {
       "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 8: Tenant Provisioning & Schema Isolation",
+      "group": "Group 10: Tenant Provisioning & Schema Isolation",
       "method": "POST",
       "path": "/v1/fleet/tenants/provision",
       "name": "api_provision_tenant",
@@ -630,7 +784,7 @@
     },
     {
       "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 9: Driver Registries & Vehicle Pairing",
+      "group": "Group 11: Driver Registries & Vehicle Pairing",
       "method": "POST",
       "path": "/v1/fleet/drivers",
       "name": "api_create_driver",
@@ -641,7 +795,7 @@
     },
     {
       "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 9: Driver Registries & Vehicle Pairing",
+      "group": "Group 11: Driver Registries & Vehicle Pairing",
       "method": "POST",
       "path": "/v1/fleet/drivers/batch",
       "name": "api_create_drivers_batch",
@@ -652,7 +806,7 @@
     },
     {
       "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 9: Driver Registries & Vehicle Pairing",
+      "group": "Group 11: Driver Registries & Vehicle Pairing",
       "method": "GET",
       "path": "/v1/fleet/drivers",
       "name": "api_list_drivers",
@@ -663,7 +817,7 @@
     },
     {
       "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 9: Driver Registries & Vehicle Pairing",
+      "group": "Group 11: Driver Registries & Vehicle Pairing",
       "method": "GET",
       "path": "/v1/fleet/drivers/{id}",
       "name": "api_get_driver",
@@ -674,7 +828,7 @@
     },
     {
       "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 9: Driver Registries & Vehicle Pairing",
+      "group": "Group 11: Driver Registries & Vehicle Pairing",
       "method": "PUT",
       "path": "/v1/fleet/drivers/{id}",
       "name": "api_replace_driver",
@@ -685,7 +839,7 @@
     },
     {
       "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 9: Driver Registries & Vehicle Pairing",
+      "group": "Group 11: Driver Registries & Vehicle Pairing",
       "method": "PATCH",
       "path": "/v1/fleet/drivers/{id}",
       "name": "api_update_driver",
@@ -696,7 +850,7 @@
     },
     {
       "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 9: Driver Registries & Vehicle Pairing",
+      "group": "Group 11: Driver Registries & Vehicle Pairing",
       "method": "DELETE",
       "path": "/v1/fleet/drivers/{id}",
       "name": "api_delete_driver",
@@ -707,110 +861,11 @@
     },
     {
       "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 9: Driver Registries & Vehicle Pairing",
+      "group": "Group 11: Driver Registries & Vehicle Pairing",
       "method": "POST",
       "path": "/v1/fleet/drivers/{id}/pair-vehicle",
       "name": "api_pair_driver_vehicle",
       "summary": "Assign a vehicle to a driver for a shift.",
-      "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
-      "protocol": "REST (JSON)",
-      "status": "100% Production Ready"
-    },
-    {
-      "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 10: Vehicle Catalog (Brands & Models)",
-      "method": "POST",
-      "path": "/v1/fleet/brands",
-      "name": "api_create_vehicle_brand",
-      "summary": "Register a new vehicle OEM brand in the catalog.",
-      "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
-      "protocol": "REST (JSON)",
-      "status": "100% Production Ready"
-    },
-    {
-      "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 10: Vehicle Catalog (Brands & Models)",
-      "method": "GET",
-      "path": "/v1/fleet/brands",
-      "name": "api_list_vehicle_brands",
-      "summary": "List vehicle OEM brands in catalog.",
-      "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
-      "protocol": "REST (JSON)",
-      "status": "100% Production Ready"
-    },
-    {
-      "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 10: Vehicle Catalog (Brands & Models)",
-      "method": "GET",
-      "path": "/v1/fleet/brands/{brand_id}",
-      "name": "api_get_vehicle_brand",
-      "summary": "Get vehicle OEM brand by ID.",
-      "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
-      "protocol": "REST (JSON)",
-      "status": "100% Production Ready"
-    },
-    {
-      "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 10: Vehicle Catalog (Brands & Models)",
-      "method": "PATCH",
-      "path": "/v1/fleet/brands/{brand_id}",
-      "name": "api_update_vehicle_brand",
-      "summary": "Update vehicle OEM brand details.",
-      "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
-      "protocol": "REST (JSON)",
-      "status": "100% Production Ready"
-    },
-    {
-      "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 10: Vehicle Catalog (Brands & Models)",
-      "method": "POST",
-      "path": "/v1/fleet/models",
-      "name": "api_create_vehicle_model",
-      "summary": "Register a new vehicle model under a brand.",
-      "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
-      "protocol": "REST (JSON)",
-      "status": "100% Production Ready"
-    },
-    {
-      "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 10: Vehicle Catalog (Brands & Models)",
-      "method": "GET",
-      "path": "/v1/fleet/models",
-      "name": "api_list_vehicle_models",
-      "summary": "List vehicle models in catalog.",
-      "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
-      "protocol": "REST (JSON)",
-      "status": "100% Production Ready"
-    },
-    {
-      "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 10: Vehicle Catalog (Brands & Models)",
-      "method": "GET",
-      "path": "/v1/fleet/models/{model_id}",
-      "name": "api_get_vehicle_model",
-      "summary": "Get vehicle model specifications by ID.",
-      "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
-      "protocol": "REST (JSON)",
-      "status": "100% Production Ready"
-    },
-    {
-      "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 10: Vehicle Catalog (Brands & Models)",
-      "method": "PATCH",
-      "path": "/v1/fleet/models/{model_id}",
-      "name": "api_update_vehicle_model",
-      "summary": "Update vehicle model specifications.",
-      "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
-      "protocol": "REST (JSON)",
-      "status": "100% Production Ready"
-    },
-    {
-      "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 10: Vehicle Catalog (Brands & Models)",
-      "method": "POST",
-      "path": "/v1/fleet/catalog/seed",
-      "name": "api_seed_catalog",
-      "summary": "Seed or update standard Indian OEM brands and commercial vehicle models.",
       "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
       "protocol": "REST (JSON)",
       "status": "100% Production Ready"
@@ -1213,7 +1268,7 @@
     },
     {
       "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
-      "group": "Group 9: Driver Registries & Vehicle Pairing",
+      "group": "Group 11: Driver Registries & Vehicle Pairing",
       "method": "GET",
       "path": "/v1/fleet/drivers/{driver_id}/location",
       "name": "api_get_driver_location",
@@ -1336,6 +1391,28 @@
       "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
       "group": "Group 17: Webhooks & Event Notifications",
       "method": "GET",
+      "path": "/v1/fleet/webhooks/event-types",
+      "name": "api_get_webhook_event_types",
+      "summary": "List all supported webhook event types, descriptions, and payload schemas for registering webhooks.",
+      "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
+      "group": "Group 17: Webhooks & Event Notifications",
+      "method": "GET",
+      "path": "/v1/fleet/webhooks/deliveries",
+      "name": "api_list_all_webhook_deliveries",
+      "summary": "List webhook delivery execution logs and call history for the organization.",
+      "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
+      "group": "Group 17: Webhooks & Event Notifications",
+      "method": "GET",
       "path": "/v1/fleet/webhooks/{id}",
       "name": "api_get_webhook",
       "summary": "Get webhook subscription details by ID.",
@@ -1372,6 +1449,28 @@
       "path": "/v1/fleet/webhooks/{id}",
       "name": "api_delete_webhook",
       "summary": "Delete a webhook subscription.",
+      "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
+      "group": "Group 17: Webhooks & Event Notifications",
+      "method": "GET",
+      "path": "/v1/fleet/webhooks/{id}/deliveries",
+      "name": "api_list_webhook_deliveries",
+      "summary": "List historical delivery attempts and execution logs for a specific webhook.",
+      "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
+      "protocol": "REST (JSON)",
+      "status": "100% Production Ready"
+    },
+    {
+      "pillar": "Pillar 2: Enterprise Fleet Engine & Operations",
+      "group": "Group 17: Webhooks & Event Notifications",
+      "method": "POST",
+      "path": "/v1/fleet/webhooks/{id}/test",
+      "name": "api_test_webhook",
+      "summary": "Send an immediate test event ping to verify webhook receiver endpoint and log result in delivery history.",
       "auth": "Enterprise Org Auth (JWT/Key bound to Org)",
       "protocol": "REST (JSON)",
       "status": "100% Production Ready"

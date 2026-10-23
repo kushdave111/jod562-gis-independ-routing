@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -154,6 +155,13 @@ class VehicleModelResponse(VehicleModelBase):
     brand: VehicleBrandResponse | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class CatalogSeedRequest(BaseModel):
+    org_id: str | None = Field(
+        default=None,
+        description="Optional target tenant organization ID. If omitted, seeds default/public schema and all active tenant schemas.",
+    )
 
 
 # ==========================================
@@ -533,8 +541,421 @@ class GeofenceResponse(GeofenceBase):
 
 
 # ==========================================
-# 9. Webhook Schemas
+# 9. Webhook Schemas & Event Types Catalog
 # ==========================================
+class WebhookEventCategory(StrEnum):
+    TASK = "task"
+    TRIP = "trip"
+    GEOFENCE = "geofence"
+    WAYPOINT = "waypoint"
+    SAFETY = "safety"
+    DRIVER = "driver"
+    VEHICLE = "vehicle"
+
+
+class WebhookEventType(StrEnum):
+    # Tasks
+    TASK_CREATED = "task.created"
+    TASK_ASSIGNED = "task.assigned"
+    TASK_EN_ROUTE = "task.en_route"
+    TASK_ARRIVED = "task.arrived"
+    TASK_COMPLETED = "task.completed"
+    TASK_CANCELLED = "task.cancelled"
+
+    # Trips
+    TRIP_STARTED = "trip.started"
+    TRIP_COMPLETED = "trip.completed"
+    TRIP_CANCELLED = "trip.cancelled"
+
+    # Geofences
+    GEOFENCE_ENTER = "geofence.enter"
+    GEOFENCE_EXIT = "geofence.exit"
+
+    # Waypoints
+    WAYPOINT_ARRIVED = "waypoint.arrived"
+    WAYPOINT_DEPARTED = "waypoint.departed"
+
+    # Safety & Alerts
+    SOS_TRIGGERED = "sos.triggered"
+    SPEEDING_ALERT = "speeding.alert"
+    HARSH_BRAKING_ALERT = "harsh_braking.alert"
+
+    # Driver & Vehicle
+    DRIVER_CREATED = "driver.created"
+    DRIVER_UPDATED = "driver.updated"
+    DRIVER_DELETED = "driver.deleted"
+    DRIVER_STATUS_CHANGED = "driver.status_changed"
+    DRIVER_VEHICLE_ASSIGNED = "driver.vehicle_assigned"
+    DRIVER_VEHICLE_UNASSIGNED = "driver.vehicle_unassigned"
+
+    VEHICLE_CREATED = "vehicle.created"
+    VEHICLE_UPDATED = "vehicle.updated"
+    VEHICLE_DELETED = "vehicle.deleted"
+    VEHICLE_MAINTENANCE_ALERT = "vehicle.maintenance_alert"
+
+
+class WebhookEventTypeInfo(BaseModel):
+    event_type: str = Field(..., description="Unique event identifier string")
+    category: str = Field(
+        ..., description="Category group (e.g. task, geofence, safety)"
+    )
+    description: str = Field(
+        ..., description="Human-readable explanation of when this event triggers"
+    )
+    example_payload: dict[str, Any] = Field(
+        ..., description="Sample payload data delivered in the event envelope"
+    )
+
+
+WEBHOOK_EVENT_CATALOG: list[WebhookEventTypeInfo] = [
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.TASK_CREATED,
+        category=WebhookEventCategory.TASK,
+        description="Triggered immediately when a delivery or dispatch task is newly created.",
+        example_payload={
+            "task_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+            "service_type": "delivery",
+            "status": "unassigned",
+            "pickup_latitude": 28.6139,
+            "pickup_longitude": 77.2090,
+            "dropoff_latitude": 28.7041,
+            "dropoff_longitude": 77.1025,
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.TASK_ASSIGNED,
+        category=WebhookEventCategory.TASK,
+        description="Triggered when a task is dispatched or assigned to a driver and vehicle.",
+        example_payload={
+            "task_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+            "assigned_driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "assigned_vehicle_id": "c1f1c2b5-e5f6-4a4b-9706-e7e0e7a2b001",
+            "status": "assigned",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.TASK_EN_ROUTE,
+        category=WebhookEventCategory.TASK,
+        description="Triggered when the driver transitions to en_route heading towards destination.",
+        example_payload={
+            "task_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+            "assigned_driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "status": "en_route",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.TASK_ARRIVED,
+        category=WebhookEventCategory.TASK,
+        description="Triggered when the driver arrives at the task pickup or delivery address.",
+        example_payload={
+            "task_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+            "assigned_driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "status": "arrived",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.TASK_COMPLETED,
+        category=WebhookEventCategory.TASK,
+        description="Triggered when task delivery or service is successfully finished.",
+        example_payload={
+            "task_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+            "assigned_driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "status": "completed",
+            "completion_timestamp": "2026-10-23T15:30:00Z",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.TASK_CANCELLED,
+        category=WebhookEventCategory.TASK,
+        description="Triggered when a task is aborted or cancelled before completion.",
+        example_payload={
+            "task_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+            "status": "cancelled",
+            "cancellation_reason": "Customer requested cancellation",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.TRIP_STARTED,
+        category=WebhookEventCategory.TRIP,
+        description="Triggered when a vehicle initiates navigation or trip telemetry.",
+        example_payload={
+            "trip_id": "18c7e997-695d-4952-b851-f7678fbe53e3",
+            "task_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "vehicle_id": "c1f1c2b5-e5f6-4a4b-9706-e7e0e7a2b001",
+            "status": "in_progress",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.TRIP_COMPLETED,
+        category=WebhookEventCategory.TRIP,
+        description="Triggered when a trip reaches its final waypoint and is marked completed.",
+        example_payload={
+            "trip_id": "18c7e997-695d-4952-b851-f7678fbe53e3",
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "total_distance_meters": 14250.0,
+            "total_duration_seconds": 1840,
+            "status": "completed",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.TRIP_CANCELLED,
+        category=WebhookEventCategory.TRIP,
+        description="Triggered when a trip is cancelled or discontinued prematurely.",
+        example_payload={
+            "trip_id": "18c7e997-695d-4952-b851-f7678fbe53e3",
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "status": "cancelled",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.GEOFENCE_ENTER,
+        category=WebhookEventCategory.GEOFENCE,
+        description="Triggered when driver telemetry crosses inside a monitored geofence zone.",
+        example_payload={
+            "geofence_id": "fa83ec24-cb1d-40e1-b3eb-dfbc4f452099",
+            "geofence_name": "Delhi Central Distribution Hub",
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "latitude": 28.6139,
+            "longitude": 77.2090,
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.GEOFENCE_EXIT,
+        category=WebhookEventCategory.GEOFENCE,
+        description="Triggered when driver telemetry departs outside a monitored geofence zone.",
+        example_payload={
+            "geofence_id": "fa83ec24-cb1d-40e1-b3eb-dfbc4f452099",
+            "geofence_name": "Delhi Central Distribution Hub",
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "latitude": 28.6250,
+            "longitude": 77.2150,
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.WAYPOINT_ARRIVED,
+        category=WebhookEventCategory.WAYPOINT,
+        description="Triggered when driver coordinates match the threshold radius of a scheduled route waypoint.",
+        example_payload={
+            "trip_id": "18c7e997-695d-4952-b851-f7678fbe53e3",
+            "waypoint_index": 1,
+            "waypoint_type": "pickup",
+            "latitude": 28.6145,
+            "longitude": 77.2095,
+            "timestamp": "2026-10-23T15:20:00Z",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.WAYPOINT_DEPARTED,
+        category=WebhookEventCategory.WAYPOINT,
+        description="Triggered when driver moves away from a waypoint after completion of pickup/dropoff.",
+        example_payload={
+            "trip_id": "18c7e997-695d-4952-b851-f7678fbe53e3",
+            "waypoint_index": 1,
+            "waypoint_type": "pickup",
+            "latitude": 28.6180,
+            "longitude": 77.2120,
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.SOS_TRIGGERED,
+        category=WebhookEventCategory.SAFETY,
+        description="High-priority emergency alert triggered directly by driver or vehicle hardware.",
+        example_payload={
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "incident_type": "emergency",
+            "latitude": 28.6139,
+            "longitude": 77.2090,
+            "details": "Accident reported on Highway NH-48",
+            "timestamp": "2026-10-23T15:21:00Z",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.SPEEDING_ALERT,
+        category=WebhookEventCategory.SAFETY,
+        description="Triggered when real-time vehicle speed exceeds road limit or fleet threshold.",
+        example_payload={
+            "vehicle_id": "c1f1c2b5-e5f6-4a4b-9706-e7e0e7a2b001",
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "current_speed_kmh": 94.5,
+            "speed_limit_kmh": 60.0,
+            "latitude": 28.6190,
+            "longitude": 77.2110,
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.HARSH_BRAKING_ALERT,
+        category=WebhookEventCategory.SAFETY,
+        description="Triggered when vehicle accelerometer detects excessive deceleration or harsh braking.",
+        example_payload={
+            "vehicle_id": "c1f1c2b5-e5f6-4a4b-9706-e7e0e7a2b001",
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "deceleration_mps2": -4.8,
+            "latitude": 28.6210,
+            "longitude": 77.2130,
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.DRIVER_STATUS_CHANGED,
+        category=WebhookEventCategory.DRIVER,
+        description="Triggered when a driver updates their operational status (e.g., online, offline, idle_on_break).",
+        example_payload={
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "previous_status": "available",
+            "current_status": "offline",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.VEHICLE_MAINTENANCE_ALERT,
+        category=WebhookEventCategory.VEHICLE,
+        description="Triggered when vehicle diagnostic codes (OBD) indicate fault or maintenance is required.",
+        example_payload={
+            "vehicle_id": "c1f1c2b5-e5f6-4a4b-9706-e7e0e7a2b001",
+            "fault_code": "P0171",
+            "severity": "warning",
+            "description": "System Too Lean (Bank 1)",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.DRIVER_CREATED,
+        category=WebhookEventCategory.DRIVER,
+        description="Triggered when a driver profile is registered under the fleet organization.",
+        example_payload={
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "name": "Rajesh Kumar",
+            "phone": "+919876543210",
+            "license_number": "DL-0420110012345",
+            "status": "available",
+            "created_at": "2026-10-23T15:00:00Z",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.DRIVER_UPDATED,
+        category=WebhookEventCategory.DRIVER,
+        description="Triggered when driver credentials, contact info, or specifications are updated.",
+        example_payload={
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "name": "Rajesh Kumar",
+            "phone": "+919876543210",
+            "license_number": "DL-0420110012345",
+            "status": "available",
+            "updated_at": "2026-10-23T15:15:00Z",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.DRIVER_DELETED,
+        category=WebhookEventCategory.DRIVER,
+        description="Triggered when a driver is deactivated or deleted from active fleet operations.",
+        example_payload={
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "status": "inactive",
+            "deactivated_at": "2026-10-23T15:30:00Z",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.DRIVER_VEHICLE_ASSIGNED,
+        category=WebhookEventCategory.DRIVER,
+        description="Triggered when a driver is paired and assigned to a delivery vehicle.",
+        example_payload={
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "vehicle_id": "c1f1c2b5-e5f6-4a4b-9706-e7e0e7a2b001",
+            "assigned_at": "2026-10-23T15:05:00Z",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.DRIVER_VEHICLE_UNASSIGNED,
+        category=WebhookEventCategory.DRIVER,
+        description="Triggered when a driver is unpaired/unassigned from their active vehicle.",
+        example_payload={
+            "driver_id": "e4eaaaf2-d142-11e1-b3e4-080027620cdd",
+            "unassigned_at": "2026-10-23T15:35:00Z",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.VEHICLE_CREATED,
+        category=WebhookEventCategory.VEHICLE,
+        description="Triggered when a vehicle is newly onboarded and registered into the fleet.",
+        example_payload={
+            "vehicle_id": "c1f1c2b5-e5f6-4a4b-9706-e7e0e7a2b001",
+            "plate_number": "DL01AB1234",
+            "vehicle_class": "4W",
+            "make": "Tata",
+            "model": "Ace Gold",
+            "fuel_type": "diesel",
+            "status": "available",
+            "is_active": True,
+            "created_at": "2026-10-23T15:00:00Z",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.VEHICLE_UPDATED,
+        category=WebhookEventCategory.VEHICLE,
+        description="Triggered when vehicle specifications, odometer reading, or status are modified.",
+        example_payload={
+            "vehicle_id": "c1f1c2b5-e5f6-4a4b-9706-e7e0e7a2b001",
+            "plate_number": "DL01AB1234",
+            "status": "available",
+            "odometer_km": 42150.8,
+            "updated_at": "2026-10-23T15:20:00Z",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.VEHICLE_DELETED,
+        category=WebhookEventCategory.VEHICLE,
+        description="Triggered when a vehicle is decommissioned or deactivated from fleet service.",
+        example_payload={
+            "vehicle_id": "c1f1c2b5-e5f6-4a4b-9706-e7e0e7a2b001",
+            "plate_number": "DL01AB1234",
+            "is_active": False,
+            "deactivated_at": "2026-10-23T15:40:00Z",
+        },
+    ),
+]
+
+VALID_WEBHOOK_SUBSCRIPTION_PATTERNS: set[str] = (
+    {e.value for e in WebhookEventType}
+    | {f"{c.value}.*" for c in WebhookEventCategory}
+    | {"*"}
+)
+
+
+class WebhookEventCatalogResponse(BaseModel):
+    events: list[WebhookEventTypeInfo]
+    supported_wildcards: list[str] = Field(
+        default_factory=lambda: [
+            "*",
+            "task.*",
+            "trip.*",
+            "geofence.*",
+            "waypoint.*",
+            "safety.*",
+            "driver.*",
+            "vehicle.*",
+        ],
+        description="Supported wildcard expressions accepted in subscribed_events",
+    )
+    categories: list[str] = Field(
+        default_factory=lambda: [c.value for c in WebhookEventCategory],
+        description="Available event categories",
+    )
+
+
+def validate_webhook_events(events: list[str] | None) -> list[str] | None:
+    if events is None:
+        return events
+    cleaned = [e.strip() for e in events if e.strip()]
+    if not cleaned:
+        raise ValueError("subscribed_events cannot be empty")
+    invalid = [e for e in cleaned if e not in VALID_WEBHOOK_SUBSCRIPTION_PATTERNS]
+    if invalid:
+        valid_sample = ", ".join(sorted(list(VALID_WEBHOOK_SUBSCRIPTION_PATTERNS))[:8])
+        raise ValueError(
+            f"Invalid event types: {invalid}. Supported events include exact types "
+            f"(e.g. {valid_sample}...), category wildcards (e.g. 'task.*', 'geofence.*'), or global wildcard '*'"
+        )
+    return cleaned
+
+
 class WebhookCreate(BaseModel):
     url: str = Field(..., max_length=512, description="Target callback URL")
     secret_token: str = Field(
@@ -546,9 +967,15 @@ class WebhookCreate(BaseModel):
     subscribed_events: list[str] = Field(
         ...,
         min_length=1,
-        description="Event types: task.created, task.completed, geofence.enter, geofence.exit, sos.triggered, speeding.alert",
+        description="Subscribed event types, category wildcards (e.g. 'task.*', 'geofence.*'), or global '*'",
     )
     description: str | None = Field(None, max_length=256)
+
+    @field_validator("subscribed_events")
+    @classmethod
+    def check_events(cls, v: list[str]) -> list[str]:
+        res = validate_webhook_events(v)
+        return res or []
 
 
 class WebhookUpdate(BaseModel):
@@ -562,10 +989,15 @@ class WebhookUpdate(BaseModel):
     subscribed_events: list[str] | None = Field(
         None,
         min_length=1,
-        description="Event types: task.created, task.completed, geofence.enter, geofence.exit, etc.",
+        description="Subscribed event types, category wildcards (e.g. 'task.*', 'geofence.*'), or global '*'",
     )
     is_active: bool | None = None
     description: str | None = Field(None, max_length=256)
+
+    @field_validator("subscribed_events")
+    @classmethod
+    def check_events(cls, v: list[str] | None) -> list[str] | None:
+        return validate_webhook_events(v)
 
 
 class WebhookResponse(BaseModel):
@@ -579,7 +1011,36 @@ class WebhookResponse(BaseModel):
     created_at: datetime
 
 
+class WebhookTestRequest(BaseModel):
+    event_type: str = Field(
+        default="webhook.test",
+        description="Event type name to simulate in test ping",
+    )
+    payload: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional custom payload; defaults to a diagnostic test object",
+    )
+
+
+class WebhookDeliveryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    webhook_id: uuid.UUID
+    event_type: str
+    target_url: str
+    status_code: int | None = None
+    is_success: bool
+    execution_duration_ms: int | None = None
+    payload_json: dict[str, Any]
+    response_body: str | None = None
+    error_message: str | None = None
+    created_at: datetime
+
+
 # ==========================================
+
+
 # 10. SOS Emergency Alert Schemas
 # ==========================================
 class SOSAlertRequest(BaseModel):

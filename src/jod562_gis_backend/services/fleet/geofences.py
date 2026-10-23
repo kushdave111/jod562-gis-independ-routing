@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import uuid
 from typing import Any
@@ -12,6 +13,7 @@ from jod562_gis_backend.models.fleet import Geofence
 from jod562_gis_backend.schemas.fleet import GeofenceCreate
 from jod562_gis_backend.services.fleet.audit import record_audit_log
 from jod562_gis_backend.services.fleet.dispatch import haversine_distance_meters
+from jod562_gis_backend.services.fleet.webhooks import dispatch_webhook_event
 
 logger = logging.getLogger(__name__)
 
@@ -232,6 +234,17 @@ async def evaluate_driver_geofences(
             actor_role="driver",
             details={"driver_id": str(driver_id), "name": gf.name},
         )
+        try:
+            asyncio.create_task(
+                dispatch_webhook_event(
+                    session=session,
+                    org_id=org_id,
+                    event_type="geofence.enter",
+                    payload=event,
+                )
+            )
+        except Exception as err:  # noqa: BLE001
+            logger.debug("Failed to spawn geofence.enter webhook: %s", err)
 
     # Handle exited
     if exited_ids:
@@ -263,5 +276,16 @@ async def evaluate_driver_geofences(
                     "name": name_map.get(gid, "Unknown"),
                 },
             )
+            try:
+                asyncio.create_task(
+                    dispatch_webhook_event(
+                        session=session,
+                        org_id=org_id,
+                        event_type="geofence.exit",
+                        payload=event,
+                    )
+                )
+            except Exception as err:  # noqa: BLE001
+                logger.debug("Failed to spawn geofence.exit webhook: %s", err)
 
     return events

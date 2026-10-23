@@ -21,12 +21,15 @@ from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.schemas.fleet import RouteOptimizeRequest
 from jod562_gis_backend.schemas.routing import (
     DistanceMatrixRequest,
+    FuelType,
     IsochroneRequest,
     RouteDirectionsRequest,
     TraceMatchRequest,
+    VehicleProfileType,
 )
 from jod562_gis_backend.services.fleet.optimizer import RouteOptimizerService
 from jod562_gis_backend.services.routing import RoutingServiceDep
+from jod562_gis_backend.services.user_vehicles import UserVehicleServiceDep
 
 logger = logging.getLogger(__name__)
 
@@ -43,12 +46,42 @@ async def calculate_route_directions(
     body: RouteDirectionsRequest,
     service: RoutingServiceDep,
     principal: CurrentPrincipal,
+    vehicle_service: UserVehicleServiceDep,
 ) -> dict:
     """Calculate turn-by-turn navigation directions with dual GeoJSON + polyline6,
 
     multi-modal vehicle profiles (2-wheeler, commercial truck GVW/height),
     Dual-Coordinate PUDO, and Indian fuel/toll cost overlays.
     """
+    user_id = principal.user.user_id if principal.user else None
+    if body.vehicle_id or user_id:
+        v = await vehicle_service.resolve_routing_vehicle(
+            user_id=user_id, vehicle_id=body.vehicle_id
+        )
+        if v:
+            # Map 2-wheeler modes if profile is default CAR
+            if body.profile == VehicleProfileType.CAR and v.vehicle_type in (
+                "motorcycle",
+                "scooter",
+                "two_wheeler",
+            ):
+                body.profile = VehicleProfileType.MOTORCYCLE
+                if body.costing == "auto":
+                    body.costing = "motorcycle"
+            # Map fuel type if not explicitly set
+            if body.fuel_type is None and v.fuel_type:
+                try:
+                    body.fuel_type = FuelType(v.fuel_type.lower())
+                except ValueError:
+                    pass
+            # Map fuel economy from metadata_json if not declared
+            meta = v.metadata_json or {}
+            if body.fuel_economy_kml is None and meta.get("fuel_economy_kml"):
+                try:
+                    body.fuel_economy_kml = float(meta["fuel_economy_kml"])
+                except ValueError, TypeError:
+                    pass
+
     response = await service.calculate_directions(body)
     request_id = getattr(request.state, "request_id", None)
     return success_response(_serialize(response), request_id=request_id).model_dump()

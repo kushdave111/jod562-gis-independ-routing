@@ -102,8 +102,10 @@ from jod562_gis_backend.services.fleet.webhooks import (
     dispatch_webhook_event,
     generate_webhook_signature,
     get_webhook,
+    list_webhook_deliveries,
     list_webhooks,
     replace_webhook,
+    send_test_webhook,
     update_webhook,
 )
 
@@ -169,6 +171,7 @@ __all__ = [
     "list_vehicle_brands",
     "list_vehicle_models",
     "list_vehicles",
+    "list_webhook_deliveries",
     "list_webhooks",
     "mark_task_arrived",
     "mark_task_completed",
@@ -183,6 +186,7 @@ __all__ = [
     "replace_webhook",
     "search_nearby_vehicles",
     "seed_default_vehicle_catalog",
+    "send_test_webhook",
     "suggest_vehicles_for_task",
     "transition_task_status",
     "trigger_sos_alert",
