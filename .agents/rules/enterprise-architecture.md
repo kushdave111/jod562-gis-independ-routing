@@ -18,7 +18,13 @@
 
 - `src/jod562_gis_backend/clients/`:
   - **Role**: External Integrations & Third-Party HTTP Clients.
-  - **Rules**: All external HTTP calls (OSRM, Valhalla, Geocoding APIs, JWKS) must inherit from `BaseHTTPClient` with configured connection pools, strict timeouts, and retry mechanisms.
+  - **Rules**: All external HTTP calls (OSRM, Valhalla, Geocoding APIs, JWKS) must inherit from `BaseHTTPClient` with configured connection pools, strict timeouts, and retry mechanisms. Clients must be managed as shared application singletons (`get_<client>()` / `close_<client>()` registered in FastAPI `lifespan`) and injected via `Annotated[..., Depends(...)]` to avoid ephemeral port/socket exhaustion.
+
+- `src/jod562_gis_backend/db/`:
+  - **Multi-Tenant Pool Invariant**: Any dependency or session that executes `SET search_path TO "org_<id>", ...;` MUST execute `RESET search_path;` in a `try...finally` block upon session completion before returning the physical connection to the pool.
+
+- `src/jod562_gis_backend/services/`:
+  - **Event-Loop Non-Blocking Invariant**: Heavy synchronous computations (such as SQLite MBTiles queries, PIL image watermarking/rasterization, or CPU-bound cryptographic operations) invoked within async service methods MUST be offloaded to worker threads via `asyncio.to_thread(...)`.
 
 - `src/jod562_gis_backend/tasks/`:
   - **Role**: Asynchronous Processing & Background Jobs.

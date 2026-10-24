@@ -10,11 +10,12 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
-from jod562_gis_backend.clients.osrm import OSRMClient
+from jod562_gis_backend.clients.osrm import OSRMClient, get_osrm_client
 from jod562_gis_backend.clients.valhalla import (
     ValhallaClient,
     decode_polyline6,
     encode_polyline6,
+    get_valhalla_client,
 )
 from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exceptions import UpstreamServiceError
@@ -1356,9 +1357,16 @@ class RoutingService(BaseGISService):
 def get_routing_service(
     db: DbSessionDep,
     redis: RedisDep,
+    osrm_client: Annotated[OSRMClient, Depends(get_osrm_client)],
+    valhalla_client: Annotated[ValhallaClient, Depends(get_valhalla_client)],
 ) -> RoutingService:
-    """Dependency injection factory for RoutingService."""
-    return RoutingService(db=db, redis=redis)
+    """Dependency injection factory for RoutingService with persistent connection-pooled clients."""
+    return RoutingService(
+        db=db,
+        redis=redis,
+        osrm_client=osrm_client,
+        valhalla_client=valhalla_client,
+    )
 
 
 RoutingServiceDep = Annotated[RoutingService, Depends(get_routing_service)]

@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
+from jod562_gis_backend.api.deps import DbReadSessionDep, RedisDep
 from jod562_gis_backend.auth.dependencies import CurrentPrincipal
 from jod562_gis_backend.core.exceptions import NotFoundError
 from jod562_gis_backend.core.responses import success_response
@@ -133,7 +133,7 @@ async def snap_to_roads(
 @router.get("/speed-limits")
 async def get_road_speed_limits(
     request: Request,
-    db: DbSessionDep,
+    db: DbReadSessionDep,
     redis: RedisDep,
     principal: CurrentPrincipal,
     lat: Annotated[float, Query(ge=-90.0, le=90.0, description="Latitude")],

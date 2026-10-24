@@ -1,3 +1,4 @@
+import asyncio
 import io
 import logging
 import sqlite3
@@ -167,16 +168,16 @@ class SatelliteTileService:
                 logger.warning(f"Redis satellite cache read failed: {e}")
 
         # 2. Query MBTiles (native storage is JPEG)
-        raw_tile = self._read_tile_from_mbtiles(z, x, y)
+        raw_tile = await asyncio.to_thread(self._read_tile_from_mbtiles, z, x, y)
         if not raw_tile:
             return None, media_type
 
         # 3. Apply Watermark if unauthenticated
         tile_bytes = raw_tile
         if watermarked:
-            tile_bytes = self.apply_watermark(tile_bytes, output_format=fmt)
+            tile_bytes = await asyncio.to_thread(self.apply_watermark, tile_bytes, fmt)
         elif fmt == "webp":
-            tile_bytes = self.transcode_to_webp(tile_bytes)
+            tile_bytes = await asyncio.to_thread(self.transcode_to_webp, tile_bytes)
 
         # 4. Cache in Redis
         if self.redis and tile_bytes:

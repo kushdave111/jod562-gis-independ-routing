@@ -41,7 +41,11 @@ def determine_auth(endpoint: Any) -> str:
         return "Internal Secret (X-Internal-Secret)"
     if "DualAuthPrincipal" in combined:
         return "Dual-Auth (JWT + API Key)"
-    if "OrgPrincipalDep" in combined or "OrgDbSessionDep" in combined:
+    if (
+        "OrgPrincipalDep" in combined
+        or "OrgDbSessionDep" in combined
+        or "OrgDbReadSessionDep" in combined
+    ):
         return "Enterprise Org Auth (JWT/Key bound to Org)"
     if "CurrentUser" in combined:
         return "Bearer JWT (User Token)"

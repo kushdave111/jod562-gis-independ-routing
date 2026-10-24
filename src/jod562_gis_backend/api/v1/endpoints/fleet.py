@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import uuid
 from typing import Annotated
@@ -16,10 +15,12 @@ from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
 from jod562_gis_backend.auth.api_key import verify_api_key
 from jod562_gis_backend.auth.dependencies import (
     CurrentPrincipal,
+    OrgDbReadSessionDep,
     OrgDbSessionDep,
     OrgPrincipalDep,
 )
 from jod562_gis_backend.auth.jwt import verify_user_token
+from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exceptions import BadRequestError
 from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.db.tenant import (
@@ -152,6 +153,8 @@ from jod562_gis_backend.services.fleet import (
     update_vehicle_location,
     update_webhook,
 )
+from jod562_gis_backend.services.fleet.telemetry_stream import push_telemetry_to_stream
+from jod562_gis_backend.services.ws_broker import get_ws_broker
 
 logger = logging.getLogger(__name__)
 
@@ -943,7 +946,7 @@ async def api_get_task_logs(
 async def api_get_task_location_history(
     request: Request,
     task_id: uuid.UUID,
-    session: OrgDbSessionDep,
+    session: OrgDbReadSessionDep,
     principal: OrgPrincipalDep,
     limit: Annotated[int, Query(ge=1, le=2000)] = 500,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -1121,7 +1124,7 @@ async def api_delete_trip(
 async def api_get_trip_breadcrumbs(
     request: Request,
     trip_id: uuid.UUID,
-    session: OrgDbSessionDep,
+    session: OrgDbReadSessionDep,
     principal: OrgPrincipalDep,
     limit: Annotated[int, Query(ge=1, le=2000)] = 500,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -1176,13 +1179,21 @@ async def api_ingest_telemetry(
 ) -> dict:
     """Ingest batched GPS telemetry from driver navigation, updating Redis and active trip breadcrumbs."""
     assert principal.org_id is not None
-    result = await ingest_telemetry_batch(
-        session=session,
-        redis=redis,
-        org_id=principal.org_id,
-        driver_id=data.driver_id,
-        points=data.points,
-    )
+    if settings.TELEMETRY_STREAM_ENABLED:
+        result = await push_telemetry_to_stream(
+            redis=redis,
+            org_id=principal.org_id,
+            driver_id=data.driver_id,
+            points=data.points,
+        )
+    else:
+        result = await ingest_telemetry_batch(
+            session=session,
+            redis=redis,
+            org_id=principal.org_id,
+            driver_id=data.driver_id,
+            points=data.points,
+        )
     request_id = getattr(request.state, "request_id", None)
     return success_response(result, request_id=request_id).model_dump()
 
@@ -1309,36 +1320,23 @@ async def websocket_tracking(
         return
 
     await websocket.accept()
-    pubsub = redis.pubsub()
+    broker = get_ws_broker(redis)
     channel = f"fleet:{org_id}:tracking"
 
     try:
-        await pubsub.subscribe(channel)
+        await broker.subscribe(channel, websocket)
         logger.info("Client connected to WS live tracking for org %s", org_id)
 
         while True:
-            # Check for message with a timeout to allow checking connection liveness
-            message = await pubsub.get_message(
-                ignore_subscribe_messages=True, timeout=1.0
-            )
-            if message and message.get("type") == "message":
-                data = message.get("data")
-                text_payload = (
-                    data.decode("utf-8") if isinstance(data, bytes) else str(data)
-                )
-                await websocket.send_text(text_payload)
-            await asyncio.sleep(0.01)
+            # Block until client sends a frame or disconnects
+            await websocket.receive_text()
 
     except WebSocketDisconnect:
         logger.info("Client disconnected from WS tracking for org %s", org_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("Error in WebSocket tracking stream: %s", e)
     finally:
-        try:
-            await pubsub.unsubscribe(channel)
-            await pubsub.close()
-        except Exception as e:  # noqa: BLE001
-            logger.debug("Error unsubscribing pubsub: %s", e)
+        await broker.unsubscribe(channel, websocket)
 
 
 # ==========================================
@@ -1682,7 +1680,7 @@ async def api_trigger_sos(
 async def api_get_trip_replay(
     request: Request,
     trip_id: uuid.UUID,
-    session: OrgDbSessionDep,
+    session: OrgDbReadSessionDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Retrieve full chronological breadcrumb trajectory enriched for route replay and scrubber."""
@@ -1697,7 +1695,7 @@ async def api_get_trip_replay(
 @router.get("/analytics/summary")
 async def api_get_analytics_summary(
     request: Request,
-    session: OrgDbSessionDep,
+    session: OrgDbReadSessionDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Retrieve aggregate fleet KPIs and operational summary for the organization."""

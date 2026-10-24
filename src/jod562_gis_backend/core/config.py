@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     API_V1_PREFIX: str = "/v1"
 
     DATABASE_URL: str = Field(default="")
+    DATABASE_READ_URL: str | None = None
     REDIS_URL: str = Field(default="")
 
     # Auth & JWT Configuration
@@ -72,11 +73,17 @@ class Settings(BaseSettings):
             return [str(item).strip() for item in v if str(item).strip()]
         return ["*"]
 
-    # Database Connection Pooling
+    # Database Connection Pooling (Primary / Read-Write)
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 20
     DB_POOL_TIMEOUT: int = 30
     DB_POOL_RECYCLE: int = 1800
+
+    # Read-Replica Connection Pooling (Dedicated Read Queries)
+    DB_READ_POOL_SIZE: int = 20
+    DB_READ_MAX_OVERFLOW: int = 40
+    DB_READ_POOL_TIMEOUT: int = 30
+    DB_READ_POOL_RECYCLE: int = 1800
 
     # Logging Configuration
     LOG_FORMAT: str | None = None
@@ -104,6 +111,9 @@ class Settings(BaseSettings):
     RATE_LIMIT_DRIVER_RPM: int = 120
     RATE_LIMIT_ORG_RPM: int = 600
     RATE_LIMIT_DEFAULT_RPM: int = 60
+
+    # Telemetry Streaming Buffer (Decoupled High-Throughput Ingestion)
+    TELEMETRY_STREAM_ENABLED: bool = True
 
     # Martin Server Configuration
     MARTIN_URL: str | None = "http://gisserver:3001"

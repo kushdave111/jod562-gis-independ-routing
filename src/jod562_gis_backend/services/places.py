@@ -2,7 +2,7 @@ from typing import Annotated, Any
 
 from fastapi import Depends
 
-from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
+from jod562_gis_backend.api.deps import DbReadSessionDep, RedisDep
 from jod562_gis_backend.core.exceptions import NotFoundError
 from jod562_gis_backend.models.places import PlaceName, PoiBuilding
 from jod562_gis_backend.repositories.places import PlacesRepository
@@ -17,8 +17,8 @@ from jod562_gis_backend.schemas.places import (
 from jod562_gis_backend.services.base import BaseGISService
 
 
-def get_places_repository(db: DbSessionDep) -> PlacesRepository:
-    """Factory dependency for PlacesRepository."""
+def get_places_repository(db: DbReadSessionDep) -> PlacesRepository:
+    """Factory dependency for PlacesRepository routing read queries to replica."""
     return PlacesRepository(session=db)
 
 
@@ -30,7 +30,7 @@ class PlacesService(BaseGISService):
 
     def __init__(
         self,
-        db: DbSessionDep,
+        db: DbReadSessionDep,
         redis: RedisDep,
         repo: PlacesRepoDep,
     ) -> None:

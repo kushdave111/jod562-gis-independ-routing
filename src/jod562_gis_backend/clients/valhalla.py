@@ -401,4 +401,29 @@ class ValhallaClient(BaseHTTPClient):
         return cast(dict[str, Any], res.json())
 
 
-__all__ = ["ValhallaClient", "decode_polyline6", "encode_polyline6"]
+_valhalla_client_instance: ValhallaClient | None = None
+
+
+def get_valhalla_client() -> ValhallaClient:
+    """Return a shared, persistent connection-pooled ValhallaClient singleton."""
+    global _valhalla_client_instance
+    if _valhalla_client_instance is None:
+        _valhalla_client_instance = ValhallaClient()
+    return _valhalla_client_instance
+
+
+async def close_valhalla_client() -> None:
+    """Gracefully close the shared ValhallaClient session on shutdown."""
+    global _valhalla_client_instance
+    if _valhalla_client_instance is not None:
+        await _valhalla_client_instance.close()
+        _valhalla_client_instance = None
+
+
+__all__ = [
+    "ValhallaClient",
+    "close_valhalla_client",
+    "decode_polyline6",
+    "encode_polyline6",
+    "get_valhalla_client",
+]

@@ -2,6 +2,7 @@ import asyncio
 import inspect
 import logging
 import re
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Table, text
@@ -149,12 +150,102 @@ async def _create_schema_and_tables(conn: AsyncConnection, schema_name: str) -> 
                 exc,
             )
 
+    # Ensure range partitions for high-throughput trip_breadcrumbs telemetry table
+    await ensure_breadcrumb_partitions(conn, schema_name)
+
     fleet_tables = get_fleet_tables()
     logger.info(
-        "Successfully provisioned schema %s with %d fleet tables.",
+        "Successfully provisioned schema %s with %d fleet tables and breadcrumb partitions.",
         schema_name,
         len(fleet_tables),
     )
+
+
+def get_monthly_partition_specs(
+    reference_date: datetime | None = None,
+    months_behind: int = 2,
+    months_ahead: int = 6,
+) -> list[tuple[str, datetime, datetime]]:
+    """Generate partition specifications (suffix, start_dt, end_dt) for monthly range partitioning."""
+    ref = reference_date or datetime.now(UTC)
+    specs: list[tuple[str, datetime, datetime]] = []
+
+    total_months = months_behind + 1 + months_ahead
+    base_month_val = ref.year * 12 + (ref.month - 1) - months_behind
+
+    for i in range(total_months):
+        curr_val = base_month_val + i
+        y = curr_val // 12
+        m = (curr_val % 12) + 1
+
+        next_val = curr_val + 1
+        ny = next_val // 12
+        nm = (next_val % 12) + 1
+
+        start_dt = datetime(y, m, 1, 0, 0, 0, tzinfo=UTC)
+        end_dt = datetime(ny, nm, 1, 0, 0, 0, tzinfo=UTC)
+        suffix = f"{y}_{m:02d}"
+        specs.append((suffix, start_dt, end_dt))
+
+    return specs
+
+
+async def ensure_breadcrumb_partitions(
+    conn: AsyncConnection,
+    schema_name: str,
+    reference_date: datetime | None = None,
+    months_behind: int = 2,
+    months_ahead: int = 6,
+) -> list[str]:
+    """Ensure PostgreSQL range partitions exist for trip_breadcrumbs under the given schema."""
+    if getattr(conn.dialect, "name", "") != "postgresql":
+        return []
+
+    created_partitions: list[str] = []
+
+    # 1. Default partition catches any historical out-of-range or future coordinates
+    default_table = "trip_breadcrumbs_default"
+    default_ddl = (
+        f'CREATE TABLE IF NOT EXISTS "{schema_name}"."{default_table}" '
+        f'PARTITION OF "{schema_name}"."trip_breadcrumbs" DEFAULT;'
+    )
+    try:
+        await conn.execute(text(default_ddl))
+        created_partitions.append(default_table)
+    except Exception as exc:
+        logger.debug(
+            "Default partition creation for %s.trip_breadcrumbs: %s",
+            schema_name,
+            exc,
+        )
+
+    # 2. Monthly partitions
+    specs = get_monthly_partition_specs(
+        reference_date=reference_date,
+        months_behind=months_behind,
+        months_ahead=months_ahead,
+    )
+    for suffix, start_dt, end_dt in specs:
+        part_table = f"trip_breadcrumbs_{suffix}"
+        start_str = start_dt.strftime("%Y-%m-%d %H:%M:%S%z")
+        end_str = end_dt.strftime("%Y-%m-%d %H:%M:%S%z")
+        ddl = (
+            f'CREATE TABLE IF NOT EXISTS "{schema_name}"."{part_table}" '
+            f'PARTITION OF "{schema_name}"."trip_breadcrumbs" '
+            f"FOR VALUES FROM ('{start_str}') TO ('{end_str}');"
+        )
+        try:
+            await conn.execute(text(ddl))
+            created_partitions.append(part_table)
+        except Exception as exc:
+            logger.debug(
+                "Monthly partition %s for %s.trip_breadcrumbs: %s",
+                part_table,
+                schema_name,
+                exc,
+            )
+
+    return created_partitions
 
 
 async def set_tenant_search_path(session: AsyncSession, schema_name: str) -> None:
@@ -201,3 +292,17 @@ async def sync_all_org_schemas(
         except Exception as exc:
             logger.error("Failed to sync schema '%s': %s", schema_name, exc)
     return synced
+
+
+__all__ = [
+    "FLEET_TABLE_CLASSES",
+    "ensure_breadcrumb_partitions",
+    "ensure_org_schema",
+    "get_fleet_table_classes",
+    "get_fleet_tables",
+    "get_monthly_partition_specs",
+    "list_org_schemas",
+    "sanitize_schema_name",
+    "set_tenant_search_path",
+    "sync_all_org_schemas",
+]

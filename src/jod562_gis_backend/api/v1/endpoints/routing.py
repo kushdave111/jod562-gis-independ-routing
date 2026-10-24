@@ -440,8 +440,11 @@ async def websocket_navigation(
     finally:
         task_redis.cancel()
         task_client.cancel()
-        await pubsub.unsubscribe(channel)
-        await pubsub.close()
+        try:
+            await pubsub.unsubscribe(channel)
+            await pubsub.close()
+        except Exception:  # noqa: BLE001
+            pass
         try:
             await websocket.close(code=status.WS_1000_NORMAL_CLOSURE)
         except Exception:  # noqa: BLE001

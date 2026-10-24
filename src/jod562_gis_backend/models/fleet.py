@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     func,
@@ -362,6 +363,10 @@ class TripBreadcrumb(Base, BigIntPrimaryKeyMixin):
     """Historical telemetry breadcrumbs recorded during active trips."""
 
     __tablename__ = "trip_breadcrumbs"
+    __table_args__ = (
+        Index("ix_trip_breadcrumbs_trip_recorded", "trip_id", "recorded_at"),
+        {"postgresql_partition_by": "RANGE (recorded_at)"},
+    )
 
     trip_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -376,7 +381,7 @@ class TripBreadcrumb(Base, BigIntPrimaryKeyMixin):
     accuracy_meters: Mapped[float | None] = mapped_column(Float, nullable=True)
     is_speeding: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     recorded_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, index=True
+        DateTime(timezone=True), primary_key=True, nullable=False, index=True
     )
 
     trip: Mapped[Trip] = relationship("Trip", back_populates="breadcrumbs")
