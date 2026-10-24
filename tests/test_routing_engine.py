@@ -116,6 +116,21 @@ def test_valhalla_costing_options_motorcycle():
     assert moto_opt["service_factor"] == 1.0
 
 
+def test_valhalla_costing_options_auto():
+    client = ValhallaClient()
+    options = client.build_costing_options(
+        profile=VehicleProfileType.CAR,
+        avoid_tolls=False,
+        avoid_highways=False,
+    )
+    auto_opt = options["auto"]
+    assert auto_opt["top_speed"] == 120
+    assert auto_opt["use_highways"] == 1.0
+    assert auto_opt["use_tolls"] == 1.0
+    assert auto_opt["service_penalty"] == 15
+    assert auto_opt["service_factor"] == 1.5
+
+
 @pytest.mark.asyncio
 async def test_valhalla_route_success():
     client = ValhallaClient()
@@ -2031,3 +2046,101 @@ def test_route_flags_assignment_shortest():
     assert alts[0].badge == "FASTEST"
     assert alts[1].route_flag == "eco-route"
     assert alts[1].badge == "ECO-ROUTE"
+
+
+def test_extract_prominent_corridor_name_expressway_priority():
+    """Verify that _extract_prominent_corridor_name prioritizes National Expressway (NE 1)
+
+    over initial departure road (Ozone Complex Internal Road), matching Google Maps corridor labeling.
+    """
+    from jod562_gis_backend.schemas.common import Coordinate
+    from jod562_gis_backend.schemas.routing import Maneuver, RouteLeg, RouteStep
+    from jod562_gis_backend.services.routing import RoutingService
+
+    coord = Coordinate(lat=22.3072, lng=73.1812)
+    dummy_maneuver = Maneuver(type="depart", location=coord)
+
+    legs = [
+        RouteLeg(
+            distance_meters=110000.0,
+            duration_seconds=4200.0,
+            start_location=coord,
+            end_location=coord,
+            steps=[
+                RouteStep(
+                    instruction="Depart Ozone Complex Internal Road",
+                    distance_meters=450.0,
+                    duration_seconds=60.0,
+                    maneuver=dummy_maneuver,
+                    name="Ozone Complex Internal Road",
+                ),
+                RouteStep(
+                    instruction="Take ramp onto NE 1",
+                    distance_meters=150.0,
+                    duration_seconds=20.0,
+                    maneuver=dummy_maneuver,
+                    name="Ramp",
+                    ref="NE 1",
+                ),
+                RouteStep(
+                    instruction="Continue onto Ahmedabad-Vadodara Expressway",
+                    distance_meters=95000.0,
+                    duration_seconds=3200.0,
+                    maneuver=dummy_maneuver,
+                    name="Ahmedabad-Vadodara Expressway",
+                    ref="NE 1",
+                ),
+                RouteStep(
+                    instruction="Take exit towards S.P. Ring Road",
+                    distance_meters=14400.0,
+                    duration_seconds=920.0,
+                    maneuver=dummy_maneuver,
+                    name="Sardar Patel Ring Road",
+                    ref="NH 48",
+                ),
+            ],
+        )
+    ]
+
+    corridor = RoutingService._extract_prominent_corridor_name(legs)
+    assert corridor is not None
+    assert "NE 1" in corridor or "Ahmedabad-Vadodara Expressway" in corridor
+    assert "Internal Road" not in corridor
+
+
+def test_extract_prominent_corridor_name_filters_internal_driveway():
+    """Verify that if all steps are driveways/internal roads, it does not pick them as a highway summary."""
+    from jod562_gis_backend.schemas.common import Coordinate
+    from jod562_gis_backend.schemas.routing import Maneuver, RouteLeg, RouteStep
+    from jod562_gis_backend.services.routing import RoutingService
+
+    coord = Coordinate(lat=22.3072, lng=73.1812)
+    dummy_maneuver = Maneuver(type="depart", location=coord)
+
+    legs = [
+        RouteLeg(
+            distance_meters=300.0,
+            duration_seconds=50.0,
+            start_location=coord,
+            end_location=coord,
+            steps=[
+                RouteStep(
+                    instruction="Depart parking driveway",
+                    distance_meters=150.0,
+                    duration_seconds=25.0,
+                    maneuver=dummy_maneuver,
+                    name="Parking Driveway",
+                ),
+                RouteStep(
+                    instruction="Continue on internal road",
+                    distance_meters=150.0,
+                    duration_seconds=25.0,
+                    maneuver=dummy_maneuver,
+                    name="Internal Road",
+                ),
+            ],
+        )
+    ]
+
+    corridor = RoutingService._extract_prominent_corridor_name(legs)
+    assert corridor is None

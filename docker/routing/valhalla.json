@@ -1,16 +1,100 @@
 {
-  "mjolnir": {
-    "tile_dir": "/custom_files/valhalla_tiles",
-    "tile_extract": "/custom_files/valhalla_tiles.tar",
-    "admin": "/custom_files/admins.sqlite",
-    "timezone": "/custom_files/timezones.sqlite",
-    "transit_dir": "/custom_files/transit",
-    "hierarchy": true,
-    "shortcuts": true,
-    "max_cache_size": 1073741824,
-    "id_table_size": 1300000000,
-    "use_lru_mem_cache": true,
-    "lru_mem_cache_hard_control": true
+  "additional_data": {
+    "elevation": "/custom_files/elevation_data"
+  },
+  "costing_options": {
+    "auto": {
+      "top_speed": 60,
+      "_comment_top_speed": "Maximum speed cap in km/h allowed for auto costing to avoid overly optimistic ETAs on congested Indian roads (capped at 60 km/h across profiles).",
+      "use_highways": 1.0,
+      "_comment_use_highways": "Multiplier preference for highways [0-1]. 1.0 prioritizes elevated flyovers, expressways, and arterial corridors over surface roads.",
+      "use_tolls": 0.5,
+      "_comment_use_tolls": "Preference multiplier for toll roads [0-1]. 0.5 penalizes tolls slightly (representing cost/wait time at plazas).",
+      "avoid_residential": 0.8,
+      "_comment_avoid_residential": "Penalty factor [0-1] to avoid residential/colony streets due to narrow roads, parked vehicles, and speed bumps.",
+      "country_crossing_penalty": 0,
+      "_comment_country_crossing_penalty": "Border crossing time penalty (seconds). 0 as we operate entirely within India (no international borders).",
+      "country_crossing_cost": 0,
+      "_comment_country_crossing_cost": "Border crossing cost penalty. 0 as we operate entirely within India (no international borders).",
+      "side_road_multiplier": 0.6,
+      "_comment_side_road_multiplier": "Speed multiplier [0-1] for service links and side roads, which are slower due to local congestion and obstacles.",
+      "traffic_signal_penalty": 120,
+      "_comment_traffic_signal_penalty": "Time penalty (seconds) added at nodes with traffic lights, representing realistic waiting times at Indian signals.",
+      "country_stop_cost": 0,
+      "_comment_country_stop_cost": "Stop cost (seconds) added to physical traversal time for stop signs and traffic signals.",
+      "surface_penalties": {
+        "unpaved": 1.5,
+        "_comment_unpaved": "Cost factor multiplier for unpaved roads to discourage vehicles from using them.",
+        "gravel": 1.2,
+        "_comment_gravel": "Cost factor multiplier for gravel roads to discourage vehicles from using them."
+      },
+      "turn_costs": {
+        "left_turn_penalties": 4.0,
+        "_comment_left_turn_penalties": "Penalty (seconds) for left turns. Low in India (Left-Hand Traffic) as left turns do not cross oncoming traffic.",
+        "right_turn_penalties": 18.0,
+        "_comment_right_turn_penalties": "Penalty (seconds) for right turns. High in India (Left-Hand Traffic) as right turns must cross oncoming lanes of traffic.",
+        "u_turn_penalties": 90.0,
+        "_comment_u_turn_penalties": "Time penalty (seconds) for U-turns. Aligned with OSRM (180s/3 min) as U-turns at Indian flyovers or junctions take substantial time and block traffic."
+      }
+    },
+    "motorcycle": {
+      "traffic_signal_penalty": 120,
+      "_comment_traffic_signal_penalty": "Time penalty (seconds) added at nodes with traffic lights, representing realistic waiting times at Indian signals (aligned with OSRM and auto profile).",
+      "country_stop_cost": 0,
+      "_comment_country_stop_cost": "Stop cost (seconds) added to physical traversal time for stop signs and traffic signals.",
+      "top_speed": 60,
+      "_comment_top_speed": "Maximum speed cap in km/h allowed for motorcycles in mixed traffic conditions (capped at 60 km/h across profiles).",
+      "use_highways": 1.0,
+      "_comment_use_highways": "Preference multiplier for highways. Set to 1.0 to prioritize urban flyovers and elevated arterial links over congested surface roads.",
+      "use_tolls": 0.5,
+      "_comment_use_tolls": "Preference multiplier for toll roads. Toll booths usually have free or discounted lanes for two-wheelers.",
+      "avoid_residential": 0.0,
+      "_comment_avoid_residential": "Penalty factor. Zero (0.0) so motorcycles are never penalized on narrow residential streets.",
+      "country_crossing_penalty": 0,
+      "_comment_country_crossing_penalty": "Border crossing time penalty. 0 as we operate entirely within India.",
+      "side_road_multiplier": 0.6,
+      "_comment_side_road_multiplier": "Speed multiplier [0-1] for service links and side roads (aligned with OSRM side road penalty).",
+      "surface_penalties": {
+        "unpaved": 1.5,
+        "_comment_unpaved": "Cost factor multiplier for unpaved roads to discourage motorcycle routing on loose surfaces."
+      },
+      "turn_costs": {
+        "left_turn_penalties": 4.0,
+        "_comment_left_turn_penalties": "Penalty (seconds) for left turns. Low in India (Left-Hand Traffic) as left turns do not cross oncoming traffic.",
+        "right_turn_penalties": 18.0,
+        "_comment_right_turn_penalties": "Penalty (seconds) for right turns. High in India (Left-Hand Traffic) as right turns must cross oncoming lanes of traffic.",
+        "u_turn_penalties": 40.0,
+        "_comment_u_turn_penalties": "Time penalty (seconds) for U-turns. Aligned with motorcycle LUA profile (40s) as motorcycles can make fast U-turns."
+      }
+    },
+    "bicycle": {
+      "use_roads": 0.5,
+      "_comment_use_roads": "Preference multiplier [0-1] for shared motorized roads. 0.5 biases routing towards dedicated cycling paths.",
+      "use_hills": 0.3,
+      "_comment_use_hills": "Preference multiplier [0-1] for climbing hills. Lower value (0.3) routes around steep inclines.",
+      "avoid_bad_surfaces": 0.5,
+      "_comment_avoid_bad_surfaces": "Preference penalty [0-1] to avoid unpaved or rough road surfaces for bicycle comfort and safety.",
+      "cycling_speed": 15.0,
+      "_comment_cycling_speed": "Standard average speed in km/h for a cyclist under normal conditions."
+    },
+    "pedestrian": {
+      "walking_speed": 5.0,
+      "_comment_walking_speed": "Standard average walking speed in km/h for pedestrian routing.",
+      "max_hiking_difficulty": 1,
+      "_comment_max_hiking_difficulty": "Maximum allowed hiking difficulty grade on trails.",
+      "step_penalty": 30,
+      "_comment_step_penalty": "Time penalty (seconds) added when crossing steps or stairways to account for extra effort and physical limitations."
+    }
+  },
+  "httpd": {
+    "service": {
+      "drain_seconds": 28,
+      "interrupt": "ipc:///tmp/interrupt",
+      "listen": "tcp://*:8002",
+      "loopback": "ipc:///tmp/loopback",
+      "shutdown_seconds": 1,
+      "timeout_seconds": 20
+    }
   },
   "loki": {
     "actions": [
@@ -27,76 +111,45 @@
       "centroid",
       "status"
     ],
-    "use_connectivity": true,
-    "service_defaults": {
-      "minimum_reachability": 50,
-      "radius": 0
+    "logging": {
+      "color": false,
+      "file_name": "/app/logs/valhalla.log",
+      "long_request": 150.0,
+      "type": "std_out"
     },
-    "service_limits": {
-      "max_alternates": 2,
-      "auto": {
-        "max_alternates": 2,
-        "max_distance": 5000000.0,
-        "max_locations": 100,
-        "max_matrix_distance": 400000.0,
-        "max_matrix_locations": 100
-      },
-      "truck": {
-        "max_alternates": 2,
-        "max_distance": 5000000.0,
-        "max_locations": 100,
-        "max_matrix_distance": 400000.0,
-        "max_matrix_locations": 100
-      },
-      "motorcycle": {
-        "max_alternates": 2,
-        "max_distance": 5000000.0,
-        "max_locations": 100,
-        "max_matrix_distance": 400000.0,
-        "max_matrix_locations": 100
-      },
-      "bicycle": {
-        "max_alternates": 2,
-        "max_distance": 500000.0,
-        "max_locations": 50,
-        "max_matrix_distance": 200000.0,
-        "max_matrix_locations": 50
-      },
-      "pedestrian": {
-        "max_alternates": 2,
-        "max_distance": 250000.0,
-        "max_locations": 50,
-        "max_matrix_distance": 50000.0,
-        "max_matrix_locations": 50
-      },
-      "isochrone": {
-        "max_contours": 4,
-        "max_distance": 25000.0,
-        "max_locations": 1,
-        "max_time": 120
-      },
-      "trace": {
-        "max_best_paths": 4,
-        "max_best_paths_shape": 100,
-        "max_distance": 200000.0,
-        "max_gps_accuracy": 100.0,
-        "max_search_radius": 100.0,
-        "max_shape": 8000
-      }
-    }
-  },
-  "thor": {
-    "source_to_target_algorithm": "select_optimal",
-    "clear_reserved_memory": false
+    "max_cache_size": 2000000000,
+    "service": {
+      "proxy": "ipc:///tmp/loki"
+    },
+    "service_defaults": {
+      "heading_tolerance": 60,
+      "minimum_reachability": 50,
+      "node_snap_tolerance": 15,
+      "radius": 35,
+      "search_cutoff": 35000,
+      "street_side_max_distance": 1000,
+      "street_side_tolerance": 25
+    },
+    "use_connectivity": true
   },
   "meili": {
-    "mode": "auto",
+    "auto": {
+      "search_radius": 50,
+      "turn_penalty_factor": 200
+    },
+    "bicycle": {
+      "turn_penalty_factor": 140
+    },
     "customizable": [
       "mode",
       "search_radius",
       "turn_penalty_factor",
       "gps_accuracy",
-      "interpolation_distance"
+      "interpolation_distance",
+      "sigma_z",
+      "beta",
+      "max_route_distance_factor",
+      "max_route_time_factor"
     ],
     "default": {
       "beta": 3,
@@ -105,29 +158,223 @@
       "gps_accuracy": 5.0,
       "interpolation_distance": 10,
       "max_route_distance_factor": 5,
+      "max_route_time_factor": 5,
       "max_search_radius": 100,
       "route": true,
       "search_radius": 50,
+      "sigma_z": 4.07,
       "turn_penalty_factor": 0
+    },
+    "grid": {
+      "cache_size": 524288,
+      "size": 500
+    },
+    "logging": {
+      "color": false,
+      "file_name": "/app/logs/valhalla.log",
+      "type": "std_out"
+    },
+    "mode": "auto",
+    "multimodal": {
+      "turn_penalty_factor": 70
+    },
+    "pedestrian": {
+      "search_radius": 50,
+      "turn_penalty_factor": 100
+    },
+    "service": {
+      "proxy": "ipc:///tmp/meili"
+    },
+    "verbose": false
+  },
+  "mjolnir": {
+    "admin": "/custom_files/admin_data/admins.sqlite",
+    "data_processing": {
+      "allow_alt_name": false,
+      "apply_country_overrides": true,
+      "grid_divisions_within_tile": 32,
+      "infer_internal_intersections": true,
+      "infer_turn_channels": true,
+      "scan_tar": false,
+      "use_admin_db": true,
+      "use_direction_on_ways": false,
+      "use_rest_area": false,
+      "use_urban_tag": false
+    },
+    "global_synchronized_cache": false,
+    "hierarchy": true,
+    "id_table_size": 1300000000,
+    "import_bike_share_stations": false,
+    "include_bicycle": true,
+    "include_construction": false,
+    "include_driveways": true,
+    "include_driving": true,
+    "include_pedestrian": true,
+    "include_platforms": false,
+    "landmarks": "/custom_files/landmarks.sqlite",
+    "logging": {
+      "color": false,
+      "file_name": "/app/logs/valhalla.log",
+      "type": "std_out"
+    },
+    "lru_mem_cache_hard_control": false,
+    "max_cache_size": 8000000000,
+    "max_concurrent_reader_users": 16,
+    "reclassify_links": true,
+    "shortcuts": true,
+    "tile_dir": "/custom_files/valhalla_tiles",
+    "tile_extract": "/custom_files/valhalla_tiles.tar",
+    "timezone": "/custom_files/timezone_data/timezones.sqlite",
+    "traffic_extract": "/custom_files/traffic.tar",
+    "transit_dir": "/custom_files/transit_tiles",
+    "transit_feeds_dir": "/gtfs_feeds",
+    "transit_pbf_limit": 20000,
+    "use_lru_mem_cache": false,
+    "use_simple_mem_cache": true,
+    "concurrency": "10"
+  },
+  "odin": {
+    "logging": {
+      "color": false,
+      "file_name": "/app/logs/valhalla.log",
+      "type": "std_out"
+    },
+    "markup_formatter": {
+      "markup_enabled": false,
+      "phoneme_format": "<TEXTUAL_STRING> (<span class=<QUOTES>phoneme<QUOTES>>/<VERBAL_STRING>/</span>)"
+    },
+    "service": {
+      "proxy": "ipc:///tmp/odin"
     }
   },
   "service_limits": {
+    "auto": {
+      "max_distance": 5000000.0,
+      "max_locations": 500,
+      "max_matrix_distance": 500000.0,
+      "max_matrix_location_pairs": 25000
+    },
+    "bicycle": {
+      "max_distance": 500000.0,
+      "max_locations": 500,
+      "max_matrix_distance": 500000.0,
+      "max_matrix_location_pairs": 25000
+    },
+    "bikeshare": {
+      "max_distance": 500000.0,
+      "max_locations": 500,
+      "max_matrix_distance": 500000.0,
+      "max_matrix_location_pairs": 25000
+    },
+    "bus": {
+      "max_distance": 5000000.0,
+      "max_locations": 500,
+      "max_matrix_distance": 500000.0,
+      "max_matrix_location_pairs": 25000
+    },
+    "centroid": {
+      "max_distance": 200000.0,
+      "max_locations": 20
+    },
+    "isochrone": {
+      "max_contours": 4,
+      "max_distance": 100000.0,
+      "max_distance_contour": 200,
+      "max_locations": 10,
+      "max_time_contour": 120
+    },
     "max_alternates": 2,
+    "max_distance_disable_hierarchy_culling": 0,
+    "max_exclude_locations": 100,
+    "max_exclude_polygons_length": 10000,
+    "max_radius": 500,
+    "max_reachability": 100,
+    "max_timedep_distance": 500000,
+    "max_timedep_distance_matrix": 0,
+    "motor_scooter": {
+      "max_distance": 500000.0,
+      "max_locations": 500,
+      "max_matrix_distance": 500000.0,
+      "max_matrix_location_pairs": 25000
+    },
+    "motorcycle": {
+      "max_distance": 500000.0,
+      "max_locations": 500,
+      "max_matrix_distance": 500000.0,
+      "max_matrix_location_pairs": 25000
+    },
+    "multimodal": {
+      "max_distance": 500000.0,
+      "max_locations": 100,
+      "max_matrix_distance": 0.0,
+      "max_matrix_location_pairs": 0
+    },
     "pedestrian": {
-      "max_alternates": 2,
       "max_distance": 250000.0,
-      "max_locations": 50,
-      "max_matrix_distance": 200000.0,
-      "max_matrix_locations": 50
+      "max_locations": 500,
+      "max_matrix_distance": 500000.0,
+      "max_matrix_location_pairs": 25000,
+      "max_transit_walking_distance": 10000,
+      "min_transit_walking_distance": 1
+    },
+    "skadi": {
+      "max_shape": 750000,
+      "min_resample": 10.0
+    },
+    "status": {
+      "allow_verbose": false
+    },
+    "taxi": {
+      "max_distance": 5000000.0,
+      "max_locations": 500,
+      "max_matrix_distance": 500000.0,
+      "max_matrix_location_pairs": 25000
+    },
+    "trace": {
+      "max_alternates": 3,
+      "max_alternates_shape": 100,
+      "max_distance": 200000.0,
+      "max_gps_accuracy": 100.0,
+      "max_search_radius": 100.0,
+      "max_shape": 16000
+    },
+    "transit": {
+      "max_distance": 500000.0,
+      "max_locations": 500,
+      "max_matrix_distance": 500000.0,
+      "max_matrix_location_pairs": 25000
+    },
+    "truck": {
+      "max_distance": 5000000.0,
+      "max_locations": 500,
+      "max_matrix_distance": 500000.0,
+      "max_matrix_location_pairs": 25000
     }
   },
-  "http_service": {
+  "statsd": {
+    "port": 8125,
+    "prefix": "valhalla"
+  },
+  "thor": {
+    "clear_reserved_memory": false,
+    "costmatrix_allow_second_pass": true,
+    "costmatrix_check_reverse_connection": true,
+    "extended_search": false,
+    "logging": {
+      "color": false,
+      "file_name": "/app/logs/valhalla.log",
+      "long_request": 110.0,
+      "type": "std_out"
+    },
+    "max_reserved_labels_count_astar": 2000000,
+    "max_reserved_labels_count_bidir_astar": 1000000,
+    "max_reserved_labels_count_bidir_dijkstras": 2000000,
+    "max_reserved_labels_count_dijkstras": 4000000,
+    "max_reserved_locations_costmatrix": 2500,
+    "max_cache_size": 3000000000,
     "service": {
-      "drain_seconds": 28,
-      "interrupt": "ipc:///tmp/interrupt",
-      "listen": "tcp://*:8002",
-      "loopback": "ipc:///tmp/loopback",
-      "threads": 4
-    }
+      "proxy": "ipc:///tmp/thor"
+    },
+    "source_to_target_algorithm": "select_optimal"
   }
 }

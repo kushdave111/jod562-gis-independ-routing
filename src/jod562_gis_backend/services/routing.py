@@ -386,15 +386,25 @@ class RoutingService(BaseGISService):
                     else None
                 )
 
+                street_names = m.get("street_names") or []
+                primary_name = street_names[0] if street_names else None
+                step_ref = m.get("ref")
+                if not step_ref and street_names:
+                    import re
+
+                    for sn in street_names:
+                        if re.match(r"^(NE|NH|SH)\s*\d+", sn, re.IGNORECASE):
+                            step_ref = sn
+                            break
+
                 leg_steps.append(
                     RouteStep(
                         instruction=m.get("instruction", ""),
                         distance_meters=step_dist_km * 1000.0,
                         duration_seconds=step_time_s,
                         maneuver=maneuver,
-                        name=m.get("street_names", [None])[0]
-                        if m.get("street_names")
-                        else None,
+                        name=primary_name,
+                        ref=step_ref,
                         lanes=lanes_list,
                         speed_kmh=speed_kmh,
                     )
@@ -490,39 +500,67 @@ class RoutingService(BaseGISService):
         for leg in parsed_legs:
             for step in leg.steps:
                 dist = step.distance_meters
-                if not step.name:
-                    continue
-                step_name = step.name.strip()
-                if not step_name:
-                    continue
-                s_lower = step_name.lower()
-                if any(
-                    x in s_lower
-                    for x in [
-                        "internal road",
-                        "service road",
-                        "driveway",
-                        "unnamed",
-                        "parking",
-                    ]
-                ):
-                    continue
+                candidates: list[str] = []
+                if step.ref and step.ref.strip():
+                    candidates.append(step.ref.strip())
+                if step.name and step.name.strip():
+                    candidates.append(step.name.strip())
 
-                cleaned = clean_road_name(step_name)
-                road_distances[cleaned] += dist
+                for candidate in candidates:
+                    s_lower = candidate.lower()
+                    if any(
+                        x in s_lower
+                        for x in [
+                            "internal road",
+                            "service road",
+                            "driveway",
+                            "unnamed",
+                            "parking",
+                            "ramp",
+                        ]
+                    ):
+                        continue
+
+                    cleaned = clean_road_name(candidate)
+                    road_distances[cleaned] += dist
 
         if not road_distances:
-            if parsed_legs and parsed_legs[0].steps and parsed_legs[0].steps[0].name:
-                return parsed_legs[0].steps[0].name
+            for leg in parsed_legs:
+                for step in leg.steps:
+                    for val in (step.ref, step.name):
+                        if val and val.strip():
+                            v_lower = val.strip().lower()
+                            if not any(
+                                x in v_lower
+                                for x in [
+                                    "internal road",
+                                    "service road",
+                                    "driveway",
+                                    "unnamed",
+                                    "parking",
+                                    "ramp",
+                                ]
+                            ):
+                                return clean_road_name(val.strip())
             return None
 
         # Sort descending by distance
         sorted_roads = sorted(road_distances.items(), key=lambda x: x[1], reverse=True)
         top_road, top_dist = sorted_roads[0]
 
+        # Prioritize major National Expressways/Highways (NE/NH) if they cover substantial distance
+        for r_name, r_dist in sorted_roads:
+            if re.match(r"^(NE|NH)\s*\d+", r_name, re.IGNORECASE) and (
+                r_dist >= 5000.0 or r_dist >= 0.25 * top_dist
+            ):
+                top_road, top_dist = r_name, r_dist
+                break
+
         # Check for a prominent secondary corridor
         second_road: str | None = None
-        for r_name, r_dist in sorted_roads[1:]:
+        for r_name, r_dist in sorted_roads:
+            if r_name == top_road:
+                continue
             if r_name.lower() in top_road.lower() or top_road.lower() in r_name.lower():
                 continue
             # Must be substantial (> 2 km and >= 10% of top distance)
@@ -941,11 +979,23 @@ class RoutingService(BaseGISService):
         )
 
         prominent_name = self._extract_prominent_corridor_name(parsed_legs)
-        summary_name = (
-            route_data.get("legs", [{}])[0].get("summary")
-            or prominent_name
-            or "road network"
-        )
+        osrm_summary = (route_data.get("legs", [{}])[0].get("summary") or "").strip()
+        if prominent_name:
+            summary_name = prominent_name
+        elif osrm_summary and not any(
+            x in osrm_summary.lower()
+            for x in [
+                "internal road",
+                "service road",
+                "driveway",
+                "unnamed",
+                "parking",
+                "ramp",
+            ]
+        ):
+            summary_name = osrm_summary
+        else:
+            summary_name = prominent_name or "road network"
         prefix = "Alternative route via" if is_alternative else "Route via"
         default_summary = "Alternative route" if is_alternative else "Standard route"
         summary_text = f"{prefix} {summary_name}" if summary_name else default_summary

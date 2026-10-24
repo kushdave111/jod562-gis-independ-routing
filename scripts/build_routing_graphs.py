@@ -351,10 +351,10 @@ def build_valhalla_tiles(
             except Exception:
                 pass
 
-    # Copy custom valhalla.json into valhalla data directory if not present
+    # Copy custom valhalla.json into valhalla data directory
     valhalla_conf_src = ROOT_DIR / "docker" / "routing" / "valhalla.json"
     valhalla_conf_dst = VALHALLA_DATA_DIR / "valhalla.json"
-    if valhalla_conf_src.is_file() and not valhalla_conf_dst.is_file():
+    if valhalla_conf_src.is_file():
         shutil.copy2(valhalla_conf_src, valhalla_conf_dst)
 
     if osm_pbf_path is None:
@@ -754,7 +754,7 @@ async def main_pipeline(
 
     # Step 2: Build OSRM Contraction Hierarchies graph
     osrm_ch_file = OSRM_DATA_DIR / "network.osrm.hsgr"
-    if osrm_ch_file.is_file() and not rebuild_osrm:
+    if osrm_ch_file.is_file() and not rebuild_osrm and not export_needed:
         logger.info(
             "Step 2: OSRM CH graph already completely built (%s). Skipping OSRM compile (use --rebuild-osrm to force).",
             osrm_ch_file.name,
@@ -765,12 +765,12 @@ async def main_pipeline(
             input_data_path,
             osm_pbf_path=osm_pbf_path,
             threads=threads,
-            clean_stale=rebuild_osrm,
+            clean_stale=rebuild_osrm or export_needed,
         )
 
     # Step 3: Build Valhalla multi-modal tiles
     valhalla_tar_file = VALHALLA_DATA_DIR / "valhalla_tiles.tar"
-    if valhalla_tar_file.is_file() and not rebuild_valhalla:
+    if valhalla_tar_file.is_file() and not rebuild_valhalla and not export_needed:
         logger.info(
             "Step 3: Valhalla tiles archive already completely built (%s). Skipping Valhalla compile (use --rebuild-valhalla to force).",
             valhalla_tar_file.name,
@@ -779,7 +779,7 @@ async def main_pipeline(
         build_valhalla_tiles(
             osm_xml_path,
             osm_pbf_path=osm_pbf_path,
-            clean_stale=rebuild_valhalla,
+            clean_stale=rebuild_valhalla or export_needed,
         )
 
     # Step 4: Launch routing containers

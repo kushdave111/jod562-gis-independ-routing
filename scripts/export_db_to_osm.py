@@ -325,7 +325,7 @@ async def export_postgis_to_osm(
             RoadNetwork.max_speed_car_kmh,
             RoadNetwork.max_speed_hgv_kmh,
             RoadNetwork.geom,
-        ).where(RoadNetwork.status != "inactive")
+        ).where((RoadNetwork.status != "inactive") | (RoadNetwork.status.is_(None)))
 
         if target_states:
             query = query.where(RoadNetwork.state_code.in_(target_states))
@@ -393,13 +393,45 @@ async def export_postgis_to_osm(
                         v_lvl = 0.0
 
                 r_class = (road_class or "").strip().lower()
-                is_link = r_class.endswith("_link") or (
-                    "ramp" in (road_name or "").lower()
+                is_link = (
+                    r_class.endswith("_link")
+                    or "ramp" in (road_name or "").lower()
+                    or "link" in (road_name or "").lower()
                 )
 
                 if r_class.startswith("track_grade"):
                     highway_tag = "track"
                     tracktype_val = f"grade{r_class.replace('track_grade', '')}"
+                elif r_class in ("expressway", "freeway"):
+                    highway_tag = "motorway"
+                    tracktype_val = None
+                elif r_class in ("expressway_link", "freeway_link"):
+                    highway_tag = "motorway_link"
+                    tracktype_val = None
+                elif r_class in ("national_highway", "nh"):
+                    highway_tag = "trunk"
+                    tracktype_val = None
+                elif r_class in ("national_highway_link", "nh_link"):
+                    highway_tag = "trunk_link"
+                    tracktype_val = None
+                elif r_class in ("state_highway", "sh"):
+                    highway_tag = "primary"
+                    tracktype_val = None
+                elif r_class in ("state_highway_link", "sh_link"):
+                    highway_tag = "primary_link"
+                    tracktype_val = None
+                elif r_class in ("major_district_road", "mdr"):
+                    highway_tag = "secondary"
+                    tracktype_val = None
+                elif r_class in ("other_district_road", "odr"):
+                    highway_tag = "tertiary"
+                    tracktype_val = None
+                elif r_class in ("village_road", "vr"):
+                    highway_tag = "unclassified"
+                    tracktype_val = None
+                elif r_class in ("under construction", "construction"):
+                    highway_tag = "construction"
+                    tracktype_val = None
                 elif r_class == "unknown" or not r_class:
                     highway_tag = "unclassified"
                     tracktype_val = None
@@ -413,7 +445,7 @@ async def export_postgis_to_osm(
                     ow_str = str(oneway).strip().lower()
                     if ow_str in ("forward", "f", "y", "yes", "1", "true"):
                         oneway_tag_val = "yes"
-                    elif ow_str in ("backward", "against", "r", "reverse", "-1"):
+                    elif ow_str in ("backward", "against", "r", "reverse", "-1", "t"):
                         oneway_tag_val = "-1"
                     # 'both', 'b', 'n', 'no', '0', 'false' remain None (two-way standard)
 
@@ -440,37 +472,56 @@ async def export_postgis_to_osm(
                         coord_key = (lon_int << 32) | lat_int
 
                         # Vertical-level aware node deduplication:
-                        # Flyovers and surface streets only connect via ramps or same-level junctions.
+                        # Flyovers and surface streets only connect via ramps, bridge transitions, or same-level junctions.
                         entries = node_cache.get(coord_key)
-                        matched_nid: int | None = None
+                        matched_idx: int | None = None
                         if entries:
-                            for (
+                            for idx, (
                                 exist_nid,
                                 exist_lvl,
                                 exist_is_link,
                                 exist_is_endpoint,
-                            ) in entries:
-                                # Segments connect if on the exact same vertical level
+                            ) in enumerate(entries):
+                                # 1. Exact same vertical level: always connect (same-level intersections, continuous roads)
                                 if abs(v_lvl - exist_lvl) < 1e-3:
-                                    matched_nid = exist_nid
+                                    matched_idx = idx
                                     break
-                                # Link connector ramps bridge different vertical levels
-                                if is_link or exist_is_link:
-                                    matched_nid = exist_nid
+                                # 2. Ramp / link connectors bridging different vertical levels (ground <-> elevated/sunken)
+                                if (
+                                    (is_link or exist_is_link)
+                                    and (is_endpoint or exist_is_endpoint)
+                                    and abs(v_lvl - exist_lvl) <= 1.01
+                                ):
+                                    matched_idx = idx
                                     break
-                                # Elevated bridge/tunnel endpoints connect to ground level
-                                elevated_is_endpoint = (
-                                    abs(v_lvl) >= 1e-3 and is_endpoint
-                                ) or (abs(exist_lvl) >= 1e-3 and exist_is_endpoint)
-                                has_ground_level = (
-                                    abs(v_lvl) < 1e-3 or abs(exist_lvl) < 1e-3
-                                )
-                                if elevated_is_endpoint and has_ground_level:
-                                    matched_nid = exist_nid
+                                # 3. Grade transitions (bridge abutment, flyover approach, tunnel portal)
+                                # where both road segments meet at their endpoints and vertical levels are adjacent:
+                                if (is_endpoint and exist_is_endpoint) and abs(
+                                    v_lvl - exist_lvl
+                                ) <= 1.01:
+                                    matched_idx = idx
                                     break
 
-                        if matched_nid is not None:
-                            nid = matched_nid
+                        if matched_idx is not None:
+                            exist_nid, exist_lvl, exist_is_link, exist_is_endpoint = (
+                                entries[matched_idx]
+                            )
+                            nid = exist_nid
+                            # Update flags in cache so subsequent connections know this node is an endpoint or link
+                            if is_endpoint and not exist_is_endpoint:
+                                entries[matched_idx] = (
+                                    exist_nid,
+                                    exist_lvl,
+                                    exist_is_link or is_link,
+                                    True,
+                                )
+                            elif is_link and not exist_is_link:
+                                entries[matched_idx] = (
+                                    exist_nid,
+                                    exist_lvl,
+                                    True,
+                                    exist_is_endpoint,
+                                )
                         else:
                             nid = node_id_counter
                             node_id_counter += 1
@@ -543,6 +594,10 @@ async def export_postgis_to_osm(
                             ways_file.write(
                                 '    <tag k="oneway:motorcycle" v="no" />\n'
                             )
+                    elif highway_tag in ("motorway", "motorway_link") and oneway:
+                        ow_str = str(oneway).strip().lower()
+                        if ow_str in ("both", "b", "no", "n", "0", "false"):
+                            ways_file.write('    <tag k="oneway" v="no" />\n')
 
                     # Roundabout / Circle detection
                     is_roundabout = False

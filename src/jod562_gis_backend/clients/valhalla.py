@@ -216,6 +216,8 @@ class ValhallaClient(BaseHTTPClient):
                 "use_tolls": 0.0
                 if avoid_tolls
                 else (0.5 if objective == OptimizationObjective.ECO else 1.0),
+                "service_penalty": 15,  # Penalize service roads/alleys so vehicles prioritize arterial corridors
+                "service_factor": 1.5,
             }
             if objective == OptimizationObjective.SHORTEST:
                 auto_opts["shortest"] = True
@@ -259,8 +261,9 @@ class ValhallaClient(BaseHTTPClient):
                     "lon": loc.lng,
                     "lat": loc.lat,
                     "type": "break",
-                    "radius": 200,  # 200m radius lets Valhalla snap to expressway on-ramps
-                    "minimum_reachability": 5,  # Avoid isolated dead-end road edges
+                    "radius": 250,  # 250m radius lets Valhalla reach arterial roads & expressway on-ramps
+                    "rank_candidates": True,  # Rank edges hierarchically (prefer arterial over residential alleys)
+                    "minimum_reachability": 10,  # Avoid isolated or dead-end alley edges
                 }
                 formatted_locations.append(loc_entry)
             elif isinstance(loc, dict):
@@ -268,8 +271,9 @@ class ValhallaClient(BaseHTTPClient):
                 if "lng" in loc_dict and "lon" not in loc_dict:
                     loc_dict["lon"] = loc_dict.pop("lng")
                 loc_dict.setdefault("type", "break")
-                loc_dict.setdefault("radius", 200)
-                loc_dict.setdefault("minimum_reachability", 5)
+                loc_dict.setdefault("radius", 250)
+                loc_dict.setdefault("rank_candidates", True)
+                loc_dict.setdefault("minimum_reachability", 10)
                 formatted_locations.append(loc_dict)
 
         payload: dict[str, Any] = {
