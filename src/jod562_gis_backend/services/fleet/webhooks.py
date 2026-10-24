@@ -17,8 +17,23 @@ from jod562_gis_backend.models.fleet import WebhookSubscription
 from jod562_gis_backend.schemas.common import PaginationMeta
 from jod562_gis_backend.schemas.fleet import WebhookCreate, WebhookUpdate
 from jod562_gis_backend.services.fleet.audit import record_audit_log
+from jod562_gis_backend.services.usage_counter import extract_org_id_int
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_org_id(org_id: Any) -> int:
+    """Normalize organization id to a positive integer required by App Backend.
+
+    Extracts positive integer if digits are present (e.g. 'org_15' -> 15),
+    or defaults to settings.DEFAULT_ORGANIZATION_ID (default: 1).
+    """
+    from jod562_gis_backend.core.config import settings
+
+    int_val = extract_org_id_int(org_id)
+    if int_val is not None and int_val > 0:
+        return int_val
+    return getattr(settings, "DEFAULT_ORGANIZATION_ID", 1)
 
 
 def generate_webhook_signature(
@@ -299,6 +314,7 @@ async def _send_app_backend_webhook(
         "x-gis-auth-key": secret,
         "X-GIS-Event": event_type,
         "X-GIS-Org": org_id,
+        "X-Organization-Id": str(org_id),
         "X-GIS-Signature": f"t={timestamp},v1={sig}",
         "x-gis-signature": f"t={timestamp},v1={sig}",
         "X-Fleet-Event": event_type,
@@ -410,11 +426,13 @@ async def dispatch_webhook_event(
     ]
 
     event_id = str(uuid.uuid4())
+    org_val = _normalize_org_id(org_id)
     envelope = {
         "event_id": event_id,
         "event_type": event_type,
         "event": event_type,
         "org_id": org_id,
+        "organization_id": org_val,
         "timestamp": int(time.time()),
         "data": payload,
     }
@@ -469,11 +487,13 @@ async def dispatch_system_webhook(
         return False
 
     event_id = str(uuid.uuid4())
+    org_val = _normalize_org_id(org_id)
     envelope = {
         "event_id": event_id,
         "event_type": event_type,
         "event": event_type,
         "org_id": org_id,
+        "organization_id": org_val,
         "timestamp": int(time.time()),
         "data": payload,
     }
@@ -509,11 +529,13 @@ async def send_test_webhook(
         "dispatched_at": int(time.time()),
     }
     event_id = str(uuid.uuid4())
+    org_val = _normalize_org_id(org_id)
     envelope = {
         "event_id": event_id,
         "event_type": event_type,
         "event": event_type,
         "org_id": org_id,
+        "organization_id": org_val,
         "timestamp": int(time.time()),
         "data": payload_data,
     }

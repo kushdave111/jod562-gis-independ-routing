@@ -16,6 +16,7 @@ from jod562_gis_backend.services.fleet.telemetry import (
     ingest_telemetry_batch,
 )
 from jod562_gis_backend.services.key_replicator import (
+    ensure_stream_group,
     replicate_key_data,
     start_key_replication_worker,
     stop_key_replication_worker,
@@ -434,6 +435,27 @@ async def test_key_replication_worker_lifecycle():
     assert task is not None
     await stop_key_replication_worker()
     assert task.done()
+
+
+@pytest.mark.asyncio
+async def test_ensure_stream_group_success_and_busygroup():
+    from redis.exceptions import ResponseError
+
+    mock_redis = AsyncMock()
+
+    # 1. Successful creation
+    assert await ensure_stream_group(mock_redis) is True
+    mock_redis.xgroup_create.assert_called_once()
+
+    # 2. BUSYGROUP should return True
+    mock_redis.xgroup_create.side_effect = ResponseError(
+        "BUSYGROUP Consumer Group name already exists"
+    )
+    assert await ensure_stream_group(mock_redis) is True
+
+    # 3. Other error should return False without raising
+    mock_redis.xgroup_create.side_effect = Exception("Connection lost")
+    assert await ensure_stream_group(mock_redis) is False
 
 
 # ==========================================

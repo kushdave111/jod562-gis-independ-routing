@@ -35,6 +35,7 @@ from jod562_gis_backend.schemas.routing import (
     MatrixElement,
     NearestRoadRequest,
     NearestRoadResponse,
+    OptimizationObjective,
     RouteAlternative,
     RouteDirectionsRequest,
     RouteDirectionsResponse,
@@ -447,11 +448,7 @@ class RoutingService(BaseGISService):
             avoid_tolls=request.avoid_tolls,
         )
 
-        road_name = (
-            parsed_legs[0].steps[0].name
-            if parsed_legs and parsed_legs[0].steps
-            else None
-        )
+        road_name = self._extract_prominent_corridor_name(parsed_legs)
         if is_alternative:
             summary_text = (
                 f"Alternative route via {road_name}"
@@ -470,6 +467,148 @@ class RoutingService(BaseGISService):
             parsed_legs,
             cost_overlay,
         )
+
+    @staticmethod
+    def _extract_prominent_corridor_name(
+        parsed_legs: list[RouteLeg],
+    ) -> str | None:
+        """Identify prominent highway/corridor names along the route by cumulative distance,
+
+        avoiding insignificant departure driveways or generic service roads.
+        """
+        import re
+        from collections import defaultdict
+
+        def clean_road_name(name: str) -> str:
+            m = re.match(r"^(NE|NH|SH)\s*(\d+[A-Za-z]?)$", name, re.IGNORECASE)
+            if m:
+                return f"{m.group(1).upper()} {m.group(2).upper()}"
+            return name
+
+        road_distances: dict[str, float] = defaultdict(float)
+
+        for leg in parsed_legs:
+            for step in leg.steps:
+                dist = step.distance_meters
+                if not step.name:
+                    continue
+                step_name = step.name.strip()
+                if not step_name:
+                    continue
+                s_lower = step_name.lower()
+                if any(
+                    x in s_lower
+                    for x in [
+                        "internal road",
+                        "service road",
+                        "driveway",
+                        "unnamed",
+                        "parking",
+                    ]
+                ):
+                    continue
+
+                cleaned = clean_road_name(step_name)
+                road_distances[cleaned] += dist
+
+        if not road_distances:
+            if parsed_legs and parsed_legs[0].steps and parsed_legs[0].steps[0].name:
+                return parsed_legs[0].steps[0].name
+            return None
+
+        # Sort descending by distance
+        sorted_roads = sorted(road_distances.items(), key=lambda x: x[1], reverse=True)
+        top_road, top_dist = sorted_roads[0]
+
+        # Check for a prominent secondary corridor
+        second_road: str | None = None
+        for r_name, r_dist in sorted_roads[1:]:
+            if r_name.lower() in top_road.lower() or top_road.lower() in r_name.lower():
+                continue
+            # Must be substantial (> 2 km and >= 10% of top distance)
+            if r_dist >= 2000.0 and r_dist >= 0.10 * top_dist:
+                second_road = r_name
+                break
+
+        if second_road:
+            return f"{top_road} and {second_road}"
+        return top_road
+
+    @classmethod
+    def _assign_route_flags(
+        cls,
+        objective: OptimizationObjective,
+        alternatives: list[RouteAlternative],
+    ) -> tuple[str, str]:
+        """Assign route_flag and badge to primary route and mutate alternatives with distinct,
+
+        intelligent multi-criteria flags (FASTEST, ECO-ROUTE, SHORTEST, NORMAL).
+        """
+        # 1. Primary route flag & badge based on requested objective
+        if objective == OptimizationObjective.SHORTEST:
+            primary_flag = "shortest"
+            primary_badge = "SHORTEST"
+        elif objective == OptimizationObjective.ECO:
+            primary_flag = "eco-route"
+            primary_badge = "ECO-ROUTE"
+        else:
+            primary_flag = "fastest"
+            primary_badge = "FASTEST"
+
+        if not alternatives:
+            return primary_flag, primary_badge
+
+        # 2. Determine flags for alternatives
+        if primary_badge == "FASTEST":
+            if len(alternatives) == 1:
+                alternatives[0].route_flag = "eco-route"
+                alternatives[0].badge = "ECO-ROUTE"
+            elif len(alternatives) >= 2:
+                # Assign SHORTEST to the alternative with least total distance
+                if (
+                    alternatives[1].total_distance_meters
+                    < alternatives[0].total_distance_meters
+                ):
+                    alternatives[1].route_flag = "shortest"
+                    alternatives[1].badge = "SHORTEST"
+                    alternatives[0].route_flag = "eco-route"
+                    alternatives[0].badge = "ECO-ROUTE"
+                else:
+                    alternatives[0].route_flag = "eco-route"
+                    alternatives[0].badge = "ECO-ROUTE"
+                    alternatives[1].route_flag = "shortest"
+                    alternatives[1].badge = "SHORTEST"
+                for alt in alternatives[2:]:
+                    alt.route_flag = "normal"
+                    alt.badge = "NORMAL"
+
+        elif primary_badge == "SHORTEST":
+            if len(alternatives) == 1:
+                alternatives[0].route_flag = "fastest"
+                alternatives[0].badge = "FASTEST"
+            elif len(alternatives) >= 2:
+                alternatives[0].route_flag = "fastest"
+                alternatives[0].badge = "FASTEST"
+                alternatives[1].route_flag = "eco-route"
+                alternatives[1].badge = "ECO-ROUTE"
+                for alt in alternatives[2:]:
+                    alt.route_flag = "normal"
+                    alt.badge = "NORMAL"
+
+        elif primary_badge == "ECO-ROUTE":
+            if len(alternatives) == 1:
+                alternatives[0].route_flag = "fastest"
+                alternatives[0].badge = "FASTEST"
+            elif len(alternatives) >= 2:
+                alternatives[0].route_flag = "fastest"
+                alternatives[0].badge = "FASTEST"
+                alternatives[1].route_flag = "shortest"
+                alternatives[1].badge = "SHORTEST"
+                for alt in alternatives[2:]:
+                    alt.route_flag = "normal"
+                    alt.badge = "NORMAL"
+
+        return primary_flag, primary_badge
 
     @staticmethod
     def _is_practically_usable_alternative(
@@ -696,6 +835,11 @@ class RoutingService(BaseGISService):
                         "Smart micro-divergence alternative fallback skipped: %s", exc
                     )
 
+        primary_flag, primary_badge = self._assign_route_flags(
+            objective=request.objective,
+            alternatives=alternatives_list,
+        )
+
         return RouteDirectionsResponse(
             summary=summary_text,
             total_distance_meters=round(total_dist_m, 1),
@@ -705,6 +849,8 @@ class RoutingService(BaseGISService):
             legs=parsed_legs,
             cost_overlay=cost_overlay,
             engine_used=engine_label,
+            route_flag=primary_flag,
+            badge=primary_badge,
             pudo_routing_applied=False,
             alternatives=alternatives_list,
         )
@@ -794,9 +940,14 @@ class RoutingService(BaseGISService):
             avoid_tolls=request.avoid_tolls,
         )
 
-        summary_name = route_data.get("legs", [{}])[0].get("summary", "road network")
-        prefix = "Alternative route via" if is_alternative else "Fastest route via"
-        default_summary = "Alternative route" if is_alternative else "Fastest route"
+        prominent_name = self._extract_prominent_corridor_name(parsed_legs)
+        summary_name = (
+            route_data.get("legs", [{}])[0].get("summary")
+            or prominent_name
+            or "road network"
+        )
+        prefix = "Alternative route via" if is_alternative else "Route via"
+        default_summary = "Alternative route" if is_alternative else "Standard route"
         summary_text = f"{prefix} {summary_name}" if summary_name else default_summary
 
         return (
@@ -888,6 +1039,11 @@ class RoutingService(BaseGISService):
                         )
                     )
 
+        primary_flag, primary_badge = self._assign_route_flags(
+            objective=request.objective,
+            alternatives=alternatives_list,
+        )
+
         return RouteDirectionsResponse(
             summary=summary_text,
             total_distance_meters=round(total_dist_m, 1),
@@ -897,6 +1053,8 @@ class RoutingService(BaseGISService):
             legs=parsed_legs,
             cost_overlay=cost_overlay,
             engine_used=engine_label,
+            route_flag=primary_flag,
+            badge=primary_badge,
             pudo_routing_applied=False,
             alternatives=alternatives_list,
         )
@@ -1027,6 +1185,11 @@ class RoutingService(BaseGISService):
                     )
                 )
 
+        primary_flag, primary_badge = self._assign_route_flags(
+            objective=request.objective,
+            alternatives=composite_alternatives,
+        )
+
         composite_response = RouteDirectionsResponse(
             summary=f"Dual-PUDO route to gate ({pudo.curb_entry_point.lat:.4f}, {pudo.curb_entry_point.lng:.4f}) and dock",
             total_distance_meters=round(combined_distance, 1),
@@ -1039,6 +1202,8 @@ class RoutingService(BaseGISService):
             legs=all_legs,
             cost_overlay=cost_overlay,
             engine_used=f"{leg1_response.engine_used}+{leg2_response.engine_used}",
+            route_flag=primary_flag,
+            badge=primary_badge,
             pudo_routing_applied=True,
             alternatives=composite_alternatives,
         )
@@ -1190,17 +1355,20 @@ class RoutingService(BaseGISService):
             target_list = sources_to_targets[i] if i < len(sources_to_targets) else []
             for j in range(len(request.destinations)):
                 cell = target_list[j] if j < len(target_list) else {}
-                dist_km = cell.get("distance", 0.0)
-                dur_s = cell.get("time", 0.0)
+                raw_dist = cell.get("distance")
+                raw_time = cell.get("time")
+                is_valid = raw_dist is not None and raw_time is not None
                 status: Literal["OK", "ZERO_RESULTS", "NOT_FOUND"] = (
-                    "OK" if cell.get("distance") is not None else "ZERO_RESULTS"
+                    "OK" if is_valid else "ZERO_RESULTS"
                 )
+                dur_s = float(raw_time) if raw_time is not None else 0.0
+                dist_m = float(raw_dist) * 1000.0 if raw_dist is not None else 0.0
                 row.append(
                     MatrixElement(
                         origin_index=i,
                         destination_index=j,
-                        duration_seconds=float(dur_s),
-                        distance_meters=float(dist_km) * 1000.0,
+                        duration_seconds=dur_s,
+                        distance_meters=dist_m,
                         status=status,
                     )
                 )

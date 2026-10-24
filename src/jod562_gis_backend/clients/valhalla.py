@@ -180,6 +180,9 @@ class ValhallaClient(BaseHTTPClient):
                 if truck_attributes.hazmat:
                     truck_opts["hazmat"] = True
 
+            truck_opts["top_speed"] = (
+                80  # Indian regulatory commercial speed governor limit
+            )
             if avoid_tolls:
                 truck_opts["use_tolls"] = 0.0
             if avoid_highways:
@@ -196,7 +199,7 @@ class ValhallaClient(BaseHTTPClient):
                 "use_trails": 0.3,  # Allow narrow alleys and shortcuts
                 "service_penalty": 0,  # Avoid penalizing service road underpasses and local connectors
                 "service_factor": 1.0,
-                "top_speed": 50,  # Indian city 2-wheeler speed limit (prevents flyover detours)
+                "top_speed": 70,  # Indian 2-wheeler highway cruising limit (expressways restricted by use_highways)
             }
             if avoid_tolls:
                 moto_opts["use_tolls"] = 0.0
@@ -206,12 +209,14 @@ class ValhallaClient(BaseHTTPClient):
 
         elif costing == "auto":
             auto_opts: dict[str, Any] = {
-                "top_speed": 50,  # Indian city speed limit (prevents unnecessary flyover detours)
+                "top_speed": 120,  # Indian National Expressway passenger vehicle speed limit
+                "use_highways": 0.0
+                if avoid_highways
+                else (0.5 if objective == OptimizationObjective.ECO else 1.0),
+                "use_tolls": 0.0
+                if avoid_tolls
+                else (0.5 if objective == OptimizationObjective.ECO else 1.0),
             }
-            if avoid_tolls:
-                auto_opts["use_tolls"] = 0.0
-            if avoid_highways:
-                auto_opts["use_highways"] = 0.0
             if objective == OptimizationObjective.SHORTEST:
                 auto_opts["shortest"] = True
             options["auto"] = auto_opts
@@ -236,7 +241,6 @@ class ValhallaClient(BaseHTTPClient):
         exclude_polygons: list[list[list[float]]] | None = None,
         directions_options: dict[str, Any] | None = None,
         alternates: int = 0,
-        exclude_bridge_on_endpoints: bool = True,
     ) -> dict[str, Any]:
         """Compute a turn-by-turn route using Valhalla."""
         costing = self.map_vehicle_profile(profile)
@@ -255,29 +259,17 @@ class ValhallaClient(BaseHTTPClient):
                     "lon": loc.lng,
                     "lat": loc.lat,
                     "type": "break",
-                    "radius": 50,
+                    "radius": 200,  # 200m radius lets Valhalla snap to expressway on-ramps
+                    "minimum_reachability": 5,  # Avoid isolated dead-end road edges
                 }
-                if exclude_bridge_on_endpoints:
-                    loc_entry["search_filter"] = {
-                        "exclude_bridge": True,
-                        "exclude_tunnel": False,
-                    }
                 formatted_locations.append(loc_entry)
             elif isinstance(loc, dict):
                 loc_dict = dict(loc)
                 if "lng" in loc_dict and "lon" not in loc_dict:
                     loc_dict["lon"] = loc_dict.pop("lng")
                 loc_dict.setdefault("type", "break")
-                loc_dict.setdefault("radius", 50)
-                if (
-                    exclude_bridge_on_endpoints
-                    and "search_filter" not in loc_dict
-                    and loc_dict.get("type") == "break"
-                ):
-                    loc_dict["search_filter"] = {
-                        "exclude_bridge": True,
-                        "exclude_tunnel": False,
-                    }
+                loc_dict.setdefault("radius", 200)
+                loc_dict.setdefault("minimum_reachability", 5)
                 formatted_locations.append(loc_dict)
 
         payload: dict[str, Any] = {

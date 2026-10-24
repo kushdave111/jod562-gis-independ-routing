@@ -284,6 +284,14 @@ class RouteAlternative(BaseModel):
     engine_used: str = Field(
         "valhalla", description="Backing engine that computed the route (valhalla/osrm)"
     )
+    route_flag: str = Field(
+        "normal",
+        description="Machine-readable route classification flag (fastest, eco-route, shortest, normal)",
+    )
+    badge: str = Field(
+        "NORMAL",
+        description="UI display badge text (FASTEST, ECO-ROUTE, SHORTEST, NORMAL)",
+    )
 
 
 class RouteDirectionsResponse(BaseModel):
@@ -305,6 +313,14 @@ class RouteDirectionsResponse(BaseModel):
     cost_overlay: CostOverlaySummary | None = None
     engine_used: str = Field(
         "valhalla", description="Backing engine that computed the route (valhalla/osrm)"
+    )
+    route_flag: str = Field(
+        "fastest",
+        description="Machine-readable route classification flag (fastest, eco-route, shortest, normal)",
+    )
+    badge: str = Field(
+        "FASTEST",
+        description="UI display badge text (FASTEST, ECO-ROUTE, SHORTEST, NORMAL)",
     )
     pudo_routing_applied: bool = Field(
         False, description="Whether Dual-Coordinate PUDO was applied"

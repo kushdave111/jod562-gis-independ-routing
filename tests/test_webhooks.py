@@ -831,4 +831,5 @@ async def test_dispatch_system_webhook_billing(monkeypatch):
         call_kwargs = mock_send_app.call_args[1]
         assert call_kwargs["url"] == app_backend_url
         assert call_kwargs["event_type"] == "billing.usage_batch"
+        assert call_kwargs["payload_dict"]["organization_id"] is not None
         assert call_kwargs["payload_dict"]["data"]["total_requests"] == 150

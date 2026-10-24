@@ -143,6 +143,7 @@ class Settings(BaseSettings):
     APP_TEAM_WEBHOOK_ENDPOINT: str | None = None
     APP_TEAM_USAGE_ENDPOINT: str | None = None
     APP_TEAM_HMAC_SECRET: str = ""
+    DEFAULT_ORGANIZATION_ID: int = 1
     USAGE_BATCH_INTERVAL_SECONDS: int = 30
     USAGE_BATCH_RETRY_DELAYS: list[int] = Field(default_factory=lambda: [5, 15, 45])
     USAGE_RECONCILIATION_CRON: str = "0 2 * * *"

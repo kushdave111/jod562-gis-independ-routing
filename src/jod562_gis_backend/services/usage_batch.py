@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.models.api_key import ApiKey
 from jod562_gis_backend.models.usage_reconciliation_log import UsageReconciliationLog
+from jod562_gis_backend.services.usage_counter import extract_org_id_int
 
 logger = logging.getLogger(__name__)
 
@@ -372,8 +373,19 @@ async def flush_usage_batch(
                 for e in entries:
                     cat_breakdown[e["endpoint"]] += e["count"]
 
+                distinct_orgs = list({e["org_id"] for e in entries if e.get("org_id")})
+                batch_org_id = distinct_orgs[0] if len(distinct_orgs) == 1 else "system"
+                int_org = extract_org_id_int(batch_org_id)
+                org_identifier = (
+                    int_org
+                    if int_org is not None and int_org > 0
+                    else getattr(settings, "DEFAULT_ORGANIZATION_ID", 1)
+                )
+
                 batch_summary = {
                     "batch_id": batch_id,
+                    "org_id": batch_org_id,
+                    "organization_id": org_identifier,
                     "window_start": window_start.isoformat(),
                     "window_end": window_end.isoformat(),
                     "total_requests": total_reqs,
@@ -390,7 +402,7 @@ async def flush_usage_batch(
                     dispatch_system_webhook(
                         event_type="billing.usage_batch",
                         payload=batch_summary,
-                        org_id="system",
+                        org_id=batch_org_id,
                     )
                 )
             except Exception as e:

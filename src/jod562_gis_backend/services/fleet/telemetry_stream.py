@@ -267,7 +267,16 @@ async def telemetry_stream_worker_loop(
         except asyncio.CancelledError:
             break
         except Exception as exc:
-            logger.debug("Telemetry stream worker transient error: %s", exc)
+            if stop_event.is_set():
+                break
+            if "NOGROUP" in str(exc):
+                logger.info(
+                    "Consumer group '%s' missing (NOGROUP). Attempting recreation...",
+                    TELEMETRY_STREAM_GROUP,
+                )
+                await ensure_stream_group(redis)
+            else:
+                logger.debug("Telemetry stream worker transient error: %s", exc)
             await asyncio.sleep(1.0)
 
     logger.info("Stopped Telemetry Stream Background Batch Flusher Worker")
