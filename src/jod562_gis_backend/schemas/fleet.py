@@ -551,6 +551,7 @@ class WebhookEventCategory(StrEnum):
     SAFETY = "safety"
     DRIVER = "driver"
     VEHICLE = "vehicle"
+    BILLING = "billing"
 
 
 class WebhookEventType(StrEnum):
@@ -592,6 +593,11 @@ class WebhookEventType(StrEnum):
     VEHICLE_UPDATED = "vehicle.updated"
     VEHICLE_DELETED = "vehicle.deleted"
     VEHICLE_MAINTENANCE_ALERT = "vehicle.maintenance_alert"
+
+    # Billing & Usage
+    BILLING_USAGE_BATCH = "billing.usage_batch"
+    BILLING_QUOTA_WARNING = "billing.quota_warning"
+    BILLING_QUOTA_EXCEEDED = "billing.quota_exceeded"
 
 
 class WebhookEventTypeInfo(BaseModel):
@@ -910,6 +916,49 @@ WEBHOOK_EVENT_CATALOG: list[WebhookEventTypeInfo] = [
             "deactivated_at": "2026-10-23T15:40:00Z",
         },
     ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.BILLING_USAGE_BATCH,
+        category=WebhookEventCategory.BILLING,
+        description="Triggered periodically every 30 seconds with aggregated API call counts and endpoint breakdowns.",
+        example_payload={
+            "batch_id": "f5e13d96-857e-400b-bd94-383c07fa733a",
+            "window_start": "2026-10-23T18:14:30Z",
+            "window_end": "2026-10-23T18:15:00Z",
+            "total_requests": 142,
+            "status_2xx": 140,
+            "status_4xx": 2,
+            "status_5xx": 0,
+            "breakdown_by_category": {
+                "routing": 65,
+                "places": 50,
+                "tiles": 27,
+            },
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.BILLING_QUOTA_WARNING,
+        category=WebhookEventCategory.BILLING,
+        description="Triggered immediately when an organization reaches 80% or higher of its monthly API quota.",
+        example_payload={
+            "org_id": "org_default",
+            "current_usage": 80450,
+            "monthly_quota": 100000,
+            "percentage_used": 80.45,
+            "timestamp": "2026-10-23T18:15:00Z",
+        },
+    ),
+    WebhookEventTypeInfo(
+        event_type=WebhookEventType.BILLING_QUOTA_EXCEEDED,
+        category=WebhookEventCategory.BILLING,
+        description="Triggered immediately when an organization exhausts 100% of its monthly quota and receives HTTP 429.",
+        example_payload={
+            "org_id": "org_default",
+            "current_usage": 100002,
+            "monthly_quota": 100000,
+            "error_reason": "quota_exceeded",
+            "timestamp": "2026-10-23T18:15:00Z",
+        },
+    ),
 ]
 
 VALID_WEBHOOK_SUBSCRIPTION_PATTERNS: set[str] = (
@@ -931,6 +980,7 @@ class WebhookEventCatalogResponse(BaseModel):
             "safety.*",
             "driver.*",
             "vehicle.*",
+            "billing.*",
         ],
         description="Supported wildcard expressions accepted in subscribed_events",
     )

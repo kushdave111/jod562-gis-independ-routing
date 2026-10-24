@@ -12,8 +12,10 @@ from jod562_gis_backend.core.exceptions import (
     ConflictError,
     NotFoundError,
 )
+from jod562_gis_backend.db.pagination import paginate_query
 from jod562_gis_backend.models.fleet import VehicleBrand, VehicleModel
 from jod562_gis_backend.models.user_vehicles import UserVehicle
+from jod562_gis_backend.schemas.common import PaginationMeta
 from jod562_gis_backend.schemas.user_vehicles import (
     UserVehicleCreate,
     UserVehicleResponse,
@@ -36,13 +38,19 @@ class UserVehicleService:
     # -------------------------------------------------------------
     # Brand Catalog Operations
     # -------------------------------------------------------------
-    async def list_brands(self, active_only: bool = True) -> list[VehicleBrandResponse]:
+    async def list_brands(
+        self,
+        active_only: bool = True,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[VehicleBrandResponse], PaginationMeta]:
         query = select(VehicleBrand).order_by(VehicleBrand.name.asc())
         if active_only:
             query = query.where(VehicleBrand.is_active == True)  # noqa: E712
-        res = await self.db.execute(query)
-        brands = res.scalars().all()
-        return [VehicleBrandResponse.model_validate(b) for b in brands]
+        brands, pagination = await paginate_query(
+            self.db, query, limit=limit, offset=offset
+        )
+        return [VehicleBrandResponse.model_validate(b) for b in brands], pagination
 
     async def get_brand(self, brand_id: UUID) -> VehicleBrandResponse:
         brand = await self.db.get(VehicleBrand, brand_id)
@@ -105,7 +113,9 @@ class UserVehicleService:
         category: str | None = None,
         fuel_type: str | None = None,
         active_only: bool = True,
-    ) -> list[VehicleModelResponse]:
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[VehicleModelResponse], PaginationMeta]:
         query = (
             select(VehicleModel)
             .options(selectinload(VehicleModel.brand))
@@ -149,9 +159,10 @@ class UserVehicleService:
         if active_only:
             query = query.where(VehicleModel.is_active == True)  # noqa: E712
 
-        res = await self.db.execute(query)
-        models = res.scalars().all()
-        return [
+        models, pagination = await paginate_query(
+            self.db, query, limit=limit, offset=offset
+        )
+        items = [
             VehicleModelResponse(
                 id=m.id,
                 brand_id=m.brand_id,
@@ -177,6 +188,7 @@ class UserVehicleService:
             )
             for m in models
         ]
+        return items, pagination
 
     async def get_model(self, model_id: UUID) -> VehicleModelResponse:
         query = (
@@ -300,7 +312,12 @@ class UserVehicleService:
             battery_capacity_kwh=m.battery_capacity_kwh if m else None,
         )
 
-    async def list_user_vehicles(self, user_id: str) -> list[UserVehicleResponse]:
+    async def list_user_vehicles(
+        self,
+        user_id: str,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[UserVehicleResponse], PaginationMeta]:
         query = (
             select(UserVehicle)
             .options(
@@ -309,9 +326,10 @@ class UserVehicleService:
             .where(UserVehicle.user_id == user_id, UserVehicle.is_active == True)  # noqa: E712
             .order_by(UserVehicle.is_default.desc(), UserVehicle.updated_at.desc())
         )
-        res = await self.db.execute(query)
-        vehicles = res.scalars().all()
-        return [self._build_user_vehicle_response(v) for v in vehicles]
+        vehicles, pagination = await paginate_query(
+            self.db, query, limit=limit, offset=offset
+        )
+        return [self._build_user_vehicle_response(v) for v in vehicles], pagination
 
     async def get_user_vehicle(
         self, user_id: str, vehicle_id: UUID

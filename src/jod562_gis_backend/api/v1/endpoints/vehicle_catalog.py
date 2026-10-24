@@ -25,12 +25,19 @@ async def list_vehicle_brands(
     service: UserVehicleServiceDep,
     _principal: OptionalPrincipal = None,
     active_only: Annotated[bool, Query(description="Filter only active brands")] = True,
+    limit: Annotated[
+        int, Query(ge=1, le=100, description="Max brands to return per page")
+    ] = 50,
+    offset: Annotated[int, Query(ge=0, description="Number of brands to skip")] = 0,
 ) -> dict:
-    """Return all OEM vehicle brands (e.g. Tata, Mahindra, Ather, Bajaj) from the common catalog."""
-    brands = await service.list_brands(active_only=active_only)
+    """Return all OEM vehicle brands (e.g. Tata, Mahindra, Ather, Bajaj) from the common catalog with pagination."""
+    brands, pagination = await service.list_brands(
+        active_only=active_only, limit=limit, offset=offset
+    )
     return success_response(
         [b.model_dump() for b in brands],
         request_id=getattr(request.state, "request_id", None),
+        pagination=pagination,
     ).model_dump()
 
 
@@ -109,18 +116,25 @@ async def list_vehicle_models(
         Query(description="petrol, diesel, cng, electric, hybrid"),
     ] = None,
     active_only: Annotated[bool, Query(description="Filter only active models")] = True,
+    limit: Annotated[
+        int, Query(ge=1, le=100, description="Max models to return per page")
+    ] = 50,
+    offset: Annotated[int, Query(ge=0, description="Number of models to skip")] = 0,
 ) -> dict:
-    """Query vehicle specifications catalog with optional filtering by brand, vehicle type, category, or fuel type."""
-    models = await service.list_models(
+    """Query vehicle specifications catalog with optional filtering and pagination."""
+    models, pagination = await service.list_models(
         brand_id=brand_id,
         vehicle_type=vehicle_type,
         category=category,
         fuel_type=fuel_type,
         active_only=active_only,
+        limit=limit,
+        offset=offset,
     )
     return success_response(
         [m.model_dump() for m in models],
         request_id=getattr(request.state, "request_id", None),
+        pagination=pagination,
     ).model_dump()
 
 

@@ -734,3 +734,101 @@ async def test_webhook_test_ping_and_deliveries_endpoints():
         single_list = single_deliv_res.json()["data"]
         assert len(single_list) == 1
         assert single_list[0]["webhook_id"] == str(webhook_id)
+
+
+# ==========================================
+# 8. App Backend Global Forwarder Tests
+# ==========================================
+@pytest.mark.asyncio
+async def test_global_app_backend_webhook_forwarding(monkeypatch):
+    """Verify that dispatch_webhook_event forwards to both tenant webhooks and App Backend endpoint."""
+    from unittest.mock import patch
+
+    from jod562_gis_backend.core.config import settings
+
+    mock_session = make_mock_session()
+    tenant_sub = WebhookSubscription(
+        id=uuid.uuid4(),
+        url="https://tenant-org.example.com/webhook",
+        secret_token="tenant_secret_token_12345",
+        subscribed_events=["driver.*"],
+        is_active=True,
+    )
+    res_mock = MagicMock()
+    res_mock.scalars.return_value.all.return_value = [tenant_sub]
+    mock_session.execute.return_value = res_mock
+
+    app_backend_url = "https://emerald-errand-eaten.ngrok-free.dev/api/v1/webhooks/gis"
+    monkeypatch.setattr(settings, "APP_TEAM_WEBHOOK_ENDPOINT", app_backend_url)
+    monkeypatch.setattr(settings, "APP_TEAM_HMAC_SECRET", "test_hmac_secret_key_12345")
+
+    with (
+        patch(
+            "jod562_gis_backend.services.fleet.webhooks._send_single_webhook",
+            new_callable=AsyncMock,
+        ) as mock_send_tenant,
+        patch(
+            "jod562_gis_backend.services.fleet.webhooks._send_app_backend_webhook",
+            new_callable=AsyncMock,
+        ) as mock_send_app,
+    ):
+        matched_count = await dispatch_webhook_event(
+            session=mock_session,
+            org_id="org_test",
+            event_type="driver.created",
+            payload={"driver_id": "drv_123", "name": "Rajesh"},
+        )
+        assert matched_count == 1
+
+        # Give asyncio tasks time to schedule
+        import asyncio
+
+        await asyncio.sleep(0.01)
+
+        # 1. Tenant webhook received event
+        assert mock_send_tenant.call_count == 1
+        tenant_call = mock_send_tenant.call_args[1]
+        assert tenant_call["url"] == "https://tenant-org.example.com/webhook"
+        assert tenant_call["event_type"] == "driver.created"
+
+        # 2. App Backend received event in parallel
+        assert mock_send_app.call_count == 1
+        app_call = mock_send_app.call_args[1]
+        assert app_call["url"] == app_backend_url
+        assert app_call["event_type"] == "driver.created"
+        assert app_call["org_id"] == "org_test"
+        assert app_call["payload_dict"]["data"]["driver_id"] == "drv_123"
+
+
+@pytest.mark.asyncio
+async def test_dispatch_system_webhook_billing(monkeypatch):
+    """Verify dispatch_system_webhook dispatches billing events to the App Backend."""
+    from unittest.mock import patch
+
+    from jod562_gis_backend.core.config import settings
+    from jod562_gis_backend.services.fleet.webhooks import dispatch_system_webhook
+
+    app_backend_url = "https://emerald-errand-eaten.ngrok-free.dev/api/v1/webhooks/gis"
+    monkeypatch.setattr(settings, "APP_TEAM_WEBHOOK_ENDPOINT", app_backend_url)
+    monkeypatch.setattr(settings, "APP_TEAM_HMAC_SECRET", "test_hmac_secret_key_12345")
+
+    with patch(
+        "jod562_gis_backend.services.fleet.webhooks._send_app_backend_webhook",
+        new_callable=AsyncMock,
+    ) as mock_send_app:
+        dispatched = await dispatch_system_webhook(
+            event_type="billing.usage_batch",
+            payload={"batch_id": "b_1", "total_requests": 150},
+            org_id="system",
+        )
+        assert dispatched is True
+
+        import asyncio
+
+        await asyncio.sleep(0.01)
+
+        assert mock_send_app.call_count == 1
+        call_kwargs = mock_send_app.call_args[1]
+        assert call_kwargs["url"] == app_backend_url
+        assert call_kwargs["event_type"] == "billing.usage_batch"
+        assert call_kwargs["payload_dict"]["data"]["total_requests"] == 150

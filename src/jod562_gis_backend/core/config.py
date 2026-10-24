@@ -130,6 +130,7 @@ class Settings(BaseSettings):
     VROOM_TIMEOUT_SECONDS: float = 30.0
 
     # Usage Tracking & Billing Sync
+    APP_TEAM_WEBHOOK_ENDPOINT: str | None = None
     APP_TEAM_USAGE_ENDPOINT: str | None = None
     APP_TEAM_HMAC_SECRET: str = ""
     USAGE_BATCH_INTERVAL_SECONDS: int = 30
@@ -158,6 +159,16 @@ class Settings(BaseSettings):
     STG_SSH_PORT: int = 22
     STG_SSH_USER: str = "alice"
     STG_SSH_KEY_PATH: str = ""
+
+    # Silo (S3-Compatible) Object Storage Configuration
+    STORAGE_PROVIDER: str = "silo"
+    SILO_ENDPOINT: str | None = None
+    SILO_ACCESS_KEY: str | None = None
+    SILO_SECRET_KEY: str | None = None
+    SILO_PUBLIC_BUCKET: str = "jod562-gis-public"
+    SILO_PRIVATE_BUCKET: str = "jod562-gis-private"
+    SILO_REGION: str = "us-east-1"
+    SILO_PUBLIC_URL_PREFIX: str | None = None
 
 
 @lru_cache

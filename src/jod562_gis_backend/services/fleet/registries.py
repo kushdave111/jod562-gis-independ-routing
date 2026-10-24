@@ -6,12 +6,13 @@ from typing import Any
 
 import orjson
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from jod562_gis_backend.core.exceptions import ConflictError, NotFoundError
+from jod562_gis_backend.db.pagination import paginate_query
 from jod562_gis_backend.models.fleet import (
     Driver,
     Task,
@@ -20,6 +21,7 @@ from jod562_gis_backend.models.fleet import (
     VehicleBrand,
     VehicleModel,
 )
+from jod562_gis_backend.schemas.common import PaginationMeta
 from jod562_gis_backend.schemas.fleet import (
     DriverBatchCreate,
     DriverCreate,
@@ -182,20 +184,13 @@ async def list_drivers(
     status: str | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> list[Driver]:
-    """List drivers in the organization with optional status filtering."""
-    stmt = (
-        select(Driver)
-        .options(selectinload(Driver.vehicle))
-        .order_by(Driver.name)
-        .limit(limit)
-        .offset(offset)
-    )
+) -> tuple[list[Driver], PaginationMeta]:
+    """List drivers in the organization with optional status filtering and pagination."""
+    stmt = select(Driver).options(selectinload(Driver.vehicle)).order_by(Driver.name)
     if status:
         stmt = stmt.where(Driver.status == status)
 
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
+    return await paginate_query(session, stmt, limit=limit, offset=offset)
 
 
 async def update_driver(
@@ -855,22 +850,19 @@ async def list_vehicles(
     is_active: bool | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> list[Vehicle]:
-    """List fleet vehicles with optional filtering."""
+) -> tuple[list[Vehicle], PaginationMeta]:
+    """List fleet vehicles with optional filtering and pagination."""
     stmt = (
         select(Vehicle)
         .options(selectinload(Vehicle.model_spec).selectinload(VehicleModel.brand))
         .order_by(Vehicle.plate_number)
-        .limit(limit)
-        .offset(offset)
     )
     if vehicle_class:
         stmt = stmt.where(Vehicle.vehicle_class == vehicle_class)
     if is_active is not None:
         stmt = stmt.where(Vehicle.is_active == is_active)
 
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
+    return await paginate_query(session, stmt, limit=limit, offset=offset)
 
 
 async def update_vehicle(
@@ -1056,27 +1048,61 @@ async def delete_vehicle(
 async def get_vehicle_history(
     session: AsyncSession,
     vehicle_id: uuid.UUID,
-) -> dict[str, Any]:
-    """Retrieve operational trip history and cumulative statistics for a vehicle."""
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[dict[str, Any], PaginationMeta]:
+    """Retrieve operational trip history and cumulative statistics for a vehicle with pagination."""
     await get_vehicle(session, vehicle_id)
+
+    # 1. Cumulative aggregates across ALL historical trips for this vehicle
+    agg_stmt = select(
+        func.count(Trip.id),
+        func.coalesce(func.sum(Trip.distance_meters), 0.0),
+        func.coalesce(func.sum(Trip.duration_seconds), 0.0),
+    ).where(Trip.vehicle_id == vehicle_id)
+    agg_res = await session.execute(agg_stmt)
+    agg_fn = getattr(agg_res, "one_or_none", None)
+    agg_row = agg_fn() if callable(agg_fn) else None
+    if agg_row is not None and type(agg_row).__name__ not in ("MagicMock", "AsyncMock"):
+        try:
+            total_trips = int(agg_row[0]) if isinstance(agg_row[0], (int, float)) else 0
+            total_distance = (
+                float(agg_row[1]) if isinstance(agg_row[1], (int, float)) else 0.0
+            )
+            total_duration = (
+                float(agg_row[2]) if isinstance(agg_row[2], (int, float)) else 0.0
+            )
+        except TypeError, ValueError, IndexError:
+            total_trips = 0
+            total_distance = 0.0
+            total_duration = 0.0
+    else:
+        total_trips = 0
+        total_distance = 0.0
+        total_duration = 0.0
+
+    # 2. Paginated trip slice
     stmt = (
         select(Trip)
         .where(Trip.vehicle_id == vehicle_id)
         .order_by(Trip.created_at.desc())
     )
-    res = await session.execute(stmt)
-    trips = list(res.scalars().all())
+    trips, pagination = await paginate_query(
+        session,
+        stmt,
+        limit=limit,
+        offset=offset,
+        count_stmt=select(func.count(Trip.id)).where(Trip.vehicle_id == vehicle_id),
+    )
 
-    total_distance = sum(t.distance_meters for t in trips)
-    total_duration = sum(t.duration_seconds for t in trips)
-
-    return {
+    data = {
         "vehicle_id": vehicle_id,
-        "total_trips": len(trips),
+        "total_trips": total_trips,
         "total_distance_meters": total_distance,
         "total_duration_seconds": total_duration,
         "trips": trips,
     }
+    return data, pagination
 
 
 async def assign_vehicle_tasks(

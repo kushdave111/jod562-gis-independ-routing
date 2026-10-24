@@ -13,6 +13,7 @@ from jod562_gis_backend.core.exceptions import (
     ConflictError,
     NotFoundError,
 )
+from jod562_gis_backend.db.pagination import paginate_query
 from jod562_gis_backend.models.fleet import (
     AuditLog,
     Driver,
@@ -21,6 +22,7 @@ from jod562_gis_backend.models.fleet import (
     TripBreadcrumb,
     TripWaypoint,
 )
+from jod562_gis_backend.schemas.common import PaginationMeta
 from jod562_gis_backend.schemas.fleet import (
     DispatchMatchRequest,
     DriverMatchCandidate,
@@ -217,14 +219,12 @@ async def list_tasks(
     driver_id: uuid.UUID | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> list[Task]:
-    """List tasks matching filters."""
+) -> tuple[list[Task], PaginationMeta]:
+    """List tasks matching filters with pagination."""
     stmt = (
         select(Task)
         .options(selectinload(Task.driver), selectinload(Task.vehicle))
         .order_by(desc(Task.created_at))
-        .limit(limit)
-        .offset(offset)
     )
     if status:
         stmt = stmt.where(Task.status == status)
@@ -233,8 +233,7 @@ async def list_tasks(
     if driver_id:
         stmt = stmt.where(Task.assigned_driver_id == driver_id)
 
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
+    return await paginate_query(session, stmt, limit=limit, offset=offset)
 
 
 async def transition_task_status(
@@ -437,16 +436,18 @@ async def get_trip(session: AsyncSession, trip_id: uuid.UUID) -> Trip:
 
 
 async def get_trip_breadcrumbs(
-    session: AsyncSession, trip_id: uuid.UUID
-) -> list[TripBreadcrumb]:
-    """Retrieve recorded GPS breadcrumbs for route playback."""
+    session: AsyncSession,
+    trip_id: uuid.UUID,
+    limit: int = 500,
+    offset: int = 0,
+) -> tuple[list[TripBreadcrumb], PaginationMeta]:
+    """Retrieve recorded GPS breadcrumbs for route playback with pagination."""
     stmt = (
         select(TripBreadcrumb)
         .where(TripBreadcrumb.trip_id == trip_id)
         .order_by(TripBreadcrumb.recorded_at)
     )
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
+    return await paginate_query(session, stmt, limit=limit, offset=offset)
 
 
 async def update_trip_waypoint(
@@ -712,32 +713,30 @@ async def get_task_logs(
     task_id: uuid.UUID,
     limit: int = 50,
     offset: int = 0,
-) -> list[AuditLog]:
-    """Retrieve operational audit history for a specific task."""
+) -> tuple[list[AuditLog], PaginationMeta]:
+    """Retrieve operational audit history for a specific task with pagination."""
     stmt = (
         select(AuditLog)
         .where(AuditLog.entity_type == "task", AuditLog.entity_id == str(task_id))
         .order_by(desc(AuditLog.created_at))
-        .limit(limit)
-        .offset(offset)
     )
-    res = await session.execute(stmt)
-    return list(res.scalars().all())
+    return await paginate_query(session, stmt, limit=limit, offset=offset)
 
 
 async def get_task_location_history(
     session: AsyncSession,
     task_id: uuid.UUID,
-) -> list[TripBreadcrumb]:
-    """Retrieve all GPS breadcrumbs recorded across trips executing this task."""
+    limit: int = 500,
+    offset: int = 0,
+) -> tuple[list[TripBreadcrumb], PaginationMeta]:
+    """Retrieve all GPS breadcrumbs recorded across trips executing this task with pagination."""
     stmt = (
         select(TripBreadcrumb)
         .join(Trip, TripBreadcrumb.trip_id == Trip.id)
         .where(Trip.task_id == task_id)
         .order_by(TripBreadcrumb.recorded_at)
     )
-    res = await session.execute(stmt)
-    return list(res.scalars().all())
+    return await paginate_query(session, stmt, limit=limit, offset=offset)
 
 
 async def list_trips(
@@ -748,7 +747,7 @@ async def list_trips(
     task_id: uuid.UUID | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> list[Trip]:
+) -> tuple[list[Trip], PaginationMeta]:
     """List trips matching optional filters with pagination."""
     stmt = (
         select(Trip)
@@ -758,8 +757,6 @@ async def list_trips(
             selectinload(Trip.waypoints),
         )
         .order_by(desc(Trip.created_at))
-        .limit(limit)
-        .offset(offset)
     )
     if status:
         stmt = stmt.where(Trip.status == status)
@@ -770,8 +767,7 @@ async def list_trips(
     if task_id:
         stmt = stmt.where(Trip.task_id == task_id)
 
-    res = await session.execute(stmt)
-    return list(res.scalars().all())
+    return await paginate_query(session, stmt, limit=limit, offset=offset)
 
 
 async def create_trip_manual(

@@ -52,11 +52,10 @@ async def search_places_text(
         offset=payload.offset,
     )
     pois, total = await service.search_pois(search_params)
-    pagination = PaginationMeta(
+    pagination = PaginationMeta.create(
         total=total,
         limit=payload.limit,
         offset=payload.offset,
-        has_more=(payload.offset + len(pois) < total),
     )
     return success_response(
         pois,
@@ -82,11 +81,10 @@ async def search_places_nearby(
         offset=payload.offset,
     )
     pois, total = await service.search_pois(search_params)
-    pagination = PaginationMeta(
+    pagination = PaginationMeta.create(
         total=total,
         limit=payload.limit,
         offset=payload.offset,
-        has_more=(payload.offset + len(pois) < total),
     )
     return success_response(
         pois,

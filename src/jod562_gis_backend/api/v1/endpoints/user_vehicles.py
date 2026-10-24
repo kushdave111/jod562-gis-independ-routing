@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Request, status
+from fastapi import APIRouter, Body, Query, Request, status
 
 from jod562_gis_backend.auth.dependencies import CurrentUser
 from jod562_gis_backend.core.responses import success_response
@@ -19,12 +19,21 @@ async def list_user_vehicles(
     request: Request,
     current_user: CurrentUser,
     service: UserVehicleServiceDep,
+    limit: Annotated[
+        int, Query(ge=1, le=100, description="Max vehicles to return per page")
+    ] = 50,
+    offset: Annotated[int, Query(ge=0, description="Number of vehicles to skip")] = 0,
 ) -> dict:
-    """Return all active vehicles saved by the authenticated user, prioritized by default status."""
-    vehicles = await service.list_user_vehicles(user_id=current_user.user_id)
+    """Return all active vehicles saved by the authenticated user with pagination, prioritized by default status."""
+    vehicles, pagination = await service.list_user_vehicles(
+        user_id=current_user.user_id,
+        limit=limit,
+        offset=offset,
+    )
     return success_response(
         [v.model_dump() for v in vehicles],
         request_id=getattr(request.state, "request_id", None),
+        pagination=pagination,
     ).model_dump()
 
 

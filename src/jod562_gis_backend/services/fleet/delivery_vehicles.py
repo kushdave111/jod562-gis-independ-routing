@@ -9,7 +9,9 @@ from jod562_gis_backend.core.exceptions import (
     ConflictError,
     NotFoundError,
 )
+from jod562_gis_backend.db.pagination import paginate_query
 from jod562_gis_backend.models.fleet import DeliveryVehicle, Vehicle
+from jod562_gis_backend.schemas.common import PaginationMeta
 from jod562_gis_backend.schemas.fleet import (
     DeliveryVehicleCreate,
     DeliveryVehicleUpdate,
@@ -122,21 +124,15 @@ async def list_delivery_vehicles(
     vehicle_class: str | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> list[DeliveryVehicle]:
-    """Retrieve delivery vehicles matching optional active and class filters."""
-    stmt = (
-        select(DeliveryVehicle)
-        .order_by(DeliveryVehicle.created_at.desc())
-        .limit(limit)
-        .offset(offset)
-    )
+) -> tuple[list[DeliveryVehicle], PaginationMeta]:
+    """Retrieve delivery vehicles matching optional active and class filters with pagination."""
+    stmt = select(DeliveryVehicle).order_by(DeliveryVehicle.created_at.desc())
     if is_active is not None:
         stmt = stmt.where(DeliveryVehicle.is_active == is_active)
     if vehicle_class:
         stmt = stmt.where(DeliveryVehicle.vehicle_class == vehicle_class)
 
-    res = await session.execute(stmt)
-    return list(res.scalars().all())
+    return await paginate_query(session, stmt, limit=limit, offset=offset)
 
 
 async def replace_delivery_vehicle(

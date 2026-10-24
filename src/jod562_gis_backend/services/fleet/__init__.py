@@ -99,6 +99,7 @@ from jod562_gis_backend.services.fleet.telemetry import (
 from jod562_gis_backend.services.fleet.webhooks import (
     create_webhook,
     delete_webhook,
+    dispatch_system_webhook,
     dispatch_webhook_event,
     generate_webhook_signature,
     get_webhook,
@@ -133,6 +134,7 @@ __all__ = [
     "delete_trip",
     "delete_vehicle",
     "delete_webhook",
+    "dispatch_system_webhook",
     "dispatch_webhook_event",
     "encode_geohash",
     "evaluate_driver_geofences",

@@ -9,7 +9,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jod562_gis_backend.core.exceptions import BadRequestError, NotFoundError
+from jod562_gis_backend.db.pagination import paginate_query
 from jod562_gis_backend.models.fleet import Geofence
+from jod562_gis_backend.schemas.common import PaginationMeta
 from jod562_gis_backend.schemas.fleet import GeofenceCreate
 from jod562_gis_backend.services.fleet.audit import record_audit_log
 from jod562_gis_backend.services.fleet.dispatch import haversine_distance_meters
@@ -138,14 +140,13 @@ async def list_geofences(
     is_active: bool | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> list[Geofence]:
-    """List geofences in the organization."""
-    stmt = select(Geofence).order_by(Geofence.name).limit(limit).offset(offset)
+) -> tuple[list[Geofence], PaginationMeta]:
+    """List geofences in the organization with pagination."""
+    stmt = select(Geofence).order_by(Geofence.name)
     if is_active is not None:
         stmt = stmt.where(Geofence.is_active == is_active)
 
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
+    return await paginate_query(session, stmt, limit=limit, offset=offset)
 
 
 async def delete_geofence(

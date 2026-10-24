@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import logging
+import time
 import uuid
 from collections import defaultdict
 from collections.abc import Callable
@@ -158,23 +159,45 @@ async def post_single_event_to_app_team(
     client: httpx.AsyncClient | None = None,
 ) -> bool:
     """Send signed single event payload to App Team endpoint with backoff and DLQ fallback."""
-    payload_body = json.dumps(event_payload, sort_keys=True).encode("utf-8")
+    now_ts = int(time.time())
+    outbound_payload = dict(event_payload)
+    event_id = (
+        outbound_payload.get("event_id")
+        or outbound_payload.get("external_event_id")
+        or str(uuid.uuid4())
+    )
+    outbound_payload["event_id"] = event_id
+    if "event_type" not in outbound_payload:
+        outbound_payload["event_type"] = "billing.api_request"
+    if "event" not in outbound_payload:
+        outbound_payload["event"] = "billing.api_request"
+
+    payload_body = json.dumps(outbound_payload, sort_keys=True).encode("utf-8")
     signature = _sign_payload(payload_body, secret)
+    from jod562_gis_backend.services.fleet.webhooks import generate_webhook_signature
+
+    sig_with_ts = generate_webhook_signature(secret, payload_body, now_ts)
 
     headers = {
         "Content-Type": "application/json",
+        "X-GIS-Auth-Key": secret,
+        "x-gis-auth-key": secret,
+        "X-GIS-Signature": f"t={now_ts},v1={sig_with_ts}",
+        "x-gis-signature": f"t={now_ts},v1={sig_with_ts}",
         "X-HMAC-Signature": signature,
+        "X-GIS-Event": outbound_payload["event_type"],
+        "X-Fleet-Signature": f"t={now_ts},v1={sig_with_ts}",
+        "X-Fleet-Event": outbound_payload["event_type"],
     }
 
     delays = [0] + retry_delays
-    event_id = event_payload.get("external_event_id", "unknown")
 
     async def _send(c: httpx.AsyncClient) -> bool:
         for attempt, delay in enumerate(delays):
             if delay > 0:
                 await asyncio.sleep(delay)
             try:
-                resp = await c.post(endpoint, json=event_payload, headers=headers)
+                resp = await c.post(endpoint, json=outbound_payload, headers=headers)
                 if resp.is_success:
                     logger.debug(
                         "Successfully synced event %s to App Team endpoint",
@@ -206,8 +229,9 @@ async def post_single_event_to_app_team(
 
     if not success:
         # All retries failed -> move to Redis Dead Letter Queue
-        event_payload_with_sig = dict(event_payload)
+        event_payload_with_sig = dict(outbound_payload)
         event_payload_with_sig["hmac_sha256"] = signature
+        event_payload_with_sig["gis_signature"] = f"t={now_ts},v1={sig_with_ts}"
         try:
             await redis.lpush(
                 settings.USAGE_DLQ_KEY, json.dumps(event_payload_with_sig)
@@ -338,6 +362,37 @@ async def flush_usage_batch(
                     len(entries),
                     sum(key_2xx_deltas.values()),
                 )
+
+                # Dispatch billing.usage_batch event
+                total_reqs = sum(e["count"] for e in entries)
+                s_2xx = sum(e["count"] for e in entries if e["status"] == "2xx")
+                s_4xx = sum(e["count"] for e in entries if e["status"] == "4xx")
+                s_5xx = sum(e["count"] for e in entries if e["status"] == "5xx")
+                cat_breakdown: dict[str, int] = defaultdict(int)
+                for e in entries:
+                    cat_breakdown[e["endpoint"]] += e["count"]
+
+                batch_summary = {
+                    "batch_id": batch_id,
+                    "window_start": window_start.isoformat(),
+                    "window_end": window_end.isoformat(),
+                    "total_requests": total_reqs,
+                    "status_2xx": s_2xx,
+                    "status_4xx": s_4xx,
+                    "status_5xx": s_5xx,
+                    "breakdown_by_category": dict(cat_breakdown),
+                }
+                from jod562_gis_backend.services.fleet.webhooks import (
+                    dispatch_system_webhook,
+                )
+
+                asyncio.create_task(
+                    dispatch_system_webhook(
+                        event_type="billing.usage_batch",
+                        payload=batch_summary,
+                        org_id="system",
+                    )
+                )
             except Exception as e:
                 await session.rollback()
                 logger.error(
@@ -350,7 +405,9 @@ async def flush_usage_batch(
         redis, events_buffer_key, max_count=settings.USAGE_EVENT_MAX_BATCH_SIZE
     )
 
-    app_team_endpoint = settings.APP_TEAM_USAGE_ENDPOINT
+    app_team_endpoint = settings.APP_TEAM_USAGE_ENDPOINT or getattr(
+        settings, "APP_TEAM_WEBHOOK_ENDPOINT", None
+    )
     if app_team_endpoint:
         if events:
             sem = asyncio.Semaphore(10)
@@ -378,7 +435,7 @@ async def flush_usage_batch(
     else:
         if events:
             logger.debug(
-                "APP_TEAM_USAGE_ENDPOINT is not configured; skipping external sync for %d event(s)",
+                "Neither APP_TEAM_WEBHOOK_ENDPOINT nor APP_TEAM_USAGE_ENDPOINT is configured; skipping external sync for %d event(s)",
                 len(events),
             )
 
