@@ -1,10 +1,12 @@
 import asyncio
 
-from jod562_gis_backend.models.enums import OptimizationObjective, VehicleProfileType
-
 from jod562_gis_backend.core.config import get_settings
 from jod562_gis_backend.schemas.common import Coordinate
-from jod562_gis_backend.schemas.routing import RouteDirectionsRequest
+from jod562_gis_backend.schemas.routing import (
+    OptimizationObjective,
+    RouteDirectionsRequest,
+    VehicleProfileType,
+)
 from jod562_gis_backend.services.routing import RoutingEngineService
 
 
@@ -16,8 +18,8 @@ async def test_backend_directions():
     service = RoutingEngineService(settings=settings)
 
     req = RouteDirectionsRequest(
-        origin=Coordinate(lat=22.37431, lng=73.18932),
-        destination=Coordinate(lat=23.03667, lng=72.61026),
+        origin=Coordinate(lat=22.3255, lng=73.1706),
+        destination=Coordinate(lat=23.0225, lng=72.5714),
         profile=VehicleProfileType.CAR,
         objective=OptimizationObjective.FASTEST,
         alternatives=True,

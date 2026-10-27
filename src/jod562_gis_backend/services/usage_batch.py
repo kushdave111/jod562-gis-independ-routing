@@ -162,6 +162,18 @@ async def post_single_event_to_app_team(
     """Send signed single event payload to App Team endpoint with backoff and DLQ fallback."""
     now_ts = int(time.time())
     outbound_payload = dict(event_payload)
+    # Ensure service_route is present; derive from event_type if absent
+    if "service_route" not in outbound_payload:
+        ev_type = outbound_payload.get("event_type") or outbound_payload.get("event")
+        if ev_type:
+            if ev_type.startswith("billing."):
+                outbound_payload["service_route"] = (
+                    f"/v1/billing/{ev_type.split('.')[-1]}"
+                )
+            else:
+                outbound_payload["service_route"] = (
+                    f"/v1/fleet/{ev_type.replace('.', '/')}"
+                )
     event_id = (
         outbound_payload.get("event_id")
         or outbound_payload.get("external_event_id")
@@ -386,6 +398,8 @@ async def flush_usage_batch(
                     "batch_id": batch_id,
                     "org_id": batch_org_id,
                     "organization_id": org_identifier,
+                    "service_route": "/v1/billing/usage_batch",
+                    "status": "success",
                     "window_start": window_start.isoformat(),
                     "window_end": window_end.isoformat(),
                     "total_requests": total_reqs,

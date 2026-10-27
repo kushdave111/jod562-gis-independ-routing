@@ -1,0 +1,56 @@
+{
+  "version": "1.0",
+  "description": "Universal Indian Road Network Calibration & Speed Clamping Rules for Valhalla & OSRM Routing",
+  "speed_clamps_kmh": {
+    "motorway": { "min": 80, "max": 120, "default": 100 },
+    "motorway_link": { "min": 40, "max": 70, "default": 55 },
+    "trunk": { "min": 60, "max": 90, "default": 80 },
+    "trunk_link": { "min": 35, "max": 60, "default": 45 },
+    "primary": { "min": 50, "max": 75, "default": 65 },
+    "primary_link": { "min": 30, "max": 50, "default": 40 },
+    "secondary": { "min": 35, "max": 65, "default": 50 },
+    "secondary_link": { "min": 25, "max": 45, "default": 35 },
+    "tertiary": { "min": 25, "max": 45, "default": 40 },
+    "tertiary_link": { "min": 20, "max": 35, "default": 30 },
+    "residential": { "min": 20, "max": 35, "default": 30 },
+    "living_street": { "min": 10, "max": 25, "default": 20 },
+    "service": { "min": 15, "max": 30, "default": 30 },
+    "track": { "min": 10, "max": 25, "default": 20 },
+    "unclassified": { "min": 20, "max": 40, "default": 30 }
+  },
+  "service_road_keywords": [
+    "service road",
+    "service lane",
+    "service rd",
+    "frontage road",
+    "frontage lane",
+    "parallel road",
+    "servis road"
+  ],
+  "highway_patterns": {
+    "expressway": "\\b(NE|NE-)\\s*\\d+|\\bExpressway\\b",
+    "national_highway": "\\b(NH|NH-)\\s*\\d+[A-Z]?\\b",
+    "state_highway": "\\b([A-Z]{2}\\s*SH|SH|State Highway)\\s*[-]?\\s*\\d+[A-Z]?\\b",
+    "major_district_road": "\\b(MDR)\\s*[-]?\\s*\\d+\\b"
+  },
+  "urban_congestion_keywords": [
+    "bazar",
+    "bazaar",
+    "market",
+    "galli",
+    "gali",
+    "pol",
+    "chowk",
+    "chawk",
+    "circle",
+    "jakat naka",
+    "naka",
+    "mandir road"
+  ],
+  "urban_congestion_max_speed_kmh": 40,
+  "expressway_prohibited_modes": [
+    "motorcycle",
+    "bicycle",
+    "foot"
+  ]
+}

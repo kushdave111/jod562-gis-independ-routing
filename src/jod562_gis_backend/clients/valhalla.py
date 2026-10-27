@@ -180,9 +180,7 @@ class ValhallaClient(BaseHTTPClient):
                 if truck_attributes.hazmat:
                     truck_opts["hazmat"] = True
 
-            truck_opts["top_speed"] = (
-                80  # Indian regulatory commercial speed governor limit
-            )
+            truck_opts["top_speed"] = 100
             if avoid_tolls:
                 truck_opts["use_tolls"] = 0.0
             if avoid_highways:
@@ -194,34 +192,35 @@ class ValhallaClient(BaseHTTPClient):
 
         elif costing == "motorcycle":
             moto_opts: dict[str, Any] = {
-                # In India, 2-wheelers are prohibited on certain controlled expressways
-                "use_highways": 0.0 if avoid_highways else 0.2,
-                "use_trails": 0.3,  # Allow narrow alleys and shortcuts
-                "service_penalty": 0,  # Avoid penalizing service road underpasses and local connectors
+                # In India, 2-wheelers prioritize National & State Highways (NH 64 / NH 48); expressways are restricted via access tags (motorcycle=no)
+                "use_highways": 0.0 if avoid_highways else 1.0,
+                "use_tolls": 0.0 if avoid_tolls else 0.5,
+                "use_trails": 0.3,
+                "service_penalty": 0,
                 "service_factor": 1.0,
-                "top_speed": 70,  # Indian 2-wheeler highway cruising limit (expressways restricted by use_highways)
+                "side_road_multiplier": 0.6,
+                "top_speed": 80,  # Indian MoRTH regulatory motorcycle speed cap for realistic highway pacing
             }
-            if avoid_tolls:
-                moto_opts["use_tolls"] = 0.0
             if objective == OptimizationObjective.SHORTEST:
                 moto_opts["shortest"] = True
             options["motorcycle"] = moto_opts
 
-        elif costing == "auto":
+        elif costing in ("auto", "bus"):
             auto_opts: dict[str, Any] = {
-                "top_speed": 120,  # Indian National Expressway passenger vehicle speed limit
+                "top_speed": 120,
                 "use_highways": 0.0
                 if avoid_highways
                 else (0.5 if objective == OptimizationObjective.ECO else 1.0),
                 "use_tolls": 0.0
                 if avoid_tolls
                 else (0.5 if objective == OptimizationObjective.ECO else 1.0),
-                "service_penalty": 15,  # Penalize service roads/alleys so vehicles prioritize arterial corridors
+                "service_penalty": 15,
                 "service_factor": 1.5,
+                "side_road_multiplier": 0.6,
             }
             if objective == OptimizationObjective.SHORTEST:
                 auto_opts["shortest"] = True
-            options["auto"] = auto_opts
+            options[costing] = auto_opts
 
         elif costing == "bicycle":
             bike_opts: dict[str, Any] = {

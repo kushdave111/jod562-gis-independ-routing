@@ -2144,3 +2144,123 @@ def test_extract_prominent_corridor_name_filters_internal_driveway():
 
     corridor = RoutingService._extract_prominent_corridor_name(legs)
     assert corridor is None
+
+
+@pytest.mark.asyncio
+async def test_bypass_continuity_stitching():
+    """Verify that _apply_bypass_continuity identifies when a route enters a bypass and exits prematurely,
+
+    re-routing the continuation with arterial costing and stitching the trip.
+    """
+    from jod562_gis_backend.clients.valhalla import encode_polyline6
+    from jod562_gis_backend.schemas.routing import (
+        Coordinate,
+        RouteDirectionsRequest,
+        VehicleProfileType,
+    )
+
+    dummy_db = MagicMock()
+    dummy_redis = MagicMock()
+    service = RoutingService(db=dummy_db, redis=dummy_redis)
+    service.valhalla = MagicMock()
+
+    origin = Coordinate(lat=23.0, lng=72.5)
+    dest = Coordinate(lat=22.3, lng=73.2)
+    request = RouteDirectionsRequest(
+        origin=origin,
+        destination=dest,
+        profile=VehicleProfileType.MOTORCYCLE,
+        alternatives=True,
+    )
+
+    # 1. Candidate trip where maneuver 0 is on SH, maneuver 1 is on Nadiad Ring Road, maneuver 2 exits to town
+    shape_coords = [
+        [72.50, 23.00],
+        [72.60, 22.90],
+        [72.70, 22.80],
+        [72.84, 22.72],  # Bypass entry
+        [72.85, 22.71],  # Exit to town
+        [72.86, 22.70],
+        [72.90, 22.60],
+        [73.00, 22.50],
+        [73.10, 22.40],
+        [73.20, 22.30],
+    ]
+    candidate_trip = {
+        "summary": {"length": 110.0, "time": 6000.0},
+        "legs": [
+            {
+                "summary": {"length": 110.0, "time": 6000.0},
+                "shape": encode_polyline6(shape_coords),
+                "maneuvers": [
+                    {
+                        "instruction": "Drive on SH3",
+                        "street_names": ["SH3"],
+                        "length": 45.0,
+                        "time": 2500.0,
+                        "begin_shape_index": 0,
+                        "end_shape_index": 3,
+                    },
+                    {
+                        "instruction": "Turn onto Nadiad Ring Road",
+                        "street_names": ["NH848K", "Nadiad Ring Road"],
+                        "ref": "NH848K",
+                        "length": 2.5,
+                        "time": 150.0,
+                        "begin_shape_index": 3,
+                        "end_shape_index": 4,
+                    },
+                    {
+                        "instruction": "Turn right onto SH59",
+                        "street_names": ["SH59"],
+                        "length": 62.5,
+                        "time": 3350.0,
+                        "begin_shape_index": 4,
+                        "end_shape_index": 9,
+                    },
+                ],
+            }
+        ],
+    }
+
+    # Mock Valhalla route for continuation from bypass entry
+    cont_shape_coords = [
+        [72.84, 22.72],
+        [72.83, 22.71],
+        [72.85, 22.60],
+        [73.00, 22.50],
+        [73.20, 22.30],
+    ]
+    service.valhalla.route = AsyncMock(
+        return_value={
+            "trip": {
+                "summary": {"length": 65.0, "time": 3000.0},
+                "legs": [
+                    {
+                        "summary": {"length": 65.0, "time": 3000.0},
+                        "shape": encode_polyline6(cont_shape_coords),
+                        "maneuvers": [
+                            {
+                                "instruction": "Continue on NH848K to NH48",
+                                "street_names": ["NH848K", "NH48"],
+                                "length": 65.0,
+                                "time": 3000.0,
+                                "begin_shape_index": 0,
+                                "end_shape_index": 4,
+                            }
+                        ],
+                    }
+                ],
+            }
+        }
+    )
+
+    stitched = await service._apply_bypass_continuity(
+        candidate_trip, [origin, dest], request
+    )
+    assert stitched is not None
+    assert stitched["summary"]["length"] == 45.0 + 65.0
+    assert stitched["summary"]["time"] == 2500.0 + 3000.0
+    assert len(stitched["legs"][0]["maneuvers"]) == 2
+    assert stitched["legs"][0]["maneuvers"][0]["instruction"] == "Drive on SH3"
+    assert "NH48" in stitched["legs"][0]["maneuvers"][1]["street_names"]

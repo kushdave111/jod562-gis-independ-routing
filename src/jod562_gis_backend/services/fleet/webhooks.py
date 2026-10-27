@@ -427,12 +427,19 @@ async def dispatch_webhook_event(
 
     event_id = str(uuid.uuid4())
     org_val = _normalize_org_id(org_id)
+    service_route = payload.get("service_route") or (
+        f"/v1/billing/{event_type.split('.')[-1]}"
+        if event_type.startswith("billing.")
+        else f"/v1/fleet/{event_type.replace('.', '/')}"
+    )
     envelope = {
         "event_id": event_id,
         "event_type": event_type,
         "event": event_type,
+        "service_route": service_route,
         "org_id": org_id,
         "organization_id": org_val,
+        "status": payload.get("status", "success"),
         "timestamp": int(time.time()),
         "data": payload,
     }
@@ -488,12 +495,19 @@ async def dispatch_system_webhook(
 
     event_id = str(uuid.uuid4())
     org_val = _normalize_org_id(org_id)
+    service_route = payload.get("service_route") or (
+        f"/v1/billing/{event_type.split('.')[-1]}"
+        if event_type.startswith("billing.")
+        else f"/v1/fleet/{event_type.replace('.', '/')}"
+    )
     envelope = {
         "event_id": event_id,
         "event_type": event_type,
         "event": event_type,
+        "service_route": service_route,
         "org_id": org_id,
         "organization_id": org_val,
+        "status": payload.get("status", "success"),
         "timestamp": int(time.time()),
         "data": payload,
     }
@@ -527,15 +541,19 @@ async def send_test_webhook(
         "webhook_id": str(sub.id),
         "target_url": sub.url,
         "dispatched_at": int(time.time()),
+        "service_route": "/v1/webhooks/test",
     }
     event_id = str(uuid.uuid4())
     org_val = _normalize_org_id(org_id)
+    service_route = payload_data.get("service_route") or "/v1/webhooks/test"
     envelope = {
         "event_id": event_id,
         "event_type": event_type,
         "event": event_type,
+        "service_route": service_route,
         "org_id": org_id,
         "organization_id": org_val,
+        "status": "success",
         "timestamp": int(time.time()),
         "data": payload_data,
     }

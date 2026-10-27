@@ -797,6 +797,7 @@ async def test_global_app_backend_webhook_forwarding(monkeypatch):
         assert app_call["url"] == app_backend_url
         assert app_call["event_type"] == "driver.created"
         assert app_call["org_id"] == "org_test"
+        assert app_call["payload_dict"]["service_route"] == "/v1/fleet/driver/created"
         assert app_call["payload_dict"]["data"]["driver_id"] == "drv_123"
 
 
@@ -832,4 +833,5 @@ async def test_dispatch_system_webhook_billing(monkeypatch):
         assert call_kwargs["url"] == app_backend_url
         assert call_kwargs["event_type"] == "billing.usage_batch"
         assert call_kwargs["payload_dict"]["organization_id"] is not None
+        assert call_kwargs["payload_dict"]["service_route"] == "/v1/billing/usage_batch"
         assert call_kwargs["payload_dict"]["data"]["total_requests"] == 150

@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -52,6 +54,152 @@ def _xml_escape(val: Any) -> str:
     if val is None:
         return ""
     return saxutils.escape(str(val), {'"': "&quot;", "'": "&apos;"})
+
+
+_DEFAULT_ROAD_RULES: dict[str, Any] = {
+    "speed_clamps_kmh": {
+        "motorway": {"min": 80, "max": 120, "default": 100},
+        "motorway_link": {"min": 40, "max": 70, "default": 55},
+        "trunk": {"min": 60, "max": 90, "default": 80},
+        "trunk_link": {"min": 35, "max": 60, "default": 45},
+        "primary": {"min": 50, "max": 75, "default": 65},
+        "primary_link": {"min": 30, "max": 50, "default": 40},
+        "secondary": {"min": 35, "max": 65, "default": 50},
+        "secondary_link": {"min": 25, "max": 45, "default": 35},
+        "tertiary": {"min": 25, "max": 45, "default": 40},
+        "tertiary_link": {"min": 20, "max": 35, "default": 30},
+        "residential": {"min": 20, "max": 35, "default": 30},
+        "living_street": {"min": 10, "max": 25, "default": 20},
+        "service": {"min": 15, "max": 30, "default": 30},
+        "track": {"min": 10, "max": 25, "default": 20},
+        "unclassified": {"min": 20, "max": 40, "default": 30},
+    },
+    "service_road_keywords": [
+        "service road",
+        "service lane",
+        "service rd",
+        "frontage road",
+        "frontage lane",
+        "parallel road",
+        "servis road",
+    ],
+    "highway_patterns": {
+        "expressway": r"\b(NE|NE-)\s*\d+|\bExpressway\b",
+        "national_highway": r"\b(NH|NH-)\s*\d+[A-Z]?\b",
+        "state_highway": r"\b([A-Z]{2}\s*SH|SH|State Highway)\s*[-]?\s*\d+[A-Z]?\b",
+        "major_district_road": r"\b(MDR)\s*[-]?\s*\d+\b",
+    },
+    "urban_congestion_keywords": [
+        "bazar",
+        "bazaar",
+        "market",
+        "galli",
+        "gali",
+        "pol",
+        "chowk",
+        "chawk",
+        "circle",
+        "jakat naka",
+        "naka",
+        "mandir road",
+    ],
+    "urban_congestion_max_speed_kmh": 40,
+    "expressway_prohibited_modes": [
+        "motorcycle",
+        "bicycle",
+        "foot",
+    ],
+}
+
+
+def load_universal_road_rules() -> dict[str, Any]:
+    """Load universal Indian road calibration rules from config file with internal fallback."""
+    config_path = ROOT_DIR / "docker" / "routing" / "indian_road_rules.json"
+    if config_path.is_file():
+        try:
+            with open(config_path, encoding="utf-8") as f:
+                rules = json.load(f)
+                logger.info("Loaded universal Indian road rules from %s", config_path)
+                return rules
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Failed to parse %s (%s). Using built-in defaults.", config_path, exc
+            )
+    return dict(_DEFAULT_ROAD_RULES)
+
+
+def calculate_universal_speed(
+    highway_tag: str,
+    road_name: str | None,
+    ref: str | None,
+    db_car_speed: float | None,
+    db_generic_speed: float | None,
+    lane_count: int | None,
+    is_oneway: bool,
+    rules: dict[str, Any],
+    nh_regex: re.Pattern[str],
+    sh_regex: re.Pattern[str],
+    exp_regex: re.Pattern[str],
+) -> tuple[int, str]:
+    """Calculate realistic traversal speeds across Indian road classes using physical attributes."""
+    rname = (road_name or "").strip().lower()
+    rref = (ref or "").strip()
+
+    # 1. Service road check
+    is_service = (
+        any(kw in rname for kw in rules.get("service_road_keywords", []))
+        or highway_tag == "service"
+    )
+    if is_service:
+        return 30, "universal:service_road"
+
+    # 2. Interstate & State corridor detection
+    is_expressway = bool(exp_regex.search(rref) or exp_regex.search(rname))
+    is_nh = bool(nh_regex.search(rref) or nh_regex.search(rname))
+    is_sh = bool(sh_regex.search(rref) or sh_regex.search(rname))
+    is_major_corridor = is_expressway or is_nh or is_sh
+    is_multilane_divided = (lane_count is not None and lane_count >= 4) or (
+        is_oneway and highway_tag in ("primary", "secondary")
+    )
+
+    # 3. Urban congestion / bottleneck check (markets, chowks, nakas)
+    is_urban_bottleneck = not is_major_corridor and any(
+        kw in rname for kw in rules.get("urban_congestion_keywords", [])
+    )
+
+    clamp = rules.get("speed_clamps_kmh", {}).get(
+        highway_tag, {"min": 20, "max": 50, "default": 35}
+    )
+
+    raw_speed = (
+        db_car_speed
+        if db_car_speed is not None and db_car_speed > 0
+        else db_generic_speed
+    )
+    if raw_speed is not None and raw_speed > 0:
+        speed = int(raw_speed)
+        source = "universal:db_clamped"
+    else:
+        speed = clamp["default"]
+        source = "universal:class_default"
+
+    # Multi-lane divided & State Highway flow enhancement
+    if is_sh or (is_multilane_divided and highway_tag in ("primary", "secondary")):
+        speed = max(speed, 65)
+        source = "universal:state_arterial_divided"
+
+    # Apply urban congestion ceiling for local urban streets
+    if is_urban_bottleneck or (
+        not is_major_corridor
+        and not is_multilane_divided
+        and highway_tag in ("secondary", "tertiary")
+    ):
+        speed = min(speed, rules.get("urban_congestion_max_speed_kmh", 40))
+        source = "universal:urban_friction"
+
+    # Clamp within class bounds
+    speed = max(clamp["min"], min(clamp["max"], speed))
+    return speed, source
 
 
 def convert_osm_xml_to_pbf(osm_xml_path: Path, osm_pbf_path: Path) -> None:
@@ -344,6 +492,28 @@ async def export_postgis_to_osm(
             "Starting high-speed raw SQL cursor stream for road network edges..."
         )
 
+        road_rules = load_universal_road_rules()
+        patterns = road_rules.get("highway_patterns", {})
+        exp_regex = re.compile(
+            patterns.get("expressway", r"\b(NE|NE-)\s*\d+|\bExpressway\b"),
+            re.IGNORECASE,
+        )
+        nh_regex = re.compile(
+            patterns.get("national_highway", r"\b(NH|NH-)\s*\d+[A-Z]?\b"),
+            re.IGNORECASE,
+        )
+        sh_regex = re.compile(
+            patterns.get(
+                "state_highway",
+                r"\b([A-Z]{2}\s*SH|SH|State Highway)\s*[-]?\s*\d+[A-Z]?\b",
+            ),
+            re.IGNORECASE,
+        )
+        mdr_regex = re.compile(
+            patterns.get("major_district_road", r"\b(MDR)\s*[-]?\s*\d+\b"),
+            re.IGNORECASE,
+        )
+
         with (
             open(  # noqa: ASYNC230
                 temp_nodes_path, "w", encoding="utf-8", buffering=16 * 1024 * 1024
@@ -393,11 +563,26 @@ async def export_postgis_to_osm(
                         v_lvl = 0.0
 
                 r_class = (road_class or "").strip().lower()
+                r_name_clean = (road_name or "").strip()
+                r_name_lower = r_name_clean.lower()
+                r_ref_clean = (ref or "").strip()
+
                 is_link = (
                     r_class.endswith("_link")
-                    or "ramp" in (road_name or "").lower()
-                    or "link" in (road_name or "").lower()
+                    or "ramp" in r_name_lower
+                    or "link" in r_name_lower
                 )
+
+                # Universal Indian Highway Ref extraction from road name if ref is missing in DB
+                if not r_ref_clean and r_name_clean:
+                    m = (
+                        exp_regex.search(r_name_clean)
+                        or nh_regex.search(r_name_clean)
+                        or sh_regex.search(r_name_clean)
+                        or mdr_regex.search(r_name_clean)
+                    )
+                    if m:
+                        r_ref_clean = m.group(0).strip()
 
                 if r_class.startswith("track_grade"):
                     highway_tag = "track"
@@ -567,14 +752,19 @@ async def export_postgis_to_osm(
                             f'    <tag k="tracktype" v="{_xml_escape(tracktype_val)}" />\n'
                         )
 
-                    if road_name:
+                    if r_name_clean:
                         ways_file.write(
-                            f'    <tag k="name" v="{_xml_escape(road_name.strip())}" />\n'
+                            f'    <tag k="name" v="{_xml_escape(r_name_clean)}" />\n'
                         )
-                    if ref:
+                    if r_ref_clean:
                         ways_file.write(
-                            f'    <tag k="ref" v="{_xml_escape(ref.strip())}" />\n'
+                            f'    <tag k="ref" v="{_xml_escape(r_ref_clean)}" />\n'
                         )
+                    if highway_tag == "service" or any(
+                        kw in r_name_lower
+                        for kw in road_rules.get("service_road_keywords", [])
+                    ):
+                        ways_file.write('    <tag k="service" v="parallel" />\n')
 
                     if oneway_tag_val:
                         ways_file.write(
@@ -601,8 +791,8 @@ async def export_postgis_to_osm(
 
                     # Roundabout / Circle detection
                     is_roundabout = False
-                    if road_name:
-                        rname_lower = road_name.lower()
+                    if r_name_clean:
+                        rname_lower = r_name_clean.lower()
                         if "circle" in rname_lower or "roundabout" in rname_lower:
                             is_roundabout = True
                     if (
@@ -620,56 +810,35 @@ async def export_postgis_to_osm(
                         ways_file.write(
                             f'    <tag k="layer" v="{int(round(v_lvl))}" />\n'
                         )
+                    # Universal Indian Road Speed & Flow Engine
+                    calc_speed, speed_source = calculate_universal_speed(
+                        highway_tag=highway_tag,
+                        road_name=r_name_clean,
+                        ref=r_ref_clean,
+                        db_car_speed=max_speed_car_kmh,
+                        db_generic_speed=max_speed_kmh,
+                        lane_count=lane_count,
+                        is_oneway=(oneway_tag_val == "yes"),
+                        rules=road_rules,
+                        nh_regex=nh_regex,
+                        sh_regex=sh_regex,
+                        exp_regex=exp_regex,
+                    )
+                    ways_file.write(f'    <tag k="maxspeed" v="{calc_speed}" />\n')
+                    ways_file.write(
+                        f'    <tag k="source:maxspeed" v="{_xml_escape(speed_source)}" />\n'
+                    )
+                    if max_speed_car_kmh == 0:
+                        ways_file.write('    <tag k="motorcar" v="no" />\n')
 
-                    # Car speed and urban defaults
-                    has_car_speed = False
-                    if max_speed_car_kmh is not None:
-                        try:
-                            val = int(float(max_speed_car_kmh))
-                            if val > 0:
-                                ways_file.write(f'    <tag k="maxspeed" v="{val}" />\n')
-                                ways_file.write(
-                                    '    <tag k="source:maxspeed" v="database:car" />\n'
-                                )
-                                has_car_speed = True
-                            elif val == 0:
-                                ways_file.write('    <tag k="motorcar" v="no" />\n')
-                                has_car_speed = True
-                        except ValueError, TypeError:
-                            pass
-
-                    if not has_car_speed and max_speed_kmh:
-                        try:
-                            val = int(float(max_speed_kmh))
-                            if val > 0:
-                                ways_file.write(f'    <tag k="maxspeed" v="{val}" />\n')
-                                ways_file.write(
-                                    '    <tag k="source:maxspeed" v="database:generic" />\n'
-                                )
-                                has_car_speed = True
-                        except ValueError, TypeError:
-                            pass
-
-                    if not has_car_speed:
-                        urban_classes = {
-                            "residential",
-                            "living_street",
-                            "service",
-                            "unclassified",
-                            "tertiary",
-                            "tertiary_link",
-                        }
-                        if r_class in urban_classes:
-                            ways_file.write(
-                                '    <tag k="source:maxspeed" v="IN:urban" />\n'
-                            )
-                        else:
-                            ways_file.write(
-                                '    <tag k="source:maxspeed" v="IN:rural" />\n'
-                            )
-
-                    # Motorcycle speed & access
-                    if max_speed_motorcycle_kmh is not None:
+                    # Indian Expressways: By law (NHAI / Motor Vehicles Act), two-wheelers and non-motorized modes are prohibited on controlled-access expressways.
+                    if highway_tag in ("motorway", "motorway_link"):
+                        for mode in road_rules.get(
+                            "expressway_prohibited_modes",
+                            ["motorcycle", "bicycle", "foot"],
+                        ):
+                            ways_file.write(f'    <tag k="{mode}" v="no" />\n')
+                    elif max_speed_motorcycle_kmh is not None:
                         try:
                             val = int(float(max_speed_motorcycle_kmh))
                             if val > 0:

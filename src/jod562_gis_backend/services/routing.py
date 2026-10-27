@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 
@@ -577,6 +578,7 @@ class RoutingService(BaseGISService):
         cls,
         objective: OptimizationObjective,
         alternatives: list[RouteAlternative],
+        primary_dist_m: float = 0.0,
     ) -> tuple[str, str]:
         """Assign route_flag and badge to primary route and mutate alternatives with distinct,
 
@@ -599,26 +601,34 @@ class RoutingService(BaseGISService):
         # 2. Determine flags for alternatives
         if primary_badge == "FASTEST":
             if len(alternatives) == 1:
-                alternatives[0].route_flag = "eco-route"
-                alternatives[0].badge = "ECO-ROUTE"
-            elif len(alternatives) >= 2:
-                # Assign SHORTEST to the alternative with least total distance
                 if (
-                    alternatives[1].total_distance_meters
-                    < alternatives[0].total_distance_meters
+                    primary_dist_m > 0
+                    and alternatives[0].total_distance_meters < primary_dist_m - 50
                 ):
-                    alternatives[1].route_flag = "shortest"
-                    alternatives[1].badge = "SHORTEST"
-                    alternatives[0].route_flag = "eco-route"
-                    alternatives[0].badge = "ECO-ROUTE"
+                    alternatives[0].route_flag = "shortest"
+                    alternatives[0].badge = "SHORTEST"
                 else:
                     alternatives[0].route_flag = "eco-route"
                     alternatives[0].badge = "ECO-ROUTE"
-                    alternatives[1].route_flag = "shortest"
-                    alternatives[1].badge = "SHORTEST"
-                for alt in alternatives[2:]:
-                    alt.route_flag = "normal"
-                    alt.badge = "NORMAL"
+            elif len(alternatives) >= 2:
+                # Find alternative with least total distance
+                shortest_idx = min(
+                    range(len(alternatives)),
+                    key=lambda i: alternatives[i].total_distance_meters,
+                )
+                for idx, alt in enumerate(alternatives):
+                    if idx == shortest_idx and (
+                        primary_dist_m == 0
+                        or alt.total_distance_meters < primary_dist_m - 50
+                    ):
+                        alt.route_flag = "shortest"
+                        alt.badge = "SHORTEST"
+                    elif idx == 0 or (idx == 1 and shortest_idx == 0):
+                        alt.route_flag = "eco-route"
+                        alt.badge = "ECO-ROUTE"
+                    else:
+                        alt.route_flag = "normal"
+                        alt.badge = "NORMAL"
 
         elif primary_badge == "SHORTEST":
             if len(alternatives) == 1:
@@ -674,6 +684,116 @@ class RoutingService(BaseGISService):
             max_dur = max(primary_dur_s * 1.50, primary_dur_s + 600.0)
 
         return alt_dist_m <= max_dist and alt_dur_s <= max_dur
+
+    async def _apply_bypass_continuity(
+        self,
+        candidate_trip: dict[str, Any],
+        coordinates: list[Coordinate],
+        request: RouteDirectionsRequest,
+        exclude_polygons: list[list[list[float]]] | None = None,
+    ) -> dict[str, Any] | None:
+        """Universal Bypass Continuity Rule (Google Maps parity):
+
+        If an intercity route reaches a classified bypass (ring road / bypass / NH bypass),
+        ensure through-traffic stays on the bypass to its major arterial highway interchange
+        instead of shortcutting through town streets.
+        """
+        try:
+            legs = candidate_trip.get("legs", [])
+            if not legs:
+                return None
+            leg0 = legs[0]
+            s_shape = decode_polyline6(leg0.get("shape", ""))
+            maneuvers = leg0.get("maneuvers", [])
+            if not maneuvers or len(s_shape) < 10:
+                return None
+
+            bypass_idx = None
+            shape_idx = None
+            bypass_regex = re.compile(
+                r"(?:ring\s*road|bypass|nh\s*848k)", re.IGNORECASE
+            )
+
+            for idx, m in enumerate(maneuvers):
+                names = m.get("street_names", [])
+                ref = m.get("ref", "")
+                all_names = names + ([ref] if ref else [])
+                if any(bypass_regex.search(n) for n in all_names):
+                    # Check if a subsequent maneuver exits the bypass onto a lower-class street
+                    # while destination is still at least 10 km away
+                    remaining_dist = sum(
+                        maneuvers[j].get("length", 0.0)
+                        for j in range(idx, len(maneuvers))
+                    )
+                    if remaining_dist >= 10.0 and idx + 1 < len(maneuvers):
+                        next_m = maneuvers[idx + 1]
+                        next_names = next_m.get("street_names", []) + (
+                            [next_m.get("ref")] if next_m.get("ref") else []
+                        )
+                        is_next_bypass = any(bypass_regex.search(n) for n in next_names)
+                        if not is_next_bypass:
+                            bypass_idx = idx
+                            shape_idx = m.get("begin_shape_index", 0)
+                            break
+
+            if bypass_idx is None or shape_idx is None or shape_idx >= len(s_shape):
+                return None
+
+            entry_pt = s_shape[shape_idx]
+            # Route from the bypass entry coordinate to the destination using highway costing
+            b_coords = [Coordinate(lat=entry_pt[1], lng=entry_pt[0]), coordinates[-1]]
+            b_data = await self.valhalla.route(
+                locations=b_coords,
+                profile=request.profile,
+                truck_attributes=request.truck_attributes,
+                objective=request.objective,
+                avoid_tolls=request.avoid_tolls,
+                avoid_highways=request.avoid_highways,
+                exclude_polygons=exclude_polygons or None,
+                alternates=0,
+            )
+            b_trip = b_data.get("trip", {})
+            b_legs = b_trip.get("legs", [])
+            if not b_legs:
+                return None
+            b_leg = b_legs[0]
+            b_shape = decode_polyline6(b_leg.get("shape", ""))
+            if not b_shape:
+                return None
+
+            stitched_shape = s_shape[:shape_idx] + b_shape
+            offset = shape_idx
+            stitched_maneuvers = list(maneuvers[:bypass_idx])
+            for bm in b_leg.get("maneuvers", []):
+                m_copy = dict(bm)
+                m_copy["begin_shape_index"] = bm.get("begin_shape_index", 0) + offset
+                m_copy["end_shape_index"] = bm.get("end_shape_index", 0) + offset
+                stitched_maneuvers.append(m_copy)
+
+            part1_km = sum(m.get("length", 0.0) for m in maneuvers[:bypass_idx])
+            part2_km = float(b_trip.get("summary", {}).get("length", 0.0))
+            total_km = part1_km + part2_km
+
+            part1_time = sum(m.get("time", 0.0) for m in maneuvers[:bypass_idx])
+            part2_time = float(b_trip.get("summary", {}).get("time", 0.0))
+            total_time = part1_time + part2_time
+
+            return {
+                "summary": {"length": round(total_km, 3), "time": round(total_time, 1)},
+                "legs": [
+                    {
+                        "summary": {
+                            "length": round(total_km, 3),
+                            "time": round(total_time, 1),
+                        },
+                        "shape": encode_polyline6(stitched_shape),
+                        "maneuvers": stitched_maneuvers,
+                    }
+                ],
+            }
+        except Exception as exc:
+            logger.debug("Bypass continuity rule evaluation skipped: %s", exc)
+            return None
 
     async def _route_with_valhalla(
         self,
@@ -733,71 +853,67 @@ class RoutingService(BaseGISService):
         # Parse alternatives if requested
         alternatives_list: list[RouteAlternative] = []
         if request.alternatives:
+            candidate_trips: list[dict[str, Any]] = []
+
+            # 1. Collect Valhalla native alternates
             raw_alternates = data.get("alternates", [])
             for alt_item in raw_alternates:
-                if len(alternatives_list) >= request.max_alternatives:
-                    break
                 alt_trip = (
                     alt_item.get("trip", alt_item)
                     if isinstance(alt_item, dict)
                     else alt_item
                 )
-                (
-                    alt_summary,
-                    alt_dist_m,
-                    alt_dur_s,
-                    alt_polyline,
-                    alt_geojson,
-                    alt_legs,
-                    alt_cost,
-                ) = self._parse_valhalla_trip_data(
-                    alt_trip,
-                    coordinates,
-                    request,
-                    leg_type=leg_type,
-                    is_alternative=True,
-                )
-                is_distinct = (
-                    alt_polyline != overview_polyline
-                    or abs(alt_dist_m - total_dist_m) > 50.0
-                )
-                if (
-                    is_distinct
-                    and not any(
-                        a.overview_polyline == alt_polyline
-                        and abs(a.total_distance_meters - alt_dist_m) < 10
-                        for a in alternatives_list
+                if alt_trip:
+                    candidate_trips.append(alt_trip)
+
+            primary_coords = (
+                decode_polyline6(overview_polyline) if overview_polyline else []
+            )
+            # 2. Multi-objective corridor discovery:
+            # For intercity/arterial corridors (> 3 km), evaluate complementary arterial corridors
+            # (shortest / direct geometric routes) like Google Maps does, ensuring direct state highway corridors are discovered
+            if (
+                len(primary_coords) >= 6
+                and total_dist_m > 3000.0
+                and engine_label != "valhalla_fallback"
+                and request.objective != OptimizationObjective.SHORTEST
+            ):
+                try:
+                    s_data = await self.valhalla.route(
+                        locations=coordinates,
+                        profile=request.profile,
+                        truck_attributes=request.truck_attributes,
+                        objective=OptimizationObjective.SHORTEST,
+                        avoid_tolls=request.avoid_tolls,
+                        avoid_highways=request.avoid_highways,
+                        exclude_polygons=exclude_polygons or None,
+                        alternates=0,
                     )
-                    and self._is_practically_usable_alternative(
-                        alt_dist_m, alt_dur_s, total_dist_m, total_dur_s
-                    )
-                ):
-                    alternatives_list.append(
-                        RouteAlternative(
-                            summary=alt_summary,
-                            total_distance_meters=round(alt_dist_m, 1),
-                            total_duration_seconds=round(alt_dur_s, 1),
-                            delta_distance_meters=round(alt_dist_m - total_dist_m, 1),
-                            delta_duration_seconds=round(alt_dur_s - total_dur_s, 1),
-                            overview_polyline=alt_polyline,
-                            geojson=alt_geojson,
-                            legs=alt_legs,
-                            cost_overlay=alt_cost,
-                            engine_used=engine_label,
+                    s_trip = s_data.get("trip", {})
+                    if s_trip:
+                        b_trip = await self._apply_bypass_continuity(
+                            s_trip,
+                            coordinates,
+                            request,
+                            exclude_polygons=exclude_polygons,
                         )
+                        if b_trip:
+                            candidate_trips.append(b_trip)
+                        candidate_trips.append(s_trip)
+                except Exception as exc:
+                    logger.debug(
+                        "Multi-objective shortest corridor discovery skipped: %s", exc
                     )
 
-            # Smart micro-divergence sampling along the route corridor
-            if len(alternatives_list) < request.max_alternatives:
+            # 3. Smart micro-divergence sampling along the route corridor if candidate pool is small
+            if len(candidate_trips) < request.max_alternatives:
                 try:
                     primary_coords = decode_polyline6(overview_polyline)
                     if len(primary_coords) >= 6:
-                        # Test candidate divergence points: destination approaches (0.90, 0.85),
-                        # origin approaches (0.14, 0.12), and mid-corridors (0.75, 0.25)
                         candidate_pcts = [0.90, 0.14, 0.85, 0.12, 0.75, 0.25]
-                        delta = 0.0006  # Tight micro-exclusion (~60m)
+                        delta = 0.0006
                         for pct in candidate_pcts:
-                            if len(alternatives_list) >= request.max_alternatives:
+                            if len(candidate_trips) >= request.max_alternatives + 2:
                                 break
                             idx = max(
                                 2,
@@ -826,56 +942,101 @@ class RoutingService(BaseGISService):
                                 alternates=0,
                             )
                             div_trip = div_data.get("trip", {})
-                            if not div_trip:
-                                continue
-                            (
-                                div_summary,
-                                div_dist_m,
-                                div_dur_s,
-                                div_polyline,
-                                div_geojson,
-                                div_legs,
-                                div_cost,
-                            ) = self._parse_valhalla_trip_data(
-                                div_trip,
-                                coordinates,
-                                request,
-                                leg_type=leg_type,
-                                is_alternative=True,
-                            )
-                            is_dup = div_polyline == overview_polyline or any(
-                                a.overview_polyline == div_polyline
-                                for a in alternatives_list
-                            )
-                            if not is_dup and self._is_practically_usable_alternative(
-                                div_dist_m, div_dur_s, total_dist_m, total_dur_s
-                            ):
-                                alternatives_list.append(
-                                    RouteAlternative(
-                                        summary=div_summary,
-                                        total_distance_meters=round(div_dist_m, 1),
-                                        total_duration_seconds=round(div_dur_s, 1),
-                                        delta_distance_meters=round(
-                                            div_dist_m - total_dist_m, 1
-                                        ),
-                                        delta_duration_seconds=round(
-                                            div_dur_s - total_dur_s, 1
-                                        ),
-                                        overview_polyline=div_polyline,
-                                        geojson=div_geojson,
-                                        legs=div_legs,
-                                        cost_overlay=div_cost,
-                                        engine_used=engine_label,
-                                    )
-                                )
+                            if div_trip:
+                                candidate_trips.append(div_trip)
                 except Exception as exc:
                     logger.debug(
                         "Smart micro-divergence alternative fallback skipped: %s", exc
                     )
 
+            # 4. Parse, validate distinctness, and filter candidates
+            parsed_candidates: list[RouteAlternative] = []
+            for c_trip in candidate_trips:
+                (
+                    c_summary,
+                    c_dist_m,
+                    c_dur_s,
+                    c_polyline,
+                    c_geojson,
+                    c_legs,
+                    c_cost,
+                ) = self._parse_valhalla_trip_data(
+                    c_trip,
+                    coordinates,
+                    request,
+                    leg_type=leg_type,
+                    is_alternative=True,
+                )
+                is_distinct = (
+                    c_polyline != overview_polyline
+                    or abs(c_dist_m - total_dist_m) > 50.0
+                )
+                if (
+                    is_distinct
+                    and not any(
+                        a.overview_polyline == c_polyline
+                        and abs(a.total_distance_meters - c_dist_m) < 10.0
+                        for a in parsed_candidates
+                    )
+                    and self._is_practically_usable_alternative(
+                        c_dist_m, c_dur_s, total_dist_m, total_dur_s
+                    )
+                ):
+                    parsed_candidates.append(
+                        RouteAlternative(
+                            summary=c_summary,
+                            total_distance_meters=round(c_dist_m, 1),
+                            total_duration_seconds=round(c_dur_s, 1),
+                            delta_distance_meters=round(c_dist_m - total_dist_m, 1),
+                            delta_duration_seconds=round(c_dur_s - total_dur_s, 1),
+                            overview_polyline=c_polyline,
+                            geojson=c_geojson,
+                            legs=c_legs,
+                            cost_overlay=c_cost,
+                            engine_used=engine_label,
+                        )
+                    )
+
+            # 5. Quality & utility filtering:
+            # If any competitive alternative exists within +15% distance of the shortest corridor,
+            # discard distant detours (> +20% longer)
+            if parsed_candidates:
+                min_alt_dist = min(
+                    [total_dist_m]
+                    + [a.total_distance_meters for a in parsed_candidates]
+                )
+                competitive = [
+                    a
+                    for a in parsed_candidates
+                    if a.total_distance_meters <= min_alt_dist * 1.20
+                ]
+                if competitive:
+                    parsed_candidates = competitive
+
+                # Sort by utility:
+                # If primary objective is FASTEST, rank alternatives by duration first, then distance.
+                # If primary objective is SHORTEST, rank alternatives by distance first, then duration.
+                if request.objective == OptimizationObjective.FASTEST:
+                    parsed_candidates.sort(
+                        key=lambda a: (
+                            a.total_duration_seconds,
+                            a.total_distance_meters,
+                        )
+                    )
+                else:
+                    parsed_candidates.sort(
+                        key=lambda a: (
+                            a.total_distance_meters,
+                            a.total_duration_seconds,
+                        )
+                    )
+
+                alternatives_list = parsed_candidates[: request.max_alternatives]
+
         primary_flag, primary_badge = self._assign_route_flags(
             objective=request.objective,
             alternatives=alternatives_list,
+            primary_dist_m=total_dist_m,
         )
 
         return RouteDirectionsResponse(
@@ -1092,6 +1253,7 @@ class RoutingService(BaseGISService):
         primary_flag, primary_badge = self._assign_route_flags(
             objective=request.objective,
             alternatives=alternatives_list,
+            primary_dist_m=total_dist_m,
         )
 
         return RouteDirectionsResponse(
@@ -1122,12 +1284,15 @@ class RoutingService(BaseGISService):
         assert request.pudo_destination is not None
         pudo = request.pudo_destination
 
-        # 1. Route Leg 1: Origin -> Curb Gate (with alternatives if requested)
+        # 1. Route Leg 1: Origin -> Curb Gate
+        leg1_request = request.model_copy(deep=True)
+        leg1_request.destination = pudo.curb_entry_point
+        leg1_request.alternatives = False
         leg1_response = await self._calculate_route_segment(
             origin=request.origin,
             destination=pudo.curb_entry_point,
             waypoints=request.waypoints,
-            request=request,
+            request=leg1_request,
             leg_type="public_network",
         )
 
