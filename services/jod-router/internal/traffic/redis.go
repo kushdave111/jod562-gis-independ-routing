@@ -91,3 +91,4 @@ func (m *Manager) syncTraffic(ctx context.Context) {
 		log.Printf("[Traffic Sync] Updated live speeds for %d road edges from Redis", updatedCount)
 	}
 }
+

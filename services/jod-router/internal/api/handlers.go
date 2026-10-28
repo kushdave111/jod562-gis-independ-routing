@@ -29,9 +29,13 @@ func NewServer(g *graph.Graph, s *index.SpatialIndex) *Server {
 func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("GET /status", s.handleHealth)
+
+	// OSRM & VROOM Core Routing APIs
 	mux.HandleFunc("GET /route/v1/{profile}/{coords...}", s.handleRoute)
-	mux.HandleFunc("POST /table/v1/{profile}", s.handleTable)
-	mux.HandleFunc("POST /route/v1/matrix", s.handleTable)
+	mux.HandleFunc("GET /table/v1/{profile}/{coords...}", s.handleTableGET)
+	mux.HandleFunc("POST /table/v1/{profile}", s.handleTablePOST)
+	mux.HandleFunc("POST /route/v1/matrix", s.handleTablePOST)
+	mux.HandleFunc("GET /nearest/v1/{profile}/{coords...}", s.handleNearest)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +47,43 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"total_nodes": len(s.graph.Nodes),
 		"total_edges": len(s.graph.Edges),
 	})
+}
+
+func (s *Server) handleNearest(w http.ResponseWriter, r *http.Request) {
+	coordsStr := r.PathValue("coords")
+	coords := parseCoords(coordsStr)
+
+	if len(coords) == 0 {
+		http.Error(w, `{"code":"InvalidInput","message":"Coordinate pair required"}`, http.StatusBadRequest)
+		return
+	}
+
+	snap, ok := s.spatial.SnapToNearestEdge(coords[0], 2000.0)
+	if !ok {
+		http.Error(w, `{"code":"NoSegment","message":"Could not snap coordinate to road network"}`, http.StatusNotFound)
+		return
+	}
+
+	edge := s.graph.Edges[snap.EdgeID]
+	roadName := edge.RoadName
+	if roadName == "" {
+		roadName = "Unnamed Road"
+	}
+
+	response := map[string]any{
+		"code": "Ok",
+		"waypoints": []map[string]any{
+			{
+				"distance": snap.DistanceMeters,
+				"name":     roadName,
+				"location": []float64{snap.SnappedPoint.Lng, snap.SnappedPoint.Lat},
+				"nodes":    []uint32{snap.NearestNodeID},
+			},
+		},
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(response)
 }
 
 func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
@@ -61,8 +102,8 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 	avoidTolls := r.URL.Query().Get("avoid_tolls") == "true"
 
 	// Snap origin and destination
-	startSnap, okStart := s.spatial.SnapToNearestEdge(coords[0], 1000.0)
-	endSnap, okEnd := s.spatial.SnapToNearestEdge(coords[1], 1000.0)
+	startSnap, okStart := s.spatial.SnapToNearestEdge(coords[0], 2000.0)
+	endSnap, okEnd := s.spatial.SnapToNearestEdge(coords[1], 2000.0)
 
 	if !okStart || !okEnd {
 		http.Error(w, `{"code":"NoSegment","message":"Could not snap coordinates to road network within search radius"}`, http.StatusNotFound)
@@ -92,10 +133,13 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 				"distance": routeRes.TotalDistanceMeters,
 				"duration": routeRes.TotalDurationSeconds,
 				"geometry": polyline,
+				"weight_name": "routability",
+				"weight":      routeRes.TotalDurationSeconds,
 				"legs": []map[string]any{
 					{
 						"distance": routeRes.TotalDistanceMeters,
 						"duration": routeRes.TotalDurationSeconds,
+						"summary":  "",
 						"steps":    routeRes.Steps,
 					},
 				},
@@ -105,13 +149,13 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 			{
 				"hint":     "",
 				"distance": startSnap.DistanceMeters,
-				"name":     "",
+				"name":     s.graph.Edges[startSnap.EdgeID].RoadName,
 				"location": []float64{startSnap.SnappedPoint.Lng, startSnap.SnappedPoint.Lat},
 			},
 			{
 				"hint":     "",
 				"distance": endSnap.DistanceMeters,
-				"name":     "",
+				"name":     s.graph.Edges[endSnap.EdgeID].RoadName,
 				"location": []float64{endSnap.SnappedPoint.Lng, endSnap.SnappedPoint.Lat},
 			},
 		},
@@ -121,14 +165,62 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(response)
 }
 
-// TableRequest defines matrix coordinate input
+// handleTableGET handles OSRM standard GET /table/v1/{profile}/{coords}?sources=...&destinations=...
+func (s *Server) handleTableGET(w http.ResponseWriter, r *http.Request) {
+	profileStr := r.PathValue("profile")
+	coordsStr := r.PathValue("coords")
+
+	profile := parseProfile(profileStr)
+	allCoords := parseCoords(coordsStr)
+
+	if len(allCoords) == 0 {
+		http.Error(w, `{"code":"InvalidInput","message":"Coordinates parameter required"}`, http.StatusBadRequest)
+		return
+	}
+
+	sourcesQuery := r.URL.Query().Get("sources")
+	destQuery := r.URL.Query().Get("destinations")
+
+	var sourceIndices []int
+	var destIndices []int
+
+	if sourcesQuery != "" && sourcesQuery != "all" {
+		sourceIndices = parseIndices(sourcesQuery, len(allCoords))
+	} else {
+		for i := range allCoords {
+			sourceIndices = append(sourceIndices, i)
+		}
+	}
+
+	if destQuery != "" && destQuery != "all" {
+		destIndices = parseIndices(destQuery, len(allCoords))
+	} else {
+		for i := range allCoords {
+			destIndices = append(destIndices, i)
+		}
+	}
+
+	sources := make([]graph.Point, len(sourceIndices))
+	for i, idx := range sourceIndices {
+		sources[i] = allCoords[idx]
+	}
+
+	dests := make([]graph.Point, len(destIndices))
+	for i, idx := range destIndices {
+		dests[i] = allCoords[idx]
+	}
+
+	s.executeMatrix(w, sources, dests, profile)
+}
+
+// TableRequest defines matrix coordinate input for POST
 type TableRequest struct {
 	Sources      []graph.Point `json:"sources"`
 	Destinations []graph.Point `json:"destinations"`
 	Coordinates  []graph.Point `json:"coordinates"` // OSRM alias
 }
 
-func (s *Server) handleTable(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleTablePOST(w http.ResponseWriter, r *http.Request) {
 	profileStr := r.PathValue("profile")
 	profile := parseProfile(profileStr)
 
@@ -147,43 +239,50 @@ func (s *Server) handleTable(w http.ResponseWriter, r *http.Request) {
 		dests = req.Coordinates
 	}
 
-	durations := make([][]float64, len(sources))
-	distances := make([][]float64, len(sources))
+	s.executeMatrix(w, sources, dests, profile)
+}
 
+func (s *Server) executeMatrix(
+	w http.ResponseWriter,
+	sources []graph.Point,
+	dests []graph.Point,
+	profile routing.VehicleProfile,
+) {
+	sourceNodeIDs := make([]uint32, len(sources))
 	for i, src := range sources {
-		durations[i] = make([]float64, len(dests))
-		distances[i] = make([]float64, len(dests))
-
-		startSnap, okStart := s.spatial.SnapToNearestEdge(src, 1000.0)
-
-		for j, dst := range dests {
-			endSnap, okEnd := s.spatial.SnapToNearestEdge(dst, 1000.0)
-
-			if !okStart || !okEnd {
-				durations[i][j] = -1
-				distances[i][j] = -1
-				continue
-			}
-
-			res, found := routing.FindRoute(s.graph, startSnap.NearestNodeID, endSnap.NearestNodeID, profile, true, false)
-			if !found {
-				durations[i][j] = -1
-				distances[i][j] = -1
-			} else {
-				durations[i][j] = res.TotalDurationSeconds
-				distances[i][j] = res.TotalDistanceMeters
-			}
+		if snap, ok := s.spatial.SnapToNearestEdge(src, 2000.0); ok {
+			sourceNodeIDs[i] = snap.NearestNodeID
 		}
 	}
 
+	destNodeIDs := make([]uint32, len(dests))
+	for j, dst := range dests {
+		if snap, ok := s.spatial.SnapToNearestEdge(dst, 2000.0); ok {
+			destNodeIDs[j] = snap.NearestNodeID
+		}
+	}
+
+	res := routing.ComputeMatrix(s.graph, sourceNodeIDs, destNodeIDs, profile, true, false)
+
 	response := map[string]any{
 		"code":      "Ok",
-		"durations": durations,
-		"distances": distances,
+		"durations": res.Durations,
+		"distances": res.Distances,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
+}
+
+func parseIndices(param string, maxLen int) []int {
+	parts := strings.Split(param, ";")
+	indices := make([]int, 0, len(parts))
+	for _, p := range parts {
+		if idx, err := strconv.Atoi(strings.TrimSpace(p)); err == nil && idx >= 0 && idx < maxLen {
+			indices = append(indices, idx)
+		}
+	}
+	return indices
 }
 
 func parseProfile(p string) routing.VehicleProfile {

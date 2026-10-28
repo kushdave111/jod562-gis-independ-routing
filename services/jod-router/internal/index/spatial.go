@@ -138,3 +138,4 @@ func projectPointOnSegment(p, p1, p2 graph.Point) (graph.Point, float64) {
 		Lat: p1.Lat + t*dy,
 	}, t
 }
+

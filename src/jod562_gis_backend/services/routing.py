@@ -82,7 +82,9 @@ class RoutingService(BaseGISService):
         if engine_override == EnginePreference.VALHALLA:
             return "valhalla"
 
-        # Valhalla is the default routing engine for car and all multi-modal vehicle profiles
+        # Default to jod-router if Valhalla is not configured
+        if not getattr(settings, "VALHALLA_URL", None):
+            return "osrm"
         return "valhalla"
 
     async def calculate_directions(

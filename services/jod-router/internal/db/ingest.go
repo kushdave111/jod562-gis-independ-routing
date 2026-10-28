@@ -22,10 +22,10 @@ type IngestOptions struct {
 	Limit       int
 }
 
-// NodeKey hashes a coordinate to a 64-bit integer for spatial matching
+// NodeKey hashes a coordinate to a 64-bit integer for spatial matching (~1 meter grid)
 func NodeKey(lng, lat float64) uint64 {
-	lonInt := uint64(uint32(math.Round(lng * 1e6)))
-	latInt := uint64(uint32(math.Round(lat * 1e6)))
+	lonInt := uint64(uint32(math.Round(lng * 1e5)))
+	latInt := uint64(uint32(math.Round(lat * 1e5)))
 	return (lonInt << 32) | latInt
 }
 
@@ -198,49 +198,76 @@ func IngestRoadNetworks(ctx context.Context, opts IngestOptions) (*graph.Graph, 
 			speedBicycle = 15
 		}
 
-		edge := graph.Edge{
-			ID:              edgeCounter,
-			RoadID:          roadID,
-			FID:             fid,
-			FromNode:        startNodeID,
-			ToNode:          endNodeID,
-			DistanceM:       lengthM,
-			RoadClass:       roadClass,
-			RoadName:        roadName,
-			Ref:             ref,
-			OneWay:          oneway,
-			Toll:            isToll,
-			Surface:         surface,
-			LaneCount:       int16(laneCount),
-			RoadWidthM:      float32(widthVal),
-			Access:          access,
-			SpeedCar:        float32(speedCar),
-			SpeedMotorcycle: float32(speedMotorcycle),
-			SpeedHGV:        float32(speedHGV),
-			SpeedBicycle:    float32(speedBicycle),
-			SpeedWalk:       float32(speedWalk),
-			LiveSpeedKMH:    0,
-			Geometry:        coords,
-		}
-
-		g.Edges = append(g.Edges, edge)
-		if roadID != "" {
-			g.RoadIDToEdge[roadID] = edgeCounter
-		}
-
-		// Update adjacency lists
 		ensureAdjCapacity(g, startNodeID, endNodeID)
 
-		if oneway >= 0 { // Forward allowed
+		if oneway >= 0 {
+			edgeForward := graph.Edge{
+				ID:              edgeCounter,
+				RoadID:          roadID,
+				FID:             fid,
+				FromNode:        startNodeID,
+				ToNode:          endNodeID,
+				DistanceM:       lengthM,
+				RoadClass:       roadClass,
+				RoadName:        roadName,
+				Ref:             ref,
+				OneWay:          1,
+				Toll:            isToll,
+				Surface:         surface,
+				LaneCount:       int16(laneCount),
+				RoadWidthM:      float32(widthVal),
+				Access:          access,
+				SpeedCar:        float32(speedCar),
+				SpeedMotorcycle: float32(speedMotorcycle),
+				SpeedHGV:        float32(speedHGV),
+				SpeedBicycle:    float32(speedBicycle),
+				SpeedWalk:       float32(speedWalk),
+				LiveSpeedKMH:    0,
+				Geometry:        coords,
+			}
+			g.Edges = append(g.Edges, edgeForward)
+			if roadID != "" {
+				g.RoadIDToEdge[roadID] = edgeCounter
+			}
 			g.AdjForward[startNodeID] = append(g.AdjForward[startNodeID], edgeCounter)
 			g.AdjBackward[endNodeID] = append(g.AdjBackward[endNodeID], edgeCounter)
-		}
-		if oneway <= 0 { // Reverse allowed (bidirectional)
-			g.AdjForward[endNodeID] = append(g.AdjForward[endNodeID], edgeCounter)
-			g.AdjBackward[startNodeID] = append(g.AdjBackward[startNodeID], edgeCounter)
+			edgeCounter++
 		}
 
-		edgeCounter++
+		if oneway <= 0 {
+			revCoords := make([]graph.Point, len(coords))
+			for i, pt := range coords {
+				revCoords[len(coords)-1-i] = pt
+			}
+			edgeReverse := graph.Edge{
+				ID:              edgeCounter,
+				RoadID:          roadID,
+				FID:             fid,
+				FromNode:        endNodeID,
+				ToNode:          startNodeID,
+				DistanceM:       lengthM,
+				RoadClass:       roadClass,
+				RoadName:        roadName,
+				Ref:             ref,
+				OneWay:          1,
+				Toll:            isToll,
+				Surface:         surface,
+				LaneCount:       int16(laneCount),
+				RoadWidthM:      float32(widthVal),
+				Access:          access,
+				SpeedCar:        float32(speedCar),
+				SpeedMotorcycle: float32(speedMotorcycle),
+				SpeedHGV:        float32(speedHGV),
+				SpeedBicycle:    float32(speedBicycle),
+				SpeedWalk:       float32(speedWalk),
+				LiveSpeedKMH:    0,
+				Geometry:        revCoords,
+			}
+			g.Edges = append(g.Edges, edgeReverse)
+			g.AdjForward[endNodeID] = append(g.AdjForward[endNodeID], edgeCounter)
+			g.AdjBackward[startNodeID] = append(g.AdjBackward[startNodeID], edgeCounter)
+			edgeCounter++
+		}
 
 		if totalRows%100000 == 0 {
 			log.Printf("[DB Ingest] Processed %d roads (%d nodes, %d edges) in %s",

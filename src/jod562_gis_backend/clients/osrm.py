@@ -18,7 +18,7 @@ class OSRMClient(BaseHTTPClient):
         base_url: str | None = None,
         timeout_seconds: float | None = None,
     ) -> None:
-        url = base_url or settings.OSRM_URL or "http://localhost:5000"
+        url = base_url or getattr(settings, "ROUTER_URL", None) or settings.OSRM_URL or "http://localhost:5000"
         timeout = (
             timeout_seconds
             if timeout_seconds is not None

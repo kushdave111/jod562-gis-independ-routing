@@ -11,39 +11,23 @@ cliArgs:
   override: ['c', 'g', 'l', 't', 'x'] # allow cli options override (c, g, l, t, and x)
   path: '' # VROOM path (if not in $PATH)
   port: 3000 # expressjs port
-  router: 'osrm' # routing backend (osrm, libosrm, ors, or valhalla)
+  router: 'osrm' # routing backend (speaks standard OSRM protocol to jod-router)
   timeout: 300000 # milli-seconds
   baseurl: '/' # base url for api
 routingServers:
   osrm:
     car:
-      host: 'jod562-osrm'
+      host: 'jod-router'
       port: '5000'
-  valhalla:
-    auto:
-      host: 'jod562-valhalla'
-      port: '8002'
-    bicycle:
-      host: 'jod562-valhalla'
-      port: '8002'
-    pedestrian:
-      host: 'jod562-valhalla'
-      port: '8002'
-    motorcycle:
-      host: 'jod562-valhalla'
-      port: '8002'
-    motor_scooter:
-      host: 'jod562-valhalla'
-      port: '8002'
-    taxi:
-      host: 'jod562-valhalla'
-      port: '8002'
-    hov:
-      host: 'jod562-valhalla'
-      port: '8002'
+    driving:
+      host: 'jod-router'
+      port: '5000'
     truck:
-      host: 'jod562-valhalla'
-      port: '8002'
-    bus:
-      host: 'jod562-valhalla'
-      port: '8002'
+      host: 'jod-router'
+      port: '5000'
+    motorcycle:
+      host: 'jod-router'
+      port: '5000'
+    bicycle:
+      host: 'jod-router'
+      port: '5000'

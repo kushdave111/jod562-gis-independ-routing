@@ -18,22 +18,25 @@ const (
 	ProfileWalk       VehicleProfile = "walk"
 )
 
-// RouteRequest parameters for point-to-point route calculation
-type RouteRequest struct {
-	Origin      graph.Point
-	Destination graph.Point
-	Profile     VehicleProfile
-	WithTraffic bool
-	AvoidTolls  bool
+// StepManeuver represents turn-by-turn guidance instruction
+type StepManeuver struct {
+	Type          string     `json:"type"`              // e.g. "depart", "turn", "arrive"
+	Modifier      string     `json:"modifier,omitempty"` // e.g. "straight", "left", "right"
+	BearingBefore float64    `json:"bearing_before"`
+	BearingAfter  float64    `json:"bearing_after"`
+	Location      [2]float64 `json:"location"`          // [lng, lat]
 }
 
 // RouteLegStep represents an individual navigation maneuver
 type RouteLegStep struct {
 	Instruction     string        `json:"instruction"`
-	RoadName        string        `json:"road_name"`
-	DistanceMeters  float64       `json:"distance_meters"`
-	DurationSeconds float64       `json:"duration_seconds"`
-	Geometry        []graph.Point `json:"geometry"`
+	RoadName        string        `json:"name"`
+	DistanceMeters  float64       `json:"distance"`
+	DurationSeconds float64       `json:"duration"`
+	Weight          float64       `json:"weight"`
+	Geometry        string        `json:"geometry,omitempty"`
+	Maneuver        StepManeuver  `json:"maneuver"`
+	Points          []graph.Point `json:"-"`
 }
 
 // RouteResult represents the complete calculated route
@@ -48,7 +51,6 @@ type RouteResult struct {
 type priorityItem struct {
 	nodeID   uint32
 	priority float64
-	cost     float64
 	index    int
 }
 
@@ -77,38 +79,44 @@ func (pq *priorityQueue) Pop() any {
 	return item
 }
 
-// ComputeEdgeCost computes traversal time in seconds for an edge under a specific profile
+// ComputeEdgeCost determines the traversal duration (seconds) with vehicle and traffic rules
 func ComputeEdgeCost(edge *graph.Edge, profile VehicleProfile, withTraffic, avoidTolls bool) float64 {
 	if avoidTolls && edge.Toll {
-		return math.MaxFloat64 // Block or heavily penalize tolls
+		return math.MaxFloat64
 	}
 
-	speedKMH := float64(edge.SpeedCar)
+	var speedKMH float64
 	switch profile {
+	case ProfileCar:
+		speedKMH = float64(edge.SpeedCar)
 	case ProfileMotorcycle:
 		speedKMH = float64(edge.SpeedMotorcycle)
+		// Statutory Gujarat rule: 2-wheelers banned on expressways
+		if edge.RoadClass == "expressway" || edge.RoadClass == "motorway" {
+			return math.MaxFloat64
+		}
 	case ProfileTruck:
 		speedKMH = float64(edge.SpeedHGV)
-		if edge.RoadWidthM > 0 && edge.RoadWidthM < 3.2 {
-			return math.MaxFloat64 // Road too narrow for HGV trucks
+		if speedKMH == 0 {
+			speedKMH = float64(edge.SpeedCar) * 0.75
 		}
 	case ProfileBicycle:
 		speedKMH = float64(edge.SpeedBicycle)
-		if edge.SpeedBicycle == 0 || edge.RoadClass == "motorway" || edge.RoadClass == "expressway" {
-			return math.MaxFloat64 // Cyclists forbidden on expressways
+		if edge.RoadClass == "motorway" || edge.RoadClass == "expressway" {
+			return math.MaxFloat64
 		}
 	case ProfileWalk:
 		speedKMH = float64(edge.SpeedWalk)
 		if edge.SpeedWalk == 0 || edge.RoadClass == "motorway" || edge.RoadClass == "expressway" {
-			return math.MaxFloat64 // Pedestrians forbidden on expressways
+			return math.MaxFloat64
 		}
 	}
 
 	if speedKMH <= 0 {
-		return math.MaxFloat64 // Inaccessible for this profile
+		return math.MaxFloat64
 	}
 
-	// Live traffic overlay (overrides speed if present)
+	// Live traffic speed override if available
 	if withTraffic && edge.LiveSpeedKMH > 0 && profile != ProfileWalk && profile != ProfileBicycle {
 		speedKMH = float64(edge.LiveSpeedKMH)
 	}
@@ -116,12 +124,11 @@ func ComputeEdgeCost(edge *graph.Edge, profile VehicleProfile, withTraffic, avoi
 	speedMPS := speedKMH * (1000.0 / 3600.0)
 	durationSec := edge.DistanceM / speedMPS
 
-	// Priority adjustments based on road class
 	switch edge.RoadClass {
 	case "motorway", "trunk", "expressway":
-		durationSec *= 0.95 // Prefer expressways
+		durationSec *= 0.95
 	case "residential", "living_street":
-		durationSec *= 1.15 // Slight penalty for slow neighborhood streets
+		durationSec *= 1.15
 	}
 
 	return durationSec
@@ -135,137 +142,141 @@ func FindRoute(
 	withTraffic, avoidTolls bool,
 ) (*RouteResult, bool) {
 	if startNodeID == endNodeID {
+		pt := g.Nodes[startNodeID].Point
 		return &RouteResult{
 			TotalDistanceMeters:  0,
 			TotalDurationSeconds: 0,
-			Geometry:             []graph.Point{g.Nodes[startNodeID].Point},
+			Geometry:             []graph.Point{pt},
+			Steps: []RouteLegStep{
+				{
+					Instruction: "Arrive at destination",
+					RoadName:    "",
+					Maneuver: StepManeuver{
+						Type:     "arrive",
+						Location: [2]float64{pt.Lng, pt.Lat},
+					},
+				},
+			},
 		}, true
 	}
 
-	const maxSpeedMPS = 130.0 * (1000.0 / 3600.0) // ~130 km/h upper bound for A* heuristic
+	const maxSpeedMPS = 130.0 * (1000.0 / 3600.0)
 
-	// Forward search state
 	forwardDist := make(map[uint32]float64)
-	forwardEdge := make(map[uint32]uint32) // node -> edge that reached it
+	forwardEdge := make(map[uint32]uint32)
 	forwardParent := make(map[uint32]uint32)
 	forwardPQ := make(priorityQueue, 0)
 	heap.Init(&forwardPQ)
 
-	// Backward search state
 	backwardDist := make(map[uint32]float64)
 	backwardEdge := make(map[uint32]uint32)
 	backwardParent := make(map[uint32]uint32)
 	backwardPQ := make(priorityQueue, 0)
 	heap.Init(&backwardPQ)
 
-	// Init forward
+	targetPoint := g.Nodes[endNodeID].Point
+	startPoint := g.Nodes[startNodeID].Point
+
 	forwardDist[startNodeID] = 0
-	hStart := g.Nodes[startNodeID].Point.DistanceTo(g.Nodes[endNodeID].Point) / maxSpeedMPS
-	heap.Push(&forwardPQ, &priorityItem{nodeID: startNodeID, cost: 0, priority: hStart})
+	forwardH := startPoint.DistanceTo(targetPoint) / maxSpeedMPS
+	heap.Push(&forwardPQ, &priorityItem{nodeID: startNodeID, priority: forwardH})
 
-	// Init backward
 	backwardDist[endNodeID] = 0
-	hEnd := g.Nodes[endNodeID].Point.DistanceTo(g.Nodes[startNodeID].Point) / maxSpeedMPS
-	heap.Push(&backwardPQ, &priorityItem{nodeID: endNodeID, cost: 0, priority: hEnd})
+	backwardH := targetPoint.DistanceTo(startPoint) / maxSpeedMPS
+	heap.Push(&backwardPQ, &priorityItem{nodeID: endNodeID, priority: backwardH})
 
-	bestCost := math.MaxFloat64
+	forwardVisited := make(map[uint32]bool)
+	backwardVisited := make(map[uint32]bool)
+
+	bestDistance := math.MaxFloat64
 	var meetingNode uint32
 	foundMeeting := false
 
 	for forwardPQ.Len() > 0 && backwardPQ.Len() > 0 {
-		// Stop condition
-		fTop := forwardPQ[0].priority
-		bTop := backwardPQ[0].priority
-		if fTop+bTop >= bestCost && foundMeeting {
-			break
+		// Forward step
+		fCurr := heap.Pop(&forwardPQ).(*priorityItem)
+		fNode := fCurr.nodeID
+		forwardVisited[fNode] = true
+
+		if backwardVisited[fNode] {
+			d := forwardDist[fNode] + backwardDist[fNode]
+			if d < bestDistance {
+				bestDistance = d
+				meetingNode = fNode
+				foundMeeting = true
+				break
+			}
 		}
 
-		// 1. Expand Forward
-		if forwardPQ.Len() > 0 {
-			curr := heap.Pop(&forwardPQ).(*priorityItem)
-			u := curr.nodeID
+		if int(fNode) < len(g.AdjForward) {
+			for _, eIdx := range g.AdjForward[fNode] {
+				edge := &g.Edges[eIdx]
+				cost := ComputeEdgeCost(edge, profile, withTraffic, avoidTolls)
+				if cost >= math.MaxFloat64 {
+					continue
+				}
 
-			if curr.cost <= forwardDist[u] {
-				if int(u) < len(g.AdjForward) {
-					for _, edgeIdx := range g.AdjForward[u] {
-						edge := &g.Edges[edgeIdx]
-						v := edge.ToNode
-						if u == edge.ToNode { // If traversed backward on two-way
-							v = edge.FromNode
-						}
+				neighbor := edge.ToNode
+				newDist := forwardDist[fNode] + cost
+				if curDist, seen := forwardDist[neighbor]; !seen || newDist < curDist {
+					forwardDist[neighbor] = newDist
+					forwardEdge[neighbor] = eIdx
+					forwardParent[neighbor] = fNode
 
-						cost := ComputeEdgeCost(edge, profile, withTraffic, avoidTolls)
-						if cost >= math.MaxFloat64 {
-							continue
-						}
+					h := g.Nodes[neighbor].Point.DistanceTo(targetPoint) / maxSpeedMPS
+					heap.Push(&forwardPQ, &priorityItem{nodeID: neighbor, priority: newDist + h})
 
-						newCost := forwardDist[u] + cost
-						if d, exists := forwardDist[v]; !exists || newCost < d {
-							forwardDist[v] = newCost
-							forwardEdge[v] = edgeIdx
-							forwardParent[v] = u
-
-							h := g.Nodes[v].Point.DistanceTo(g.Nodes[endNodeID].Point) / maxSpeedMPS
-							heap.Push(&forwardPQ, &priorityItem{
-								nodeID:   v,
-								cost:     newCost,
-								priority: newCost + h,
-							})
-
-							if bCost, existsInB := backwardDist[v]; existsInB {
-								totalCost := newCost + bCost
-								if totalCost < bestCost {
-									bestCost = totalCost
-									meetingNode = v
-									foundMeeting = true
-								}
-							}
+					if backwardVisited[neighbor] {
+						d := newDist + backwardDist[neighbor]
+						if d < bestDistance {
+							bestDistance = d
+							meetingNode = neighbor
+							foundMeeting = true
 						}
 					}
 				}
 			}
 		}
 
-		// 2. Expand Backward
-		if backwardPQ.Len() > 0 {
-			curr := heap.Pop(&backwardPQ).(*priorityItem)
-			u := curr.nodeID
+		// Backward step
+		bCurr := heap.Pop(&backwardPQ).(*priorityItem)
+		bNode := bCurr.nodeID
+		backwardVisited[bNode] = true
 
-			if curr.cost <= backwardDist[u] {
-				if int(u) < len(g.AdjBackward) {
-					for _, edgeIdx := range g.AdjBackward[u] {
-						edge := &g.Edges[edgeIdx]
-						v := edge.FromNode
-						if u == edge.FromNode { // Reverse traversal on bidirectional edge
-							v = edge.ToNode
-						}
+		if forwardVisited[bNode] {
+			d := forwardDist[bNode] + backwardDist[bNode]
+			if d < bestDistance {
+				bestDistance = d
+				meetingNode = bNode
+				foundMeeting = true
+				break
+			}
+		}
 
-						cost := ComputeEdgeCost(edge, profile, withTraffic, avoidTolls)
-						if cost >= math.MaxFloat64 {
-							continue
-						}
+		if int(bNode) < len(g.AdjBackward) {
+			for _, eIdx := range g.AdjBackward[bNode] {
+				edge := &g.Edges[eIdx]
+				cost := ComputeEdgeCost(edge, profile, withTraffic, avoidTolls)
+				if cost >= math.MaxFloat64 {
+					continue
+				}
 
-						newCost := backwardDist[u] + cost
-						if d, exists := backwardDist[v]; !exists || newCost < d {
-							backwardDist[v] = newCost
-							backwardEdge[v] = edgeIdx
-							backwardParent[v] = u
+				neighbor := edge.FromNode
+				newDist := backwardDist[bNode] + cost
+				if curDist, seen := backwardDist[neighbor]; !seen || newDist < curDist {
+					backwardDist[neighbor] = newDist
+					backwardEdge[neighbor] = eIdx
+					backwardParent[neighbor] = bNode
 
-							h := g.Nodes[v].Point.DistanceTo(g.Nodes[startNodeID].Point) / maxSpeedMPS
-							heap.Push(&backwardPQ, &priorityItem{
-								nodeID:   v,
-								cost:     newCost,
-								priority: newCost + h,
-							})
+					h := g.Nodes[neighbor].Point.DistanceTo(startPoint) / maxSpeedMPS
+					heap.Push(&backwardPQ, &priorityItem{nodeID: neighbor, priority: newDist + h})
 
-							if fCost, existsInF := forwardDist[v]; existsInF {
-								totalCost := fCost + newCost
-								if totalCost < bestCost {
-									bestCost = totalCost
-									meetingNode = v
-									foundMeeting = true
-								}
-							}
+					if forwardVisited[neighbor] {
+						d := forwardDist[neighbor] + newDist
+						if d < bestDistance {
+							bestDistance = d
+							meetingNode = neighbor
+							foundMeeting = true
 						}
 					}
 				}
@@ -296,7 +307,6 @@ func FindRoute(
 
 	allEdges := append(forwardEdges, backwardEdges...)
 
-	// Build final RouteResult
 	result := &RouteResult{
 		TotalDistanceMeters:  0,
 		TotalDurationSeconds: 0,
@@ -305,7 +315,8 @@ func FindRoute(
 		RoadIDs:              make([]string, 0),
 	}
 
-	for _, eIdx := range allEdges {
+	var prevBearing float64
+	for i, eIdx := range allEdges {
 		edge := &g.Edges[eIdx]
 		cost := ComputeEdgeCost(edge, profile, withTraffic, avoidTolls)
 
@@ -317,18 +328,112 @@ func FindRoute(
 
 		result.Geometry = append(result.Geometry, edge.Geometry...)
 
-		step := RouteLegStep{
-			Instruction:     "Continue on " + edge.RoadName,
-			RoadName:        edge.RoadName,
-			DistanceMeters:  edge.DistanceM,
-			DurationSeconds: cost,
-			Geometry:        edge.Geometry,
+		if len(edge.Geometry) >= 2 {
+			startPt := edge.Geometry[0]
+			endPt := edge.Geometry[len(edge.Geometry)-1]
+			bearing := CalculateBearing(startPt, endPt)
+
+			maneuverType := "turn"
+			modifier := calculateModifier(prevBearing, bearing)
+			if i == 0 {
+				maneuverType = "depart"
+				modifier = ""
+			}
+
+			roadName := edge.RoadName
+			if roadName == "" {
+				roadName = "Unnamed Road"
+			}
+
+			step := RouteLegStep{
+				Instruction:     generateInstruction(maneuverType, modifier, roadName),
+				RoadName:        roadName,
+				DistanceMeters:  math.Round(edge.DistanceM*10) / 10,
+				DurationSeconds: math.Round(cost*10) / 10,
+				Weight:          math.Round(cost*10) / 10,
+				Maneuver: StepManeuver{
+					Type:          maneuverType,
+					Modifier:      modifier,
+					BearingBefore: math.Round(prevBearing),
+					BearingAfter:  math.Round(bearing),
+					Location:      [2]float64{startPt.Lng, startPt.Lat},
+				},
+			}
+			result.Steps = append(result.Steps, step)
+			prevBearing = bearing
 		}
-		result.Steps = append(result.Steps, step)
+	}
+
+	if len(result.Geometry) > 0 {
+		lastPt := result.Geometry[len(result.Geometry)-1]
+		result.Steps = append(result.Steps, RouteLegStep{
+			Instruction: "Arrive at your destination",
+			RoadName:    "",
+			Maneuver: StepManeuver{
+				Type:          "arrive",
+				BearingBefore: math.Round(prevBearing),
+				Location:      [2]float64{lastPt.Lng, lastPt.Lat},
+			},
+		})
 	}
 
 	result.TotalDistanceMeters = math.Round(result.TotalDistanceMeters*10) / 10
 	result.TotalDurationSeconds = math.Round(result.TotalDurationSeconds*10) / 10
 
 	return result, true
+}
+
+// CalculateBearing calculates the compass bearing from p1 to p2 in degrees (0-360)
+func CalculateBearing(p1, p2 graph.Point) float64 {
+	lat1 := p1.Lat * (math.Pi / 180.0)
+	lat2 := p2.Lat * (math.Pi / 180.0)
+	dLng := (p2.Lng - p1.Lng) * (math.Pi / 180.0)
+
+	y := math.Sin(dLng) * math.Cos(lat2)
+	x := math.Cos(lat1)*math.Sin(lat2) - math.Sin(lat1)*math.Cos(lat2)*math.Cos(dLng)
+
+	bearing := math.Atan2(y, x) * (180.0 / math.Pi)
+	if bearing < 0 {
+		bearing += 360.0
+	}
+	return bearing
+}
+
+func calculateModifier(bearing1, bearing2 float64) string {
+	diff := bearing2 - bearing1
+	for diff < -180 {
+		diff += 360
+	}
+	for diff > 180 {
+		diff -= 360
+	}
+
+	switch {
+	case diff >= -20 && diff <= 20:
+		return "straight"
+	case diff > 20 && diff <= 60:
+		return "slight right"
+	case diff > 60 && diff <= 120:
+		return "right"
+	case diff > 120 && diff <= 165:
+		return "sharp right"
+	case diff < -20 && diff >= -60:
+		return "slight left"
+	case diff < -60 && diff >= -120:
+		return "left"
+	case diff < -120 && diff >= -165:
+		return "sharp left"
+	default:
+		return "u-turn"
+	}
+}
+
+func generateInstruction(mType, modifier, roadName string) string {
+	if mType == "depart" {
+		return "Depart on " + roadName
+	}
+	if modifier == "straight" {
+		return "Continue straight on " + roadName
+	}
+	return "Turn " + modifier + " onto " + roadName
 }

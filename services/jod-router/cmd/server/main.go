@@ -152,3 +152,4 @@ func fileExists(filename string) bool {
 	}
 	return !info.IsDir()
 }
+

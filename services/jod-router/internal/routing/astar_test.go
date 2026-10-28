@@ -83,3 +83,4 @@ func TestBidirectionalAStar(t *testing.T) {
 		t.Errorf("Reverse route should not be found due to oneway restrictions")
 	}
 }
+
