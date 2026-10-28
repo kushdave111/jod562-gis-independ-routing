@@ -90,7 +90,7 @@ class OfflinePackEstimateRequest(BaseModel):
     max_zoom: int = Field(default=14, ge=0, le=22, description="Maximum zoom level")
     style_id: str = Field(
         default="light",
-        description="Basemap style: light, dark, satellite-hybrid, topo",
+        description="Basemap style: light, dark, satellite-hybrid, satellite, topo",
     )
     include_tile_list: bool = Field(
         default=False,

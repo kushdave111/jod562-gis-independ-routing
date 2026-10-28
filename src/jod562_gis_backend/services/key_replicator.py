@@ -115,16 +115,10 @@ async def replicate_key_data(
     }
 
 
-async def _key_replication_worker_loop(
-    redis: Redis,
-    session_factory: async_sessionmaker[AsyncSession],
-) -> None:
-    """Continuously consume API key lifecycle events from Redis Stream."""
+async def ensure_stream_group(redis: Redis) -> bool:
+    """Ensure stream and consumer group exist for key replication."""
     stream_name = settings.KEY_REPLICATION_STREAM_NAME
     group_name = settings.KEY_REPLICATION_CONSUMER_GROUP
-    consumer_name = settings.KEY_REPLICATION_CONSUMER_NAME
-
-    # Ensure stream and consumer group exist
     try:
         await redis.xgroup_create(
             name=stream_name,
@@ -135,6 +129,7 @@ async def _key_replication_worker_loop(
         logger.info(
             "Created Redis consumer group '%s' for stream '%s'", group_name, stream_name
         )
+        return True
     except ResponseError as e:
         if "BUSYGROUP" in str(e):
             logger.debug(
@@ -142,10 +137,25 @@ async def _key_replication_worker_loop(
                 group_name,
                 stream_name,
             )
-        else:
-            logger.warning("Error creating consumer group: %s", e)
+            return True
+        logger.warning("Error creating consumer group '%s': %s", group_name, e)
+        return False
     except Exception as e:  # noqa: BLE001
         logger.warning("Redis stream init warning: %s", e)
+        return False
+
+
+async def _key_replication_worker_loop(
+    redis: Redis,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Continuously consume API key lifecycle events from Redis Stream."""
+    stream_name = settings.KEY_REPLICATION_STREAM_NAME
+    group_name = settings.KEY_REPLICATION_CONSUMER_GROUP
+    consumer_name = settings.KEY_REPLICATION_CONSUMER_NAME
+
+    # Ensure stream and consumer group exist
+    await ensure_stream_group(redis)
 
     logger.info("Started Redis Streams key replication worker (%s)", group_name)
 
@@ -217,7 +227,15 @@ async def _key_replication_worker_loop(
         except Exception as e:
             if _stop_event.is_set():
                 break
-            logger.warning("Error in key replication worker loop: %s", e)
+            if "NOGROUP" in str(e):
+                logger.info(
+                    "Consumer group '%s' or stream '%s' missing (NOGROUP). Attempting recreation...",
+                    group_name,
+                    stream_name,
+                )
+                await ensure_stream_group(redis)
+            else:
+                logger.warning("Error in key replication worker loop: %s", e)
             await asyncio.sleep(1.0)
 
     logger.info("Stopped Redis Streams key replication worker (%s)", group_name)

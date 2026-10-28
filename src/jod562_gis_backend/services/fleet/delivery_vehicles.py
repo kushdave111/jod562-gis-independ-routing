@@ -4,8 +4,14 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from jod562_gis_backend.core.exceptions import ConflictError, NotFoundError
-from jod562_gis_backend.models.fleet import DeliveryVehicle
+from jod562_gis_backend.core.exceptions import (
+    BadRequestError,
+    ConflictError,
+    NotFoundError,
+)
+from jod562_gis_backend.db.pagination import paginate_query
+from jod562_gis_backend.models.fleet import DeliveryVehicle, Vehicle
+from jod562_gis_backend.schemas.common import PaginationMeta
 from jod562_gis_backend.schemas.fleet import (
     DeliveryVehicleCreate,
     DeliveryVehicleUpdate,
@@ -22,26 +28,60 @@ async def create_delivery_vehicle(
     actor_role: str | None = None,
 ) -> DeliveryVehicle:
     """Register a new delivery vehicle for scheduled last-mile operations."""
-    stmt = select(DeliveryVehicle).where(
-        DeliveryVehicle.plate_number == data.plate_number.strip().upper()
-    )
+    vehicle_id = data.vehicle_id
+    plate_number = data.plate_number.strip().upper() if data.plate_number else None
+    vehicle_class = data.vehicle_class
+    make = data.make
+    model = data.model
+    year = data.year
+    max_weight_kg = data.max_weight_kg
+    max_volume_m3 = data.max_volume_m3
+
+    if vehicle_id:
+        v_stmt = select(Vehicle).where(Vehicle.id == vehicle_id)
+        v_res = await session.execute(v_stmt)
+        base_veh = v_res.scalar_one_or_none()
+        if not base_veh:
+            raise NotFoundError(
+                f"Base vehicle with ID {vehicle_id} not found in this organization"
+            )
+        if not plate_number:
+            plate_number = base_veh.plate_number
+        if not vehicle_class:
+            vehicle_class = base_veh.vehicle_class
+        if not make:
+            make = base_veh.make
+        if not model:
+            model = base_veh.model
+        if year is None:
+            year = base_veh.year
+        if max_weight_kg is None:
+            max_weight_kg = base_veh.max_weight_kg
+        if max_volume_m3 is None:
+            max_volume_m3 = base_veh.max_volume_m3
+
+    if not plate_number:
+        raise BadRequestError("plate_number or a valid vehicle_id must be provided")
+
+    stmt = select(DeliveryVehicle).where(DeliveryVehicle.plate_number == plate_number)
     existing = await session.execute(stmt)
     if existing.scalar_one_or_none():
         raise ConflictError(
-            f"Delivery vehicle with plate '{data.plate_number}' already exists in this organization"
+            f"Delivery vehicle with plate '{plate_number}' already exists in this organization"
         )
 
     vehicle = DeliveryVehicle(
-        plate_number=data.plate_number.strip().upper(),
-        vehicle_class=data.vehicle_class,
-        make=data.make,
-        model=data.model,
-        year=data.year,
-        max_weight_kg=data.max_weight_kg,
-        max_volume_m3=data.max_volume_m3,
+        plate_number=plate_number,
+        vehicle_id=vehicle_id,
+        vehicle_class=vehicle_class or "Cargo Van",
+        make=make,
+        model=model,
+        year=year,
+        max_weight_kg=max_weight_kg,
+        max_volume_m3=max_volume_m3,
         has_cold_storage=data.has_cold_storage,
-        remaining_weight_kg=data.max_weight_kg,
-        remaining_volume_m3=data.max_volume_m3,
+        remaining_weight_kg=max_weight_kg,
+        remaining_volume_m3=max_volume_m3,
         assigned_task_ids=[],
         is_active=True,
         metadata_json=data.metadata_json or {},
@@ -84,21 +124,15 @@ async def list_delivery_vehicles(
     vehicle_class: str | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> list[DeliveryVehicle]:
-    """Retrieve delivery vehicles matching optional active and class filters."""
-    stmt = (
-        select(DeliveryVehicle)
-        .order_by(DeliveryVehicle.created_at.desc())
-        .limit(limit)
-        .offset(offset)
-    )
+) -> tuple[list[DeliveryVehicle], PaginationMeta]:
+    """Retrieve delivery vehicles matching optional active and class filters with pagination."""
+    stmt = select(DeliveryVehicle).order_by(DeliveryVehicle.created_at.desc())
     if is_active is not None:
         stmt = stmt.where(DeliveryVehicle.is_active == is_active)
     if vehicle_class:
         stmt = stmt.where(DeliveryVehicle.vehicle_class == vehicle_class)
 
-    res = await session.execute(stmt)
-    return list(res.scalars().all())
+    return await paginate_query(session, stmt, limit=limit, offset=offset)
 
 
 async def replace_delivery_vehicle(

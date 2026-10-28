@@ -506,3 +506,281 @@ async def test_places_service_poi_priority_and_prefixes():
     assert res_bld.id == 18851
     assert res_bld.place_name == "Annexe Chem Private Limited"
     mock_repo.get_building_by_id.assert_awaited_with(18851)
+
+
+def test_build_poi_conditions_includes_full_address():
+    """Verify that _build_poi_conditions generates SQL conditions for both place_name and full_address."""
+    from jod562_gis_backend.models.places import PoiBuilding, PointOfInterest
+
+    mock_session = AsyncMock()
+    repo = PlacesRepository(session=mock_session)
+
+    # 1. PointOfInterest
+    poi_conds = repo._build_poi_conditions(
+        PointOfInterest,
+        query="Station Road",
+        category_group=None,
+        place_type=None,
+        center_geom=None,
+        radius_meters=1000.0,
+    )
+    assert len(poi_conds) == 1
+    sql_str = str(poi_conds[0]).lower()
+    assert "points_of_interest.place_name" in sql_str
+    assert "points_of_interest.full_address" in sql_str
+
+    # 2. PoiBuilding
+    bld_conds = repo._build_poi_conditions(
+        PoiBuilding,
+        query="Business Park",
+        category_group=None,
+        place_type=None,
+        center_geom=None,
+        radius_meters=1000.0,
+    )
+    assert len(bld_conds) == 1
+    bld_sql_str = str(bld_conds[0]).lower()
+    assert "pois_buildings.place_name" in bld_sql_str
+    assert "pois_buildings.full_address" in bld_sql_str
+
+
+@pytest.mark.asyncio
+async def test_autocomplete_chips_from_secondary_address():
+    """Verify autocomplete service derives prediction chips from address when address matches query."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_repo = AsyncMock(spec=PlacesRepository)
+
+    candidate = GeocodeCandidate(
+        id="poi_99",
+        name="Apollo Pharmacy",
+        primary_text="Apollo Pharmacy",
+        secondary_text="Station Road, Sayajiganj, Vadodara",
+        formatted_address="Apollo Pharmacy, Station Road, Sayajiganj, Vadodara",
+        place_type="pharmacy",
+        location=Coordinate(lat=22.3100, lng=73.1800),
+        confidence_score=0.88,
+        distance_meters=200.0,
+    )
+    mock_repo.forward_geocode_and_autocomplete.return_value = [candidate]
+
+    service = PlacesService(db=mock_db, redis=mock_redis, repo=mock_repo)
+    result = await service.autocomplete(query="station", limit=5)
+
+    assert result.query == "station"
+    assert len(result.suggestions) == 1
+    # First chip is query title, second chip is extracted from secondary_text
+    assert "Station" in result.query_predictions
+    assert "Station Road" in result.query_predictions
+
+
+@pytest.mark.asyncio
+async def test_autocomplete_caching_and_quantization():
+    """Verify autocomplete caches results in Redis and quantizes proximity coordinates."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_repo = AsyncMock(spec=PlacesRepository)
+
+    candidate = GeocodeCandidate(
+        id="poi_1",
+        name="Taj Mahal Palace",
+        primary_text="Taj Mahal Palace",
+        formatted_address="Colaba, Mumbai",
+        place_type="hotel",
+        location=Coordinate(lat=18.9217, lng=72.8332),
+        confidence_score=0.95,
+    )
+    mock_repo.forward_geocode_and_autocomplete.return_value = [candidate]
+
+    # In-memory dict backing Redis get/set
+    redis_store: dict[str, bytes] = {}
+
+    async def fake_get(key: str):
+        return redis_store.get(key)
+
+    async def fake_set(key: str, val: bytes, ex: int | None = None):
+        redis_store[key] = val
+
+    mock_redis.get.side_effect = fake_get
+    mock_redis.set.side_effect = fake_set
+
+    service = PlacesService(db=mock_db, redis=mock_redis, repo=mock_repo)
+
+    # 1. First call: Cache miss
+    res1 = await service.autocomplete(
+        query="Taj", location=Coordinate(lat=18.921701, lng=72.833202), limit=5
+    )
+    assert service.last_cache_hit is False
+    assert len(res1.suggestions) == 1
+    assert mock_repo.forward_geocode_and_autocomplete.call_count == 1
+    assert len(redis_store) == 1
+
+    # 2. Second call with micro-drift coordinates: Should quantize to same key and hit cache!
+    res2 = await service.autocomplete(
+        query="Taj", location=Coordinate(lat=18.921704, lng=72.833199), limit=5
+    )
+    assert service.last_cache_hit is True
+    assert len(res2.suggestions) == 1
+    # Repo call count remains 1 because cache was hit
+    assert mock_repo.forward_geocode_and_autocomplete.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_search_pois_caching():
+    """Verify search_pois caches results in Redis and honors hit tracking."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_repo = AsyncMock(spec=PlacesRepository)
+
+    dummy = DummyPOI(1, "Amer Fort", "tourism", "monument", 26.9855, 75.8513)
+    mock_repo.search_pois.return_value = ([dummy], 1)
+
+    redis_store: dict[str, bytes] = {}
+
+    async def fake_get(key: str):
+        return redis_store.get(key)
+
+    async def fake_set(key: str, val: bytes, ex: int | None = None):
+        redis_store[key] = val
+
+    mock_redis.get.side_effect = fake_get
+    mock_redis.set.side_effect = fake_set
+
+    service = PlacesService(db=mock_db, redis=mock_redis, repo=mock_repo)
+
+    # 1. Miss
+    req = POISearchRequest(query="Amer", limit=10)
+    pois1, total1 = await service.search_pois(req)
+    assert service.last_cache_hit is False
+    assert total1 == 1
+    assert len(pois1) == 1
+    assert mock_repo.search_pois.call_count == 1
+    assert len(redis_store) == 1
+
+    # 2. Hit
+    pois2, total2 = await service.search_pois(req)
+    assert service.last_cache_hit is True
+    assert total2 == 1
+    assert len(pois2) == 1
+    assert mock_repo.search_pois.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_get_place_by_id_caching():
+    """Verify get_place_by_id caches place details in Redis."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_repo = AsyncMock(spec=PlacesRepository)
+
+    dummy = DummyPOI(42, "Hawa Mahal", "tourism", "monument", 26.9239, 75.8267)
+    mock_repo.get_by_id.return_value = dummy
+
+    redis_store: dict[str, bytes] = {}
+
+    async def fake_get(key: str):
+        return redis_store.get(key)
+
+    async def fake_set(key: str, val: bytes, ex: int | None = None):
+        redis_store[key] = val
+
+    mock_redis.get.side_effect = fake_get
+    mock_redis.set.side_effect = fake_set
+
+    service = PlacesService(db=mock_db, redis=mock_redis, repo=mock_repo)
+
+    # Miss
+    place1 = await service.get_place_by_id(42)
+    assert service.last_cache_hit is False
+    assert place1.place_name == "Hawa Mahal"
+    assert mock_repo.get_by_id.call_count == 1
+
+    # Hit
+    place2 = await service.get_place_by_id(42)
+    assert service.last_cache_hit is True
+    assert place2.place_name == "Hawa Mahal"
+    assert mock_repo.get_by_id.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_reverse_geocode_caching():
+    """Verify reverse_geocode caches structured address responses."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_repo = AsyncMock(spec=PlacesRepository)
+
+    resp = ReverseGeocodeResponse(
+        location=Coordinate(lat=28.6139, lng=77.2090),
+        pincode="110001",
+        formatted_address="Connaught Place, New Delhi",
+    )
+    mock_repo.reverse_geocode.return_value = resp
+
+    redis_store: dict[str, bytes] = {}
+
+    async def fake_get(key: str):
+        return redis_store.get(key)
+
+    async def fake_set(key: str, val: bytes, ex: int | None = None):
+        redis_store[key] = val
+
+    mock_redis.get.side_effect = fake_get
+    mock_redis.set.side_effect = fake_set
+
+    service = PlacesService(db=mock_db, redis=mock_redis, repo=mock_repo)
+
+    # Miss
+    r1 = await service.reverse_geocode(location=Coordinate(lat=28.6139, lng=77.2090))
+    assert service.last_cache_hit is False
+    assert r1.formatted_address == "Connaught Place, New Delhi"
+    assert mock_repo.reverse_geocode.call_count == 1
+
+    # Hit
+    r2 = await service.reverse_geocode(location=Coordinate(lat=28.6139, lng=77.2090))
+    assert service.last_cache_hit is True
+    assert r2.formatted_address == "Connaught Place, New Delhi"
+    assert mock_repo.reverse_geocode.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_places_cache_fail_open_resilience():
+    """Verify PlacesService gracefully falls back to repository if Redis throws an exception."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_repo = AsyncMock(spec=PlacesRepository)
+
+    # Redis throws ConnectionError
+    mock_redis.get.side_effect = ConnectionError("Redis is unreachable")
+    mock_redis.set.side_effect = ConnectionError("Redis is unreachable")
+
+    dummy = DummyPOI(10, "City Palace", "tourism", "monument", 26.9258, 75.8237)
+    mock_repo.search_pois.return_value = ([dummy], 1)
+
+    service = PlacesService(db=mock_db, redis=mock_redis, repo=mock_repo)
+
+    # Operation succeeds without throwing an exception
+    pois, total = await service.search_pois(POISearchRequest(query="City"))
+    assert service.last_cache_hit is False
+    assert total == 1
+    assert len(pois) == 1
+    assert mock_repo.search_pois.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_places_purge_cache():
+    """Verify purge_cache scans and deletes matching keys from Redis."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_repo = AsyncMock(spec=PlacesRepository)
+
+    keys = [b"places:auto:123", b"places:detail:456", b"geocode:rev:789"]
+
+    # Mock scan to return keys on first call and terminate (cursor 0)
+    mock_redis.scan.return_value = (0, keys)
+    mock_redis.delete.return_value = len(keys)
+
+    service = PlacesService(db=mock_db, redis=mock_redis, repo=mock_repo)
+    purged = await service.purge_cache()
+
+    # Two patterns ("places:*", "geocode:*"), each yielding keys
+    assert purged > 0
+    assert mock_redis.delete.called

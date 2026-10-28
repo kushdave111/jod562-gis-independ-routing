@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import uuid
 from typing import Annotated
@@ -16,15 +15,20 @@ from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
 from jod562_gis_backend.auth.api_key import verify_api_key
 from jod562_gis_backend.auth.dependencies import (
     CurrentPrincipal,
+    OrgDbReadSessionDep,
     OrgDbSessionDep,
     OrgPrincipalDep,
 )
 from jod562_gis_backend.auth.jwt import verify_user_token
+from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exceptions import BadRequestError
 from jod562_gis_backend.core.responses import success_response
-from jod562_gis_backend.db.tenant import ensure_org_schema, get_fleet_tables
-from jod562_gis_backend.schemas.common import PaginationMeta
+from jod562_gis_backend.db.tenant import (
+    ensure_org_schema,
+    get_fleet_tables,
+)
 from jod562_gis_backend.schemas.fleet import (
+    WEBHOOK_EVENT_CATALOG,
     AuditLogResponse,
     DeliveryVehicleCreate,
     DeliveryVehicleResponse,
@@ -65,7 +69,10 @@ from jod562_gis_backend.schemas.fleet import (
     VehicleUnassignTasksRequest,
     VehicleUpdate,
     WebhookCreate,
+    WebhookDeliveryResponse,
+    WebhookEventCatalogResponse,
     WebhookResponse,
+    WebhookTestRequest,
     WebhookUpdate,
 )
 from jod562_gis_backend.services.fleet import (
@@ -118,6 +125,7 @@ from jod562_gis_backend.services.fleet import (
     list_tasks,
     list_trips,
     list_vehicles,
+    list_webhook_deliveries,
     list_webhooks,
     mark_task_arrived,
     mark_task_completed,
@@ -130,6 +138,7 @@ from jod562_gis_backend.services.fleet import (
     replace_vehicle,
     replace_webhook,
     search_nearby_vehicles,
+    send_test_webhook,
     suggest_vehicles_for_task,
     transition_task_status,
     trigger_sos_alert,
@@ -144,6 +153,8 @@ from jod562_gis_backend.services.fleet import (
     update_vehicle_location,
     update_webhook,
 )
+from jod562_gis_backend.services.fleet.telemetry_stream import push_telemetry_to_stream
+from jod562_gis_backend.services.ws_broker import get_ws_broker
 
 logger = logging.getLogger(__name__)
 
@@ -196,6 +207,7 @@ async def api_create_driver(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -216,6 +228,7 @@ async def api_create_drivers_batch(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -233,18 +246,15 @@ async def api_list_drivers(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """List drivers in the organization."""
-    drivers = await list_drivers(session, status=status, limit=limit, offset=offset)
+    """List drivers in the organization with pagination."""
+    drivers, pagination = await list_drivers(
+        session, status=status, limit=limit, offset=offset
+    )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
         [DriverResponse.model_validate(d).model_dump() for d in drivers],
         request_id=request_id,
-        pagination=PaginationMeta(
-            total=len(drivers),
-            limit=limit,
-            offset=offset,
-            has_more=len(drivers) == limit,
-        ),
+        pagination=pagination,
     ).model_dump()
 
 
@@ -278,6 +288,7 @@ async def api_replace_driver(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -300,6 +311,7 @@ async def api_update_driver(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -320,6 +332,7 @@ async def api_delete_driver(
         driver_id=id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -343,6 +356,7 @@ async def api_pair_driver_vehicle(
         vehicle_id=data.vehicle_id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -366,6 +380,7 @@ async def api_create_vehicle(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -386,6 +401,7 @@ async def api_create_vehicles_batch(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -408,8 +424,8 @@ async def api_list_vehicles(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """List fleet vehicles."""
-    vehicles = await list_vehicles(
+    """List fleet vehicles with pagination."""
+    vehicles, pagination = await list_vehicles(
         session,
         vehicle_class=vehicle_class,
         is_active=is_active,
@@ -420,12 +436,7 @@ async def api_list_vehicles(
     return success_response(
         [VehicleResponse.model_validate(v).model_dump() for v in vehicles],
         request_id=request_id,
-        pagination=PaginationMeta(
-            total=len(vehicles),
-            limit=limit,
-            offset=offset,
-            has_more=len(vehicles) == limit,
-        ),
+        pagination=pagination,
     ).model_dump()
 
 
@@ -459,6 +470,7 @@ async def api_replace_vehicle(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -481,6 +493,7 @@ async def api_update_vehicle(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -501,6 +514,7 @@ async def api_delete_vehicle(
         vehicle_id=vehicle_id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -519,9 +533,13 @@ async def api_get_vehicle_history(
     id: uuid.UUID,
     session: OrgDbSessionDep,
     principal: OrgPrincipalDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """Retrieve operational trip history and metrics for a vehicle."""
-    history = await get_vehicle_history(session, id)
+    """Retrieve operational trip history and metrics for a vehicle with pagination."""
+    history, pagination = await get_vehicle_history(
+        session, id, limit=limit, offset=offset
+    )
     res_data = {
         "vehicle_id": str(history["vehicle_id"]),
         "total_trips": history["total_trips"],
@@ -532,7 +550,9 @@ async def api_get_vehicle_history(
         ],
     }
     request_id = getattr(request.state, "request_id", None)
-    return success_response(res_data, request_id=request_id).model_dump()
+    return success_response(
+        res_data, request_id=request_id, pagination=pagination
+    ).model_dump()
 
 
 @router.post("/vehicles/{vehicle_id}/assign")
@@ -671,6 +691,7 @@ async def api_create_task(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -691,6 +712,7 @@ async def api_create_tasks_batch(
         data=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -714,8 +736,8 @@ async def api_list_tasks(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """List tasks in the organization."""
-    tasks = await list_tasks(
+    """List tasks in the organization with pagination."""
+    tasks, pagination = await list_tasks(
         session,
         status=status,
         service_type=service_type,
@@ -727,9 +749,7 @@ async def api_list_tasks(
     return success_response(
         [TaskResponse.model_validate(t).model_dump() for t in tasks],
         request_id=request_id,
-        pagination=PaginationMeta(
-            total=len(tasks), limit=limit, offset=offset, has_more=len(tasks) == limit
-        ),
+        pagination=pagination,
     ).model_dump()
 
 
@@ -805,6 +825,7 @@ async def api_delete_task(
         task_id=id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -826,6 +847,7 @@ async def api_task_arrive(
         task_id=id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -846,6 +868,7 @@ async def api_task_complete(
         task_id=id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -909,15 +932,13 @@ async def api_get_task_logs(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """Query operational audit logs for a specific task."""
-    logs = await get_task_logs(session, id, limit=limit, offset=offset)
+    """Query operational audit logs for a specific task with pagination."""
+    logs, pagination = await get_task_logs(session, id, limit=limit, offset=offset)
     request_id = getattr(request.state, "request_id", None)
     return success_response(
         [AuditLogResponse.model_validate(log).model_dump() for log in logs],
         request_id=request_id,
-        pagination=PaginationMeta(
-            total=len(logs), limit=limit, offset=offset, has_more=len(logs) == limit
-        ),
+        pagination=pagination,
     ).model_dump()
 
 
@@ -925,15 +946,20 @@ async def api_get_task_logs(
 async def api_get_task_location_history(
     request: Request,
     task_id: uuid.UUID,
-    session: OrgDbSessionDep,
+    session: OrgDbReadSessionDep,
     principal: OrgPrincipalDep,
+    limit: Annotated[int, Query(ge=1, le=2000)] = 500,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """Get chronological GPS breadcrumb history recorded for this task."""
-    breadcrumbs = await get_task_location_history(session, task_id)
+    """Get chronological GPS breadcrumb history recorded for this task with pagination."""
+    breadcrumbs, pagination = await get_task_location_history(
+        session, task_id, limit=limit, offset=offset
+    )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
         [TripBreadcrumbResponse.model_validate(b).model_dump() for b in breadcrumbs],
         request_id=request_id,
+        pagination=pagination,
     ).model_dump()
 
 
@@ -952,6 +978,7 @@ async def api_transition_task(
         req=data,
         actor_id=principal.id,
         actor_role=principal.caller_type,
+        org_id=principal.org_id,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -975,8 +1002,8 @@ async def api_list_trips(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """List trips matching filter criteria."""
-    trips = await list_trips(
+    """List trips matching filter criteria with pagination."""
+    trips, pagination = await list_trips(
         session=session,
         status=status,
         driver_id=driver_id,
@@ -989,9 +1016,7 @@ async def api_list_trips(
     return success_response(
         [TripResponse.model_validate(t).model_dump() for t in trips],
         request_id=request_id,
-        pagination=PaginationMeta(
-            total=len(trips), limit=limit, offset=offset, has_more=len(trips) == limit
-        ),
+        pagination=pagination,
     ).model_dump()
 
 
@@ -1099,15 +1124,20 @@ async def api_delete_trip(
 async def api_get_trip_breadcrumbs(
     request: Request,
     trip_id: uuid.UUID,
-    session: OrgDbSessionDep,
+    session: OrgDbReadSessionDep,
     principal: OrgPrincipalDep,
+    limit: Annotated[int, Query(ge=1, le=2000)] = 500,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """Get historical GPS breadcrumbs recorded for this trip."""
-    breadcrumbs = await get_trip_breadcrumbs(session, trip_id)
+    """Get historical GPS breadcrumbs recorded for this trip with pagination."""
+    breadcrumbs, pagination = await get_trip_breadcrumbs(
+        session, trip_id, limit=limit, offset=offset
+    )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
         [TripBreadcrumbResponse.model_validate(b).model_dump() for b in breadcrumbs],
         request_id=request_id,
+        pagination=pagination,
     ).model_dump()
 
 
@@ -1149,13 +1179,21 @@ async def api_ingest_telemetry(
 ) -> dict:
     """Ingest batched GPS telemetry from driver navigation, updating Redis and active trip breadcrumbs."""
     assert principal.org_id is not None
-    result = await ingest_telemetry_batch(
-        session=session,
-        redis=redis,
-        org_id=principal.org_id,
-        driver_id=data.driver_id,
-        points=data.points,
-    )
+    if settings.TELEMETRY_STREAM_ENABLED:
+        result = await push_telemetry_to_stream(
+            redis=redis,
+            org_id=principal.org_id,
+            driver_id=data.driver_id,
+            points=data.points,
+        )
+    else:
+        result = await ingest_telemetry_batch(
+            session=session,
+            redis=redis,
+            org_id=principal.org_id,
+            driver_id=data.driver_id,
+            points=data.points,
+        )
     request_id = getattr(request.state, "request_id", None)
     return success_response(result, request_id=request_id).model_dump()
 
@@ -1232,8 +1270,8 @@ async def api_get_audit_logs(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """Query operational audit logs for the organization."""
-    logs = await list_audit_logs(
+    """Query operational audit logs for the organization with pagination."""
+    logs, pagination = await list_audit_logs(
         session=session,
         entity_type=entity_type,
         entity_id=entity_id,
@@ -1244,9 +1282,7 @@ async def api_get_audit_logs(
     return success_response(
         [AuditLogResponse.model_validate(entry).model_dump() for entry in logs],
         request_id=request_id,
-        pagination=PaginationMeta(
-            total=len(logs), limit=limit, offset=offset, has_more=len(logs) == limit
-        ),
+        pagination=pagination,
     ).model_dump()
 
 
@@ -1284,36 +1320,23 @@ async def websocket_tracking(
         return
 
     await websocket.accept()
-    pubsub = redis.pubsub()
+    broker = get_ws_broker(redis)
     channel = f"fleet:{org_id}:tracking"
 
     try:
-        await pubsub.subscribe(channel)
+        await broker.subscribe(channel, websocket)
         logger.info("Client connected to WS live tracking for org %s", org_id)
 
         while True:
-            # Check for message with a timeout to allow checking connection liveness
-            message = await pubsub.get_message(
-                ignore_subscribe_messages=True, timeout=1.0
-            )
-            if message and message.get("type") == "message":
-                data = message.get("data")
-                text_payload = (
-                    data.decode("utf-8") if isinstance(data, bytes) else str(data)
-                )
-                await websocket.send_text(text_payload)
-            await asyncio.sleep(0.01)
+            # Block until client sends a frame or disconnects
+            await websocket.receive_text()
 
     except WebSocketDisconnect:
         logger.info("Client disconnected from WS tracking for org %s", org_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("Error in WebSocket tracking stream: %s", e)
     finally:
-        try:
-            await pubsub.unsubscribe(channel)
-            await pubsub.close()
-        except Exception as e:  # noqa: BLE001
-            logger.debug("Error unsubscribing pubsub: %s", e)
+        await broker.unsubscribe(channel, websocket)
 
 
 # ==========================================
@@ -1350,20 +1373,15 @@ async def api_list_geofences(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """List geofences in the organization."""
-    geofences = await list_geofences(
+    """List geofences in the organization with pagination."""
+    geofences, pagination = await list_geofences(
         session, is_active=is_active, limit=limit, offset=offset
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
         [GeofenceResponse.model_validate(g).model_dump() for g in geofences],
         request_id=request_id,
-        pagination=PaginationMeta(
-            total=len(geofences),
-            limit=limit,
-            offset=offset,
-            has_more=len(geofences) == limit,
-        ),
+        pagination=pagination,
     ).model_dump()
 
 
@@ -1436,20 +1454,68 @@ async def api_list_webhooks(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """List registered webhooks for the organization."""
-    webhooks = await list_webhooks(
+    """List registered webhooks for the organization with pagination."""
+    webhooks, pagination = await list_webhooks(
         session, is_active=is_active, limit=limit, offset=offset
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
         [WebhookResponse.model_validate(w).model_dump() for w in webhooks],
         request_id=request_id,
-        pagination=PaginationMeta(
-            total=len(webhooks),
-            limit=limit,
-            offset=offset,
-            has_more=len(webhooks) == limit,
+        pagination=pagination,
+    ).model_dump()
+
+
+@router.get("/webhooks/event-types")
+async def api_get_webhook_event_types(
+    request: Request,
+    principal: OrgPrincipalDep,
+    category: Annotated[
+        str | None,
+        Query(
+            description="Filter events by category (e.g. task, trip, geofence, waypoint, safety, driver, vehicle)"
         ),
+    ] = None,
+) -> dict:
+    """List all supported webhook event types, descriptions, and payload schemas for registering webhooks."""
+    events = WEBHOOK_EVENT_CATALOG
+    if category:
+        cat_lower = category.strip().lower()
+        events = [e for e in events if e.category.lower() == cat_lower]
+
+    catalog_data = WebhookEventCatalogResponse(events=events).model_dump()
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(catalog_data, request_id=request_id).model_dump()
+
+
+@router.get("/webhooks/deliveries")
+async def api_list_all_webhook_deliveries(
+    request: Request,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+    webhook_id: Annotated[
+        uuid.UUID | None,
+        Query(description="Filter deliveries by specific webhook subscription ID"),
+    ] = None,
+    is_success: Annotated[
+        bool | None, Query(description="Filter by delivery success status")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    """List webhook delivery execution logs and call history for the organization with pagination."""
+    logs, pagination = await list_webhook_deliveries(
+        session=session,
+        webhook_id=webhook_id,
+        is_success=is_success,
+        limit=limit,
+        offset=offset,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        [WebhookDeliveryResponse.model_validate(log).model_dump() for log in logs],
+        request_id=request_id,
+        pagination=pagination,
     ).model_dump()
 
 
@@ -1532,6 +1598,56 @@ async def api_delete_webhook(
     ).model_dump()
 
 
+@router.get("/webhooks/{id}/deliveries")
+async def api_list_webhook_deliveries(
+    request: Request,
+    id: uuid.UUID,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+    is_success: Annotated[
+        bool | None, Query(description="Filter by delivery success status")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    """List historical delivery attempts and execution logs for a specific webhook with pagination."""
+    await get_webhook(session, id)
+    logs, pagination = await list_webhook_deliveries(
+        session=session,
+        webhook_id=id,
+        is_success=is_success,
+        limit=limit,
+        offset=offset,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        [WebhookDeliveryResponse.model_validate(log).model_dump() for log in logs],
+        request_id=request_id,
+        pagination=pagination,
+    ).model_dump()
+
+
+@router.post("/webhooks/{id}/test")
+async def api_test_webhook(
+    request: Request,
+    id: uuid.UUID,
+    data: WebhookTestRequest,
+    session: OrgDbSessionDep,
+    principal: OrgPrincipalDep,
+) -> dict:
+    """Send an immediate test event ping to verify webhook receiver endpoint and log result in delivery history."""
+    assert principal.org_id is not None
+    result = await send_test_webhook(
+        session=session,
+        webhook_id=id,
+        org_id=principal.org_id,
+        event_type=data.event_type,
+        custom_payload=data.payload,
+    )
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(result, request_id=request_id).model_dump()
+
+
 # ==========================================
 # 10. SOS Emergency Alert
 # ==========================================
@@ -1564,7 +1680,7 @@ async def api_trigger_sos(
 async def api_get_trip_replay(
     request: Request,
     trip_id: uuid.UUID,
-    session: OrgDbSessionDep,
+    session: OrgDbReadSessionDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Retrieve full chronological breadcrumb trajectory enriched for route replay and scrubber."""
@@ -1579,7 +1695,7 @@ async def api_get_trip_replay(
 @router.get("/analytics/summary")
 async def api_get_analytics_summary(
     request: Request,
-    session: OrgDbSessionDep,
+    session: OrgDbReadSessionDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Retrieve aggregate fleet KPIs and operational summary for the organization."""
@@ -1646,8 +1762,8 @@ async def api_list_events(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """Retrieve chronological operational fleet events for the organization."""
-    logs = await list_audit_logs(
+    """Retrieve chronological operational fleet events for the organization with pagination."""
+    logs, pagination = await list_audit_logs(
         session=session,
         entity_type=entity_type,
         entity_id=entity_id,
@@ -1659,12 +1775,7 @@ async def api_list_events(
     return success_response(
         items,
         request_id=request_id,
-        pagination=PaginationMeta(
-            total=len(items),
-            limit=limit,
-            offset=offset,
-            has_more=len(items) == limit,
-        ),
+        pagination=pagination,
     ).model_dump()
 
 
@@ -1720,12 +1831,14 @@ async def api_get_driver_performance(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """Retrieve driver KPI performance breakdown (trips, completion rate, distance, duration)."""
-    perf = await get_driver_performance(
+    """Retrieve driver KPI performance breakdown (trips, completion rate, distance, duration) with pagination."""
+    perf, pagination = await get_driver_performance(
         session=session, driver_id=driver_id, limit=limit, offset=offset
     )
     request_id = getattr(request.state, "request_id", None)
-    return success_response(perf.model_dump(), request_id=request_id).model_dump()
+    return success_response(
+        perf.model_dump(), request_id=request_id, pagination=pagination
+    ).model_dump()
 
 
 # ==========================================
@@ -1761,8 +1874,8 @@ async def api_list_delivery_vehicles(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """List delivery vehicles for scheduled multi-stop manifests."""
-    vehicles = await list_delivery_vehicles(
+    """List delivery vehicles for scheduled multi-stop manifests with pagination."""
+    vehicles, pagination = await list_delivery_vehicles(
         session=session,
         is_active=is_active,
         vehicle_class=vehicle_class,
@@ -1774,12 +1887,7 @@ async def api_list_delivery_vehicles(
     return success_response(
         items,
         request_id=request_id,
-        pagination=PaginationMeta(
-            total=len(items),
-            limit=limit,
-            offset=offset,
-            has_more=len(items) == limit,
-        ),
+        pagination=pagination,
     ).model_dump()
 
 

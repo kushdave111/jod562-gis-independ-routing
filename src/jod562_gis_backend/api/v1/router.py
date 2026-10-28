@@ -10,9 +10,23 @@ from jod562_gis_backend.api.v1.endpoints import (
     routing,
     static_map,
     timezone,
+    user_vehicles,
+    vehicle_catalog,
 )
 
 api_v1_router = APIRouter()
+
+api_v1_router.include_router(
+    vehicle_catalog.router,
+    prefix="/vehicles",
+    tags=["Vehicle Catalog"],
+)
+
+api_v1_router.include_router(
+    user_vehicles.router,
+    prefix="/user/vehicles",
+    tags=["User Vehicles"],
+)
 
 api_v1_router.include_router(
     places.router,

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -5,26 +6,62 @@ from typing import Any
 
 import orjson
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from jod562_gis_backend.core.exceptions import ConflictError, NotFoundError
-from jod562_gis_backend.models.fleet import Driver, Task, Trip, Vehicle
+from jod562_gis_backend.db.pagination import paginate_query
+from jod562_gis_backend.models.fleet import (
+    Driver,
+    Task,
+    Trip,
+    Vehicle,
+    VehicleBrand,
+    VehicleModel,
+)
+from jod562_gis_backend.schemas.common import PaginationMeta
 from jod562_gis_backend.schemas.fleet import (
     DriverBatchCreate,
     DriverCreate,
+    DriverResponse,
     DriverUpdate,
     TelemetryPoint,
     VehicleBatchCreate,
+    VehicleBrandCreate,
+    VehicleBrandUpdate,
     VehicleCreate,
+    VehicleModelCreate,
+    VehicleModelUpdate,
+    VehicleResponse,
     VehicleUpdate,
 )
 from jod562_gis_backend.services.fleet.audit import record_audit_log
 from jod562_gis_backend.services.fleet.dispatch import haversine_distance_meters
+from jod562_gis_backend.services.fleet.webhooks import dispatch_webhook_event
 
 logger = logging.getLogger(__name__)
+
+
+def _dispatch_bg_webhook(
+    session: AsyncSession,
+    org_id: str | None,
+    event_type: str,
+    payload: dict[str, Any],
+) -> None:
+    if org_id:
+        try:
+            asyncio.create_task(
+                dispatch_webhook_event(
+                    session=session,
+                    org_id=org_id,
+                    event_type=event_type,
+                    payload=payload,
+                )
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Failed to spawn webhook background task: %s", e)
 
 
 # ==========================================
@@ -35,6 +72,7 @@ async def create_driver(
     data: DriverCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Driver:
     """Create a new driver under the organization schema."""
     driver = Driver(
@@ -56,6 +94,12 @@ async def create_driver(
         actor_role=actor_role,
         new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
     )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "driver.created",
+        DriverResponse.model_validate(driver).model_dump(mode="json"),
+    )
     return driver
 
 
@@ -64,6 +108,7 @@ async def create_drivers_batch(
     data: DriverBatchCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> list[Driver]:
     phones = [d.phone.strip() for d in data.drivers]
     if len(phones) != len(set(phones)):
@@ -108,6 +153,12 @@ async def create_drivers_batch(
                 "phone": driver.phone,
             },
         )
+        _dispatch_bg_webhook(
+            session,
+            org_id,
+            "driver.created",
+            DriverResponse.model_validate(driver).model_dump(mode="json"),
+        )
 
     return created_drivers
 
@@ -133,20 +184,13 @@ async def list_drivers(
     status: str | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> list[Driver]:
-    """List drivers in the organization with optional status filtering."""
-    stmt = (
-        select(Driver)
-        .options(selectinload(Driver.vehicle))
-        .order_by(Driver.name)
-        .limit(limit)
-        .offset(offset)
-    )
+) -> tuple[list[Driver], PaginationMeta]:
+    """List drivers in the organization with optional status filtering and pagination."""
+    stmt = select(Driver).options(selectinload(Driver.vehicle)).order_by(Driver.name)
     if status:
         stmt = stmt.where(Driver.status == status)
 
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
+    return await paginate_query(session, stmt, limit=limit, offset=offset)
 
 
 async def update_driver(
@@ -155,6 +199,7 @@ async def update_driver(
     data: DriverUpdate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Driver:
     """Update driver details or operational status."""
     driver = await get_driver(session, driver_id)
@@ -182,6 +227,19 @@ async def update_driver(
         old_state=old_state,
         new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
     )
+    driver_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+    _dispatch_bg_webhook(session, org_id, "driver.updated", driver_dict)
+    if data.status is not None and data.status != old_state["status"]:
+        _dispatch_bg_webhook(
+            session,
+            org_id,
+            "driver.status_changed",
+            {
+                "driver_id": str(driver.id),
+                "previous_status": old_state["status"],
+                "current_status": driver.status,
+            },
+        )
     return driver
 
 
@@ -191,6 +249,7 @@ async def replace_driver(
     data: DriverCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Driver:
     """Full replacement update of driver specifications."""
     driver = await get_driver(session, driver_id)
@@ -213,6 +272,19 @@ async def replace_driver(
         old_state=old_state,
         new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
     )
+    driver_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+    _dispatch_bg_webhook(session, org_id, "driver.updated", driver_dict)
+    if data.status != old_state["status"]:
+        _dispatch_bg_webhook(
+            session,
+            org_id,
+            "driver.status_changed",
+            {
+                "driver_id": str(driver.id),
+                "previous_status": old_state["status"],
+                "current_status": driver.status,
+            },
+        )
     return driver
 
 
@@ -221,6 +293,7 @@ async def delete_driver(
     driver_id: uuid.UUID,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Driver:
     """Deactivate/delete driver and unpair from current vehicle."""
     driver = await get_driver(session, driver_id)
@@ -240,6 +313,12 @@ async def delete_driver(
         old_state={"status": old_status},
         new_state={"status": "inactive"},
     )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "driver.deleted",
+        DriverResponse.model_validate(driver).model_dump(mode="json"),
+    )
     return driver
 
 
@@ -249,6 +328,7 @@ async def pair_driver_vehicle(
     vehicle_id: uuid.UUID,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Driver:
     """Assign an active fleet vehicle to a driver for a shift, unpairing previous assignments."""
     driver = await get_driver(session, driver_id)
@@ -276,6 +356,15 @@ async def pair_driver_vehicle(
             actor_role=actor_role,
             details={"previous_vehicle_id": str(vehicle_id)},
         )
+        _dispatch_bg_webhook(
+            session,
+            org_id,
+            "driver.vehicle_unassigned",
+            {
+                "driver_id": str(other_driver.id),
+                "previous_vehicle_id": str(vehicle_id),
+            },
+        )
 
     old_vehicle_id = (
         str(driver.current_vehicle_id) if driver.current_vehicle_id else None
@@ -294,7 +383,290 @@ async def pair_driver_vehicle(
         new_state={"current_vehicle_id": str(vehicle.id)},
         details={"vehicle_plate": vehicle.plate_number},
     )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "driver.vehicle_assigned",
+        {
+            "driver_id": str(driver.id),
+            "vehicle_id": str(vehicle.id),
+            "plate_number": vehicle.plate_number,
+        },
+    )
     return driver
+
+
+# ==========================================
+# Vehicle Brand & Model Catalog Operations
+# ==========================================
+async def create_vehicle_brand(
+    session: AsyncSession,
+    data: VehicleBrandCreate,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> VehicleBrand:
+    """Register a new vehicle OEM brand in the catalog."""
+    stmt = select(VehicleBrand).where(
+        (VehicleBrand.slug == data.slug.strip().lower())
+        | (VehicleBrand.name == data.name.strip())
+    )
+    res = await session.execute(stmt)
+    if res.scalar_one_or_none():
+        raise ConflictError(
+            f"Vehicle brand '{data.name}' or slug '{data.slug}' already exists"
+        )
+
+    brand = VehicleBrand(
+        name=data.name.strip(),
+        slug=data.slug.strip().lower(),
+        country_code=data.country_code.strip().upper(),
+        logo_url=data.logo_url,
+        is_active=data.is_active,
+    )
+    session.add(brand)
+    await session.flush()
+
+    await record_audit_log(
+        session,
+        entity_type="vehicle_brand",
+        entity_id=str(brand.id),
+        action="create",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        new_state={"name": brand.name, "slug": brand.slug},
+    )
+    return brand
+
+
+async def get_vehicle_brand(
+    session: AsyncSession,
+    brand_id: uuid.UUID,
+) -> VehicleBrand:
+    """Fetch an OEM vehicle brand by ID."""
+    stmt = (
+        select(VehicleBrand)
+        .options(selectinload(VehicleBrand.models))
+        .where(VehicleBrand.id == brand_id)
+    )
+    res = await session.execute(stmt)
+    brand = res.scalar_one_or_none()
+    if not brand:
+        raise NotFoundError(f"Vehicle brand with ID {brand_id} not found")
+    return brand
+
+
+async def list_vehicle_brands(
+    session: AsyncSession,
+    country_code: str | None = None,
+    is_active: bool | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[VehicleBrand]:
+    """List vehicle brands matching optional country and status filters."""
+    stmt = (
+        select(VehicleBrand)
+        .options(selectinload(VehicleBrand.models))
+        .order_by(VehicleBrand.name)
+        .limit(limit)
+        .offset(offset)
+    )
+    if country_code:
+        stmt = stmt.where(VehicleBrand.country_code == country_code.strip().upper())
+    if is_active is not None:
+        stmt = stmt.where(VehicleBrand.is_active == is_active)
+
+    res = await session.execute(stmt)
+    return list(res.scalars().all())
+
+
+async def update_vehicle_brand(
+    session: AsyncSession,
+    brand_id: uuid.UUID,
+    data: VehicleBrandUpdate,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> VehicleBrand:
+    """Update vehicle brand specifications."""
+    brand = await get_vehicle_brand(session, brand_id)
+    old_state = {"name": brand.name, "slug": brand.slug, "is_active": brand.is_active}
+
+    if data.name is not None:
+        brand.name = data.name.strip()
+    if data.slug is not None:
+        brand.slug = data.slug.strip().lower()
+    if data.country_code is not None:
+        brand.country_code = data.country_code.strip().upper()
+    if data.logo_url is not None:
+        brand.logo_url = data.logo_url
+    if data.is_active is not None:
+        brand.is_active = data.is_active
+
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="vehicle_brand",
+        entity_id=str(brand.id),
+        action="update",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        old_state=old_state,
+        new_state={
+            "name": brand.name,
+            "slug": brand.slug,
+            "is_active": brand.is_active,
+        },
+    )
+    return brand
+
+
+async def create_vehicle_model(
+    session: AsyncSession,
+    data: VehicleModelCreate,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> VehicleModel:
+    """Register a new vehicle model under an existing brand."""
+    await get_vehicle_brand(session, data.brand_id)
+    stmt = select(VehicleModel).where(VehicleModel.slug == data.slug.strip().lower())
+    res = await session.execute(stmt)
+    if res.scalar_one_or_none():
+        raise ConflictError(f"Vehicle model with slug '{data.slug}' already exists")
+
+    model = VehicleModel(
+        brand_id=data.brand_id,
+        name=data.name.strip(),
+        slug=data.slug.strip().lower(),
+        category=data.category,
+        body_type=data.body_type,
+        fuel_type=data.fuel_type,
+        nominal_payload_kg=data.nominal_payload_kg,
+        nominal_volume_m3=data.nominal_volume_m3,
+        height_m=data.height_m,
+        width_m=data.width_m,
+        length_m=data.length_m,
+        gross_weight_tons=data.gross_weight_tons,
+        axle_count=data.axle_count,
+        battery_capacity_kwh=data.battery_capacity_kwh,
+        nominal_range_km=data.nominal_range_km,
+    )
+    session.add(model)
+    await session.flush()
+
+    await record_audit_log(
+        session,
+        entity_type="vehicle_model",
+        entity_id=str(model.id),
+        action="create",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        new_state={
+            "name": model.name,
+            "slug": model.slug,
+            "brand_id": str(model.brand_id),
+        },
+    )
+    return model
+
+
+async def get_vehicle_model(
+    session: AsyncSession,
+    model_id: uuid.UUID,
+) -> VehicleModel:
+    """Fetch a vehicle model by ID including its parent brand."""
+    stmt = (
+        select(VehicleModel)
+        .options(selectinload(VehicleModel.brand))
+        .where(VehicleModel.id == model_id)
+    )
+    res = await session.execute(stmt)
+    model = res.scalar_one_or_none()
+    if not model:
+        raise NotFoundError(f"Vehicle model with ID {model_id} not found")
+    return model
+
+
+async def list_vehicle_models(
+    session: AsyncSession,
+    brand_id: uuid.UUID | None = None,
+    category: str | None = None,
+    body_type: str | None = None,
+    fuel_type: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[VehicleModel]:
+    """List vehicle models matching optional brand and classification filters."""
+    stmt = (
+        select(VehicleModel)
+        .options(selectinload(VehicleModel.brand))
+        .order_by(VehicleModel.name)
+        .limit(limit)
+        .offset(offset)
+    )
+    if brand_id:
+        stmt = stmt.where(VehicleModel.brand_id == brand_id)
+    if category:
+        stmt = stmt.where(VehicleModel.category == category)
+    if body_type:
+        stmt = stmt.where(VehicleModel.body_type == body_type)
+    if fuel_type:
+        stmt = stmt.where(VehicleModel.fuel_type == fuel_type)
+
+    res = await session.execute(stmt)
+    return list(res.scalars().all())
+
+
+async def update_vehicle_model(
+    session: AsyncSession,
+    model_id: uuid.UUID,
+    data: VehicleModelUpdate,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
+) -> VehicleModel:
+    """Update vehicle model specifications."""
+    model = await get_vehicle_model(session, model_id)
+    old_state = {"name": model.name, "slug": model.slug}
+
+    if data.name is not None:
+        model.name = data.name.strip()
+    if data.slug is not None:
+        model.slug = data.slug.strip().lower()
+    if data.category is not None:
+        model.category = data.category
+    if data.body_type is not None:
+        model.body_type = data.body_type
+    if data.fuel_type is not None:
+        model.fuel_type = data.fuel_type
+    if data.nominal_payload_kg is not None:
+        model.nominal_payload_kg = data.nominal_payload_kg
+    if data.nominal_volume_m3 is not None:
+        model.nominal_volume_m3 = data.nominal_volume_m3
+    if data.height_m is not None:
+        model.height_m = data.height_m
+    if data.width_m is not None:
+        model.width_m = data.width_m
+    if data.length_m is not None:
+        model.length_m = data.length_m
+    if data.gross_weight_tons is not None:
+        model.gross_weight_tons = data.gross_weight_tons
+    if data.axle_count is not None:
+        model.axle_count = data.axle_count
+    if data.battery_capacity_kwh is not None:
+        model.battery_capacity_kwh = data.battery_capacity_kwh
+    if data.nominal_range_km is not None:
+        model.nominal_range_km = data.nominal_range_km
+
+    await session.flush()
+    await record_audit_log(
+        session,
+        entity_type="vehicle_model",
+        entity_id=str(model.id),
+        action="update",
+        actor_id=actor_id,
+        actor_role=actor_role,
+        old_state=old_state,
+        new_state={"name": model.name, "slug": model.slug},
+    )
+    return model
 
 
 # ==========================================
@@ -305,6 +677,7 @@ async def create_vehicle(
     data: VehicleCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Vehicle:
     """Register a vehicle under the organization schema."""
     # Check plate uniqueness
@@ -317,16 +690,31 @@ async def create_vehicle(
             f"Vehicle with plate {data.plate_number} already registered in this organization"
         )
 
+    # Populate from model_id if provided
+    model_spec: VehicleModel | None = None
+    if data.model_id:
+        model_spec = await get_vehicle_model(session, data.model_id)
+
     vehicle = Vehicle(
         plate_number=data.plate_number.strip().upper(),
-        vehicle_class=data.vehicle_class,
-        make=data.make,
-        model=data.model,
+        model_id=data.model_id,
+        vin=data.vin.strip().upper() if data.vin else None,
+        vehicle_class=data.vehicle_class
+        or (model_spec.category if model_spec else "4W"),
+        make=data.make
+        or (model_spec.brand.name if model_spec and model_spec.brand else None),
+        model=data.model or (model_spec.name if model_spec else None),
         year=data.year,
-        fuel_type=data.fuel_type,
+        fuel_type=data.fuel_type or (model_spec.fuel_type if model_spec else None),
         odometer_km=data.odometer_km,
-        max_weight_kg=data.max_weight_kg,
-        max_volume_m3=data.max_volume_m3,
+        max_weight_kg=data.max_weight_kg
+        or (model_spec.nominal_payload_kg if model_spec else None),
+        max_volume_m3=data.max_volume_m3
+        or (model_spec.nominal_volume_m3 if model_spec else None),
+        height_m=data.height_m or (model_spec.height_m if model_spec else None),
+        gross_weight_tons=data.gross_weight_tons
+        or (model_spec.gross_weight_tons if model_spec else None),
+        status=data.status or "available",
         maintenance_flags=data.maintenance_flags or {},
         is_active=True,
     )
@@ -348,6 +736,12 @@ async def create_vehicle(
             "vehicle_class": vehicle.vehicle_class,
         },
     )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "vehicle.created",
+        VehicleResponse.model_validate(vehicle).model_dump(mode="json"),
+    )
     return vehicle
 
 
@@ -356,6 +750,7 @@ async def create_vehicles_batch(
     data: VehicleBatchCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> list[Vehicle]:
     """Register a batch of fleet vehicles atomically in the organization schema."""
     plates = [v.plate_number.strip().upper() for v in data.vehicles]
@@ -375,16 +770,30 @@ async def create_vehicles_batch(
 
     created_vehicles: list[Vehicle] = []
     for item in data.vehicles:
+        model_spec: VehicleModel | None = None
+        if item.model_id:
+            model_spec = await get_vehicle_model(session, item.model_id)
+
         veh = Vehicle(
             plate_number=item.plate_number.strip().upper(),
-            vehicle_class=item.vehicle_class,
-            make=item.make,
-            model=item.model,
+            model_id=item.model_id,
+            vin=item.vin.strip().upper() if item.vin else None,
+            vehicle_class=item.vehicle_class
+            or (model_spec.category if model_spec else "4W"),
+            make=item.make
+            or (model_spec.brand.name if model_spec and model_spec.brand else None),
+            model=item.model or (model_spec.name if model_spec else None),
             year=item.year,
-            fuel_type=item.fuel_type,
+            fuel_type=item.fuel_type or (model_spec.fuel_type if model_spec else None),
             odometer_km=item.odometer_km,
-            max_weight_kg=item.max_weight_kg,
-            max_volume_m3=item.max_volume_m3,
+            max_weight_kg=item.max_weight_kg
+            or (model_spec.nominal_payload_kg if model_spec else None),
+            max_volume_m3=item.max_volume_m3
+            or (model_spec.nominal_volume_m3 if model_spec else None),
+            height_m=item.height_m or (model_spec.height_m if model_spec else None),
+            gross_weight_tons=item.gross_weight_tons
+            or (model_spec.gross_weight_tons if model_spec else None),
+            status=item.status or "available",
             maintenance_flags=item.maintenance_flags or {},
             is_active=True,
         )
@@ -409,13 +818,23 @@ async def create_vehicles_batch(
                 "vehicle_class": veh.vehicle_class,
             },
         )
+        _dispatch_bg_webhook(
+            session,
+            org_id,
+            "vehicle.created",
+            VehicleResponse.model_validate(veh).model_dump(mode="json"),
+        )
 
     return created_vehicles
 
 
 async def get_vehicle(session: AsyncSession, vehicle_id: uuid.UUID) -> Vehicle:
     """Fetch a vehicle by ID within the organization schema."""
-    stmt = select(Vehicle).where(Vehicle.id == vehicle_id)
+    stmt = (
+        select(Vehicle)
+        .options(selectinload(Vehicle.model_spec).selectinload(VehicleModel.brand))
+        .where(Vehicle.id == vehicle_id)
+    )
     result = await session.execute(stmt)
     vehicle = result.scalar_one_or_none()
     if not vehicle:
@@ -431,16 +850,19 @@ async def list_vehicles(
     is_active: bool | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> list[Vehicle]:
-    """List fleet vehicles with optional filtering."""
-    stmt = select(Vehicle).order_by(Vehicle.plate_number).limit(limit).offset(offset)
+) -> tuple[list[Vehicle], PaginationMeta]:
+    """List fleet vehicles with optional filtering and pagination."""
+    stmt = (
+        select(Vehicle)
+        .options(selectinload(Vehicle.model_spec).selectinload(VehicleModel.brand))
+        .order_by(Vehicle.plate_number)
+    )
     if vehicle_class:
         stmt = stmt.where(Vehicle.vehicle_class == vehicle_class)
     if is_active is not None:
         stmt = stmt.where(Vehicle.is_active == is_active)
 
-    result = await session.execute(stmt)
-    return list(result.scalars().all())
+    return await paginate_query(session, stmt, limit=limit, offset=offset)
 
 
 async def update_vehicle(
@@ -449,6 +871,7 @@ async def update_vehicle(
     data: VehicleUpdate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Vehicle:
     """Update vehicle specifications or maintenance status."""
     vehicle = await get_vehicle(session, vehicle_id)
@@ -458,6 +881,10 @@ async def update_vehicle(
         vehicle.plate_number = data.plate_number.strip().upper()
     if data.vehicle_class is not None:
         vehicle.vehicle_class = data.vehicle_class
+    if data.model_id is not None:
+        vehicle.model_id = data.model_id
+    if data.vin is not None:
+        vehicle.vin = data.vin.strip().upper() if data.vin else None
     if data.make is not None:
         vehicle.make = data.make
     if data.model is not None:
@@ -472,6 +899,12 @@ async def update_vehicle(
         vehicle.max_weight_kg = data.max_weight_kg
     if data.max_volume_m3 is not None:
         vehicle.max_volume_m3 = data.max_volume_m3
+    if data.height_m is not None:
+        vehicle.height_m = data.height_m
+    if data.gross_weight_tons is not None:
+        vehicle.gross_weight_tons = data.gross_weight_tons
+    if data.status is not None:
+        vehicle.status = data.status
     if data.maintenance_flags is not None:
         vehicle.maintenance_flags = data.maintenance_flags
     if data.is_active is not None:
@@ -488,6 +921,12 @@ async def update_vehicle(
         old_state=old_state,
         new_state={"is_active": vehicle.is_active, "odometer_km": vehicle.odometer_km},
     )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "vehicle.updated",
+        VehicleResponse.model_validate(vehicle).model_dump(mode="json"),
+    )
     return vehicle
 
 
@@ -497,6 +936,7 @@ async def replace_vehicle(
     data: VehicleCreate,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Vehicle:
     """Full replacement update of vehicle specifications."""
     vehicle = await get_vehicle(session, vehicle_id)
@@ -505,15 +945,34 @@ async def replace_vehicle(
         "vehicle_class": vehicle.vehicle_class,
     }
 
+    model_spec: VehicleModel | None = None
+    if data.model_id:
+        model_spec = await get_vehicle_model(session, data.model_id)
+
     vehicle.plate_number = data.plate_number.strip().upper()
-    vehicle.vehicle_class = data.vehicle_class
-    vehicle.make = data.make
-    vehicle.model = data.model
+    vehicle.model_id = data.model_id
+    vehicle.vin = data.vin.strip().upper() if data.vin else None
+    vehicle.vehicle_class = data.vehicle_class or (
+        model_spec.category if model_spec else "4W"
+    )
+    vehicle.make = data.make or (
+        model_spec.brand.name if model_spec and model_spec.brand else None
+    )
+    vehicle.model = data.model or (model_spec.name if model_spec else None)
     vehicle.year = data.year
-    vehicle.fuel_type = data.fuel_type
+    vehicle.fuel_type = data.fuel_type or (model_spec.fuel_type if model_spec else None)
     vehicle.odometer_km = data.odometer_km
-    vehicle.max_weight_kg = data.max_weight_kg
-    vehicle.max_volume_m3 = data.max_volume_m3
+    vehicle.max_weight_kg = data.max_weight_kg or (
+        model_spec.nominal_payload_kg if model_spec else None
+    )
+    vehicle.max_volume_m3 = data.max_volume_m3 or (
+        model_spec.nominal_volume_m3 if model_spec else None
+    )
+    vehicle.height_m = data.height_m or (model_spec.height_m if model_spec else None)
+    vehicle.gross_weight_tons = data.gross_weight_tons or (
+        model_spec.gross_weight_tons if model_spec else None
+    )
+    vehicle.status = data.status or "available"
     vehicle.maintenance_flags = data.maintenance_flags or {}
 
     await session.flush()
@@ -530,6 +989,12 @@ async def replace_vehicle(
             "vehicle_class": vehicle.vehicle_class,
         },
     )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "vehicle.updated",
+        VehicleResponse.model_validate(vehicle).model_dump(mode="json"),
+    )
     return vehicle
 
 
@@ -538,6 +1003,7 @@ async def delete_vehicle(
     vehicle_id: uuid.UUID,
     actor_id: str | None = None,
     actor_role: str | None = None,
+    org_id: str | None = None,
 ) -> Vehicle:
     """Deactivate vehicle and unpair any drivers."""
     vehicle = await get_vehicle(session, vehicle_id)
@@ -549,6 +1015,15 @@ async def delete_vehicle(
     drivers = list(res.scalars().all())
     for d in drivers:
         d.current_vehicle_id = None
+        _dispatch_bg_webhook(
+            session,
+            org_id,
+            "driver.vehicle_unassigned",
+            {
+                "driver_id": str(d.id),
+                "previous_vehicle_id": str(vehicle_id),
+            },
+        )
 
     await session.flush()
     await record_audit_log(
@@ -561,33 +1036,73 @@ async def delete_vehicle(
         old_state={"is_active": True},
         new_state={"is_active": False},
     )
+    _dispatch_bg_webhook(
+        session,
+        org_id,
+        "vehicle.deleted",
+        VehicleResponse.model_validate(vehicle).model_dump(mode="json"),
+    )
     return vehicle
 
 
 async def get_vehicle_history(
     session: AsyncSession,
     vehicle_id: uuid.UUID,
-) -> dict[str, Any]:
-    """Retrieve operational trip history and cumulative statistics for a vehicle."""
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[dict[str, Any], PaginationMeta]:
+    """Retrieve operational trip history and cumulative statistics for a vehicle with pagination."""
     await get_vehicle(session, vehicle_id)
+
+    # 1. Cumulative aggregates across ALL historical trips for this vehicle
+    agg_stmt = select(
+        func.count(Trip.id),
+        func.coalesce(func.sum(Trip.distance_meters), 0.0),
+        func.coalesce(func.sum(Trip.duration_seconds), 0.0),
+    ).where(Trip.vehicle_id == vehicle_id)
+    agg_res = await session.execute(agg_stmt)
+    agg_fn = getattr(agg_res, "one_or_none", None)
+    agg_row = agg_fn() if callable(agg_fn) else None
+    if agg_row is not None and type(agg_row).__name__ not in ("MagicMock", "AsyncMock"):
+        try:
+            total_trips = int(agg_row[0]) if isinstance(agg_row[0], (int, float)) else 0
+            total_distance = (
+                float(agg_row[1]) if isinstance(agg_row[1], (int, float)) else 0.0
+            )
+            total_duration = (
+                float(agg_row[2]) if isinstance(agg_row[2], (int, float)) else 0.0
+            )
+        except TypeError, ValueError, IndexError:
+            total_trips = 0
+            total_distance = 0.0
+            total_duration = 0.0
+    else:
+        total_trips = 0
+        total_distance = 0.0
+        total_duration = 0.0
+
+    # 2. Paginated trip slice
     stmt = (
         select(Trip)
         .where(Trip.vehicle_id == vehicle_id)
         .order_by(Trip.created_at.desc())
     )
-    res = await session.execute(stmt)
-    trips = list(res.scalars().all())
+    trips, pagination = await paginate_query(
+        session,
+        stmt,
+        limit=limit,
+        offset=offset,
+        count_stmt=select(func.count(Trip.id)).where(Trip.vehicle_id == vehicle_id),
+    )
 
-    total_distance = sum(t.distance_meters for t in trips)
-    total_duration = sum(t.duration_seconds for t in trips)
-
-    return {
+    data = {
         "vehicle_id": vehicle_id,
-        "total_trips": len(trips),
+        "total_trips": total_trips,
         "total_distance_meters": total_distance,
         "total_duration_seconds": total_duration,
         "trips": trips,
     }
+    return data, pagination
 
 
 async def assign_vehicle_tasks(

@@ -1,3 +1,4 @@
+import math
 from typing import Any
 
 from geoalchemy2.elements import WKBElement, WKTElement
@@ -48,12 +49,63 @@ class Coordinate(BaseModel):
 
 
 class PaginationMeta(BaseModel):
+    """Enterprise-standard pagination metadata envelope."""
+
     model_config = ConfigDict(from_attributes=True)
 
-    total: int
-    limit: int
-    offset: int
-    has_more: bool
+    total: int = Field(..., description="Total matching items across all pages")
+    limit: int = Field(..., description="Requested page size / limit")
+    offset: int = Field(..., description="Offset number of records skipped")
+    page: int = Field(default=1, description="Current 1-based page number")
+    total_pages: int = Field(default=1, description="Total number of available pages")
+    has_more: bool = Field(..., description="Whether subsequent pages are available")
+    has_previous: bool = Field(
+        default=False, description="Whether previous pages exist"
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def compute_enterprise_pagination_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            total = data.get("total", 0)
+            limit = data.get("limit", 50)
+            offset = data.get("offset", 0)
+            if "page" not in data or data["page"] is None:
+                data["page"] = (offset // limit) + 1 if limit > 0 else 1
+            if "total_pages" not in data or data["total_pages"] is None:
+                data["total_pages"] = math.ceil(total / limit) if limit > 0 else 0
+            if "has_previous" not in data or data["has_previous"] is None:
+                data["has_previous"] = offset > 0
+            if "has_more" not in data or data["has_more"] is None:
+                current_count = data.get("current_count")
+                if current_count is not None:
+                    data["has_more"] = (offset + current_count) < total
+                else:
+                    data["has_more"] = (offset + limit) < total
+        return data
+
+    @classmethod
+    def create(
+        cls,
+        total: int,
+        limit: int,
+        offset: int,
+        current_count: int | None = None,
+    ) -> PaginationMeta:
+        count = current_count if current_count is not None else limit
+        has_more = (offset + count) < total
+        has_previous = offset > 0
+        page = (offset // limit) + 1 if limit > 0 else 1
+        total_pages = math.ceil(total / limit) if limit > 0 else 0
+        return cls(
+            total=total,
+            limit=limit,
+            offset=offset,
+            page=page,
+            total_pages=total_pages,
+            has_more=has_more,
+            has_previous=has_previous,
+        )
 
 
 class Meta(BaseModel):

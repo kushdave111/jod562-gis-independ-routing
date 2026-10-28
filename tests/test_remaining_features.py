@@ -16,6 +16,7 @@ from jod562_gis_backend.services.fleet.telemetry import (
     ingest_telemetry_batch,
 )
 from jod562_gis_backend.services.key_replicator import (
+    ensure_stream_group,
     replicate_key_data,
     start_key_replication_worker,
     stop_key_replication_worker,
@@ -82,7 +83,25 @@ def test_get_mapbox_style_satellite_hybrid():
     )
     assert "Satellite Hybrid" in style["name"]
     assert "satellite-tiles" in style["sources"]
+    sat_source = style["sources"]["satellite-tiles"]
+    assert sat_source["type"] == "raster"
+    assert "/satellite/{z}/{x}/{y}.jpg" in sat_source["tiles"][0]
+    assert "Sentinel-2" in sat_source["attribution"]
     assert any(lyr["id"] == "satellite-base" for lyr in style["layers"])
+    assert any(lyr["id"] == "states-border" for lyr in style["layers"])
+
+
+def test_get_mapbox_style_pure_satellite():
+    style = get_mapbox_style(
+        style_id="satellite",
+        clean_base="http://test/v1/tiles",
+    )
+    assert "Sentinel-2" in style["name"]
+    assert "satellite-tiles" in style["sources"]
+    sat_source = style["sources"]["satellite-tiles"]
+    assert "/satellite/{z}/{x}/{y}.jpg" in sat_source["tiles"][0]
+    assert any(lyr["id"] == "satellite-base" for lyr in style["layers"])
+    assert not any(lyr["id"] == "states-border" for lyr in style["layers"])
 
 
 def test_get_mapbox_style_topo():
@@ -117,6 +136,13 @@ async def test_api_style_endpoints_query_param(auth_headers: dict[str, str]):
         assert res.status_code == 200
         assert "Satellite Hybrid" in res.json()["name"]
 
+        # Pure satellite via query param
+        res = await client.get(
+            "/v1/tiles/style.json?style=satellite", headers=auth_headers
+        )
+        assert res.status_code == 200
+        assert "Sentinel-2" in res.json()["name"]
+
         # Topo via query param
         res = await client.get("/v1/tiles/style.json?style=topo", headers=auth_headers)
         assert res.status_code == 200
@@ -140,6 +166,10 @@ async def test_api_dedicated_style_paths(auth_headers: dict[str, str]):
         )
         assert res.status_code == 200
         assert "Satellite Hybrid" in res.json()["name"]
+
+        res = await client.get("/v1/tiles/styles/satellite.json", headers=auth_headers)
+        assert res.status_code == 200
+        assert "Sentinel-2" in res.json()["name"]
 
         res = await client.get("/v1/tiles/styles/topo.json", headers=auth_headers)
         assert res.status_code == 200
@@ -405,6 +435,27 @@ async def test_key_replication_worker_lifecycle():
     assert task is not None
     await stop_key_replication_worker()
     assert task.done()
+
+
+@pytest.mark.asyncio
+async def test_ensure_stream_group_success_and_busygroup():
+    from redis.exceptions import ResponseError
+
+    mock_redis = AsyncMock()
+
+    # 1. Successful creation
+    assert await ensure_stream_group(mock_redis) is True
+    mock_redis.xgroup_create.assert_called_once()
+
+    # 2. BUSYGROUP should return True
+    mock_redis.xgroup_create.side_effect = ResponseError(
+        "BUSYGROUP Consumer Group name already exists"
+    )
+    assert await ensure_stream_group(mock_redis) is True
+
+    # 3. Other error should return False without raising
+    mock_redis.xgroup_create.side_effect = Exception("Connection lost")
+    assert await ensure_stream_group(mock_redis) is False
 
 
 # ==========================================

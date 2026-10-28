@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     API_V1_PREFIX: str = "/v1"
 
     DATABASE_URL: str = Field(default="")
+    DATABASE_READ_URL: str | None = None
     REDIS_URL: str = Field(default="")
 
     # Auth & JWT Configuration
@@ -72,11 +73,17 @@ class Settings(BaseSettings):
             return [str(item).strip() for item in v if str(item).strip()]
         return ["*"]
 
-    # Database Connection Pooling
+    # Database Connection Pooling (Primary / Read-Write)
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 20
     DB_POOL_TIMEOUT: int = 30
     DB_POOL_RECYCLE: int = 1800
+
+    # Read-Replica Connection Pooling (Dedicated Read Queries)
+    DB_READ_POOL_SIZE: int = 20
+    DB_READ_MAX_OVERFLOW: int = 40
+    DB_READ_POOL_TIMEOUT: int = 30
+    DB_READ_POOL_RECYCLE: int = 1800
 
     # Logging Configuration
     LOG_FORMAT: str | None = None
@@ -105,6 +112,9 @@ class Settings(BaseSettings):
     RATE_LIMIT_ORG_RPM: int = 600
     RATE_LIMIT_DEFAULT_RPM: int = 60
 
+    # Telemetry Streaming Buffer (Decoupled High-Throughput Ingestion)
+    TELEMETRY_STREAM_ENABLED: bool = True
+
     # Martin Server Configuration
     MARTIN_URL: str | None = "http://gisserver:3001"
     MARTIN_TIMEOUT_SECONDS: float = 3.0
@@ -113,6 +123,12 @@ class Settings(BaseSettings):
     MARTIN_MAX_CONCURRENT_REQUESTS: int = 20
     MAP_TILE_CACHE_TTL_SECONDS: int = 86400  # 1 day
 
+    # Self-Hosted Sentinel-2 Satellite Tile Configuration
+    SENTINEL2_MBTILES_PATH: str | None = "data/tiles/sentinel2_india.mbtiles"
+    SENTINEL2_MAX_ZOOM: int = 14
+    SENTINEL2_WATERMARK_TEXT: str = "JOD562 EVALUATION ONLY"
+    SENTINEL2_CACHE_TTL_SECONDS: int = 604800  # 7 days
+
     # Routing Engine Configurations
     VALHALLA_URL: str | None = "http://localhost:8012"
     VALHALLA_TIMEOUT_SECONDS: float = 10.0
@@ -120,12 +136,16 @@ class Settings(BaseSettings):
     OSRM_TIMEOUT_SECONDS: float = 5.0
     ROUTING_CACHE_TTL_SECONDS: int = 300  # 5 minutes
     MATRIX_CACHE_TTL_SECONDS: int = 600  # 10 minutes
+    PLACES_SEARCH_CACHE_TTL_SECONDS: int = 3600  # 1 hour
+    PLACES_DETAILS_CACHE_TTL_SECONDS: int = 86400  # 24 hours
     VROOM_URL: str | None = None
     VROOM_TIMEOUT_SECONDS: float = 30.0
 
     # Usage Tracking & Billing Sync
+    APP_TEAM_WEBHOOK_ENDPOINT: str | None = None
     APP_TEAM_USAGE_ENDPOINT: str | None = None
     APP_TEAM_HMAC_SECRET: str = ""
+    DEFAULT_ORGANIZATION_ID: int = 1
     USAGE_BATCH_INTERVAL_SECONDS: int = 30
     USAGE_BATCH_RETRY_DELAYS: list[int] = Field(default_factory=lambda: [5, 15, 45])
     USAGE_RECONCILIATION_CRON: str = "0 2 * * *"
@@ -152,6 +172,16 @@ class Settings(BaseSettings):
     STG_SSH_PORT: int = 22
     STG_SSH_USER: str = "alice"
     STG_SSH_KEY_PATH: str = ""
+
+    # Silo (S3-Compatible) Object Storage Configuration
+    STORAGE_PROVIDER: str = "silo"
+    SILO_ENDPOINT: str | None = None
+    SILO_ACCESS_KEY: str | None = None
+    SILO_SECRET_KEY: str | None = None
+    SILO_PUBLIC_BUCKET: str = "jod562-gis-public"
+    SILO_PRIVATE_BUCKET: str = "jod562-gis-private"
+    SILO_REGION: str = "us-east-1"
+    SILO_PUBLIC_URL_PREFIX: str | None = None
 
 
 @lru_cache

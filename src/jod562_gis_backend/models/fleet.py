@@ -1,3 +1,4 @@
+import enum
 import uuid
 from datetime import datetime
 from typing import Any
@@ -7,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     func,
@@ -20,6 +22,167 @@ from jod562_gis_backend.db.base import (
     TimestampMixin,
     UUIDPrimaryKeyMixin,
 )
+
+
+class VehicleCategory(enum.StrEnum):
+    TWO_WHEELER = "TWO_WHEELER"
+    THREE_WHEELER = "THREE_WHEELER"
+    FOUR_WHEELER = "FOUR_WHEELER"
+    LCV = "LCV"
+    MCV = "MCV"
+    HCV = "HCV"
+
+
+class VehicleBodyType(enum.StrEnum):
+    # TWO_WHEELER
+    MOTORCYCLE = "MOTORCYCLE"
+    SCOOTER = "SCOOTER"
+    MOPED = "MOPED"
+    ELECTRIC_BICYCLE = "ELECTRIC_BICYCLE"
+
+    # THREE_WHEELER
+    AUTO_RICKSHAW = "AUTO_RICKSHAW"
+    AUTO_CARGO = "AUTO_CARGO"
+    CARGO_LOADER_OPEN = "CARGO_LOADER_OPEN"
+    CARGO_LOADER_CLOSED = "CARGO_LOADER_CLOSED"
+    E_RICKSHAW = "E_RICKSHAW"
+
+    # FOUR_WHEELER
+    HATCHBACK = "HATCHBACK"
+    SEDAN = "SEDAN"
+    SUV = "SUV"
+
+    # LCV
+    MINI_TRUCK = "MINI_TRUCK"
+    CARGO_VAN = "CARGO_VAN"
+    PICKUP = "PICKUP"
+
+    # HCV
+    BOX_TRUCK = "BOX_TRUCK"
+    FLATBED = "FLATBED"
+    CONTAINER = "CONTAINER"
+    MULTI_AXLE = "MULTI_AXLE"
+    TIPPER = "TIPPER"
+
+
+class FuelType(enum.StrEnum):
+    PETROL = "petrol"
+    DIESEL = "diesel"
+    CNG = "cng"
+    ELECTRIC = "electric"
+    HYBRID = "hybrid"
+
+
+class VehicleStatus(enum.StrEnum):
+    AVAILABLE = "available"
+    ON_TRIP = "on_trip"
+    MAINTENANCE = "maintenance"
+    INACTIVE = "inactive"
+
+
+class VehicleBrand(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Global OEM vehicle brand catalog (e.g., Tata, Mahindra, Bajaj)."""
+
+    __tablename__ = "vehicle_brands"
+    __table_args__ = {"schema": "common"}
+
+    name: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    slug: Mapped[str] = mapped_column(
+        String(64), nullable=False, unique=True, index=True
+    )
+    country_code: Mapped[str] = mapped_column(String(2), nullable=False, default="IN")
+    logo_url: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # Relationships
+    models: Mapped[list[VehicleModel]] = relationship(
+        "VehicleModel", back_populates="brand", cascade="all, delete-orphan"
+    )
+
+
+class VehicleModel(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Global vehicle specifications catalog linking to VehicleBrand."""
+
+    __tablename__ = "vehicle_models"
+    __table_args__ = {"schema": "common"}
+
+    brand_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("common.vehicle_brands.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    slug: Mapped[str] = mapped_column(
+        String(64), nullable=False, unique=True, index=True
+    )
+    category: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="LCV", index=True
+    )
+    body_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="MINI_TRUCK", index=True
+    )
+    fuel_type: Mapped[str] = mapped_column(String(32), nullable=False, default="petrol")
+    nominal_payload_kg: Mapped[float] = mapped_column(
+        Float, nullable=False, default=500.0
+    )
+    nominal_volume_m3: Mapped[float] = mapped_column(Float, nullable=False, default=2.5)
+
+    # Clearances & dimensions for GIS routing
+    height_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    width_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    length_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    gross_weight_tons: Mapped[float | None] = mapped_column(Float, nullable=True)
+    axle_count: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+
+    # EV Powertrain specs
+    battery_capacity_kwh: Mapped[float | None] = mapped_column(Float, nullable=True)
+    nominal_range_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # Relationships
+    brand: Mapped[VehicleBrand] = relationship("VehicleBrand", back_populates="models")
+
+
+class Vehicle(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Fleet vehicle registry within an organization schema."""
+
+    __tablename__ = "vehicles"
+
+    plate_number: Mapped[str] = mapped_column(
+        String(32), nullable=False, unique=True, index=True
+    )
+    vehicle_class: Mapped[str] = mapped_column(
+        String(32), nullable=False, index=True
+    )  # 2W, 4W, Cargo Van, etc.
+    model_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("common.vehicle_models.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    vin: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    make: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fuel_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    odometer_km: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    max_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_volume_m3: Mapped[float | None] = mapped_column(Float, nullable=True)
+    height_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    gross_weight_tons: Mapped[float | None] = mapped_column(Float, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="available", index=True
+    )
+    maintenance_flags: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB, nullable=True, default=dict
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    # Relationships
+    model_spec: Mapped[VehicleModel | None] = relationship(
+        "VehicleModel", foreign_keys=[model_id]
+    )
 
 
 class Driver(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -50,30 +213,6 @@ class Driver(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         "Vehicle", foreign_keys=[current_vehicle_id]
     )
     trips: Mapped[list[Trip]] = relationship("Trip", back_populates="driver")
-
-
-class Vehicle(Base, UUIDPrimaryKeyMixin, TimestampMixin):
-    """Fleet vehicle registry within an organization schema."""
-
-    __tablename__ = "vehicles"
-
-    plate_number: Mapped[str] = mapped_column(
-        String(32), nullable=False, unique=True, index=True
-    )
-    vehicle_class: Mapped[str] = mapped_column(
-        String(32), nullable=False, index=True
-    )  # 2W, 4W, Cargo Van, etc.
-    make: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    fuel_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    odometer_km: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    max_weight_kg: Mapped[float | None] = mapped_column(Float, nullable=True)
-    max_volume_m3: Mapped[float | None] = mapped_column(Float, nullable=True)
-    maintenance_flags: Mapped[dict[str, Any] | None] = mapped_column(
-        JSONB, nullable=True, default=dict
-    )
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
 class Task(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -224,6 +363,10 @@ class TripBreadcrumb(Base, BigIntPrimaryKeyMixin):
     """Historical telemetry breadcrumbs recorded during active trips."""
 
     __tablename__ = "trip_breadcrumbs"
+    __table_args__ = (
+        Index("ix_trip_breadcrumbs_trip_recorded", "trip_id", "recorded_at"),
+        {"postgresql_partition_by": "RANGE (recorded_at)"},
+    )
 
     trip_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -238,7 +381,7 @@ class TripBreadcrumb(Base, BigIntPrimaryKeyMixin):
     accuracy_meters: Mapped[float | None] = mapped_column(Float, nullable=True)
     is_speeding: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     recorded_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, index=True
+        DateTime(timezone=True), primary_key=True, nullable=False, index=True
     )
 
     trip: Mapped[Trip] = relationship("Trip", back_populates="breadcrumbs")
@@ -308,6 +451,41 @@ class WebhookSubscription(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     description: Mapped[str | None] = mapped_column(String(256), nullable=True)
 
+    deliveries: Mapped[list[WebhookDeliveryLog]] = relationship(
+        "WebhookDeliveryLog",
+        back_populates="subscription",
+        cascade="all, delete-orphan",
+        order_by="desc(WebhookDeliveryLog.created_at)",
+    )
+
+
+class WebhookDeliveryLog(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """Execution and response history for dispatched webhook calls."""
+
+    __tablename__ = "webhook_delivery_logs"
+
+    webhook_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("webhook_subscriptions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_url: Mapped[str] = mapped_column(String(512), nullable=False)
+    status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_success: Mapped[bool] = mapped_column(Boolean, nullable=False, index=True)
+    execution_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    response_body: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+    subscription: Mapped[WebhookSubscription] = relationship(
+        "WebhookSubscription",
+        back_populates="deliveries",
+    )
+
 
 class DeliveryVehicle(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """Dedicated delivery vehicle for scheduled multi-stop manifests (Google LMFS)."""
@@ -316,6 +494,12 @@ class DeliveryVehicle(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     plate_number: Mapped[str] = mapped_column(
         String(32), nullable=False, unique=True, index=True
+    )
+    vehicle_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("vehicles.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
     vehicle_class: Mapped[str] = mapped_column(
         String(32), nullable=False, default="Cargo Van", index=True
@@ -337,3 +521,6 @@ class DeliveryVehicle(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     metadata_json: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB, nullable=True, default=dict
     )
+
+    # Relationships
+    vehicle: Mapped[Vehicle | None] = relationship("Vehicle", foreign_keys=[vehicle_id])
