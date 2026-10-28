@@ -1,0 +1,6 @@
+# Binaries
+bin/
+*.exe
+
+# Graph binaries and caches
+data/*.bin

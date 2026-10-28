@@ -41,6 +41,7 @@ from jod562_gis_backend.services.fleet.dispatch import (
     match_dispatch_drivers,
 )
 from jod562_gis_backend.services.fleet.registries import get_driver
+from jod562_gis_backend.services.fleet.routing_utils import calculate_eta_and_distance
 
 logger = logging.getLogger(__name__)
 
@@ -935,11 +936,19 @@ async def get_tracking_info(
                     if task.status in ("picked_up", "en_route")
                     else task.pickup_longitude
                 )
-                rem_dist_m = round(
-                    haversine_distance_meters(d_lat, d_lng, target_lat, target_lng),
-                    1,
+                veh_class = vehicle_summary.vehicle_class if vehicle_summary else None
+                route_res = await calculate_eta_and_distance(
+                    session=session,
+                    redis=redis,
+                    origin_lat=d_lat,
+                    origin_lng=d_lng,
+                    dest_lat=target_lat,
+                    dest_lng=target_lng,
+                    vehicle_class=veh_class,
+                    with_traffic=True,
                 )
-                eta_mins = round(rem_dist_m / (8.33 * 60), 1)
+                rem_dist_m = route_res.distance_meters
+                eta_mins = round(route_res.duration_seconds / 60.0, 1)
 
     return TrackingInfoResponse(
         tracking_id=tracking_id,

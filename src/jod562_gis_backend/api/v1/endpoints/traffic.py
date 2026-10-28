@@ -69,6 +69,41 @@ async def ingest_batch_observations(
 
 
 @router.get(
+    "/point",
+    summary="Retrieve live traffic at a specific GPS coordinate",
+)
+async def get_point_traffic(
+    request: Request,
+    lat: Annotated[float, Query(ge=-90.0, le=90.0, description="Latitude")],
+    lon: Annotated[float, Query(ge=-180.0, le=180.0, description="Longitude")],
+    service: TrafficServiceDep,
+    principal: CurrentPrincipal,
+    radius_meters: Annotated[
+        float,
+        Query(ge=5.0, le=500.0, description="Road snapping search radius in meters"),
+    ] = 50.0,
+    include_geom: Annotated[
+        bool,
+        Query(description="Whether to include road GeoJSON geometry in the response"),
+    ] = False,
+) -> dict:
+    """Fetch traffic condition at a specific coordinate snapped to the nearest road network edge."""
+    result = await service.get_point_traffic(
+        lat=lat,
+        lon=lon,
+        radius_meters=radius_meters,
+        include_geom=include_geom,
+    )
+    if not result:
+        raise NotFoundError(
+            f"No active road network found within {radius_meters}m of coordinate ({lat}, {lon})"
+        )
+
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(_serialize(result), request_id=request_id).model_dump()
+
+
+@router.get(
     "/road/{road_id}",
     summary="Retrieve live traffic state for a road segment",
 )
@@ -113,7 +148,11 @@ async def get_bbox_traffic(
             raise ValueError(
                 "Bounding box must contain exactly 4 comma-separated values"
             )
-        min_lon, min_lat, max_lon, max_lat = parts
+        raw_min_lon, raw_min_lat, raw_max_lon, raw_max_lat = parts
+        min_lon = min(raw_min_lon, raw_max_lon)
+        max_lon = max(raw_min_lon, raw_max_lon)
+        min_lat = min(raw_min_lat, raw_max_lat)
+        max_lat = max(raw_min_lat, raw_max_lat)
     except ValueError as exc:
         raise BadRequestError(f"Invalid bbox parameter format: {exc}") from exc
 

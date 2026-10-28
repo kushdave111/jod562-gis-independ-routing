@@ -153,3 +153,25 @@ class TrafficHistoryResponse(BaseModel):
     road_id: str
     buckets: list[TrafficHistoryBucket]
     total_buckets: int
+
+
+class TrafficPointResponse(BaseModel):
+    """Traffic condition at a specific geographic coordinate snapped to the road network."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    road_id: str
+    road_name: str | None = None
+    road_class: str | None = None
+    snapped_distance_meters: float
+    live_speed_kmh: float
+    free_speed_kmh: float
+    speed_ratio: float
+    congestion_level: str
+    confidence: float
+    sample_count: int
+    age_seconds: int = 0
+    source: str = "navigation"
+    timestamp: datetime
+    geometry: dict[str, Any] | None = None
+

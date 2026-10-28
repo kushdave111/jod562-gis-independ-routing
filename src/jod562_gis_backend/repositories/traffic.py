@@ -26,6 +26,7 @@ class TrafficRepository(BaseRepository):
         lng: float,
         lat: float,
         radius_meters: float = 50.0,
+        include_geom: bool = False,
     ) -> list[dict[str, Any]]:
         """Find candidate drivable road network edges within radius_meters for map-matching."""
         point_geom = func.ST_SetSRID(func.ST_MakePoint(lng, lat), 4326)
@@ -41,20 +42,35 @@ class TrafficRepository(BaseRepository):
             )
         )
 
+        cols = [
+            RoadNetwork.road_id,
+            RoadNetwork.road_name,
+            RoadNetwork.road_class,
+            RoadNetwork.max_speed_kmh,
+            RoadNetwork.oneway,
+            RoadNetwork.access,
+            dist_expr.label("distance_m"),
+            azimuth_expr.label("road_azimuth_deg"),
+        ]
+        if include_geom:
+            cols.append(ST_AsGeoJSON(RoadNetwork.geom).label("geojson"))
+
+        # Pre-filter using GIST index bounding box (delta in degrees) before accurate 3857 distance calculation
+        delta_deg = (radius_meters + 15.0) / 111000.0
+        env_geom = func.ST_MakeEnvelope(
+            lng - delta_deg,
+            lat - delta_deg,
+            lng + delta_deg,
+            lat + delta_deg,
+            4326,
+        )
+
         query = (
-            select(
-                RoadNetwork.road_id,
-                RoadNetwork.road_name,
-                RoadNetwork.road_class,
-                RoadNetwork.max_speed_kmh,
-                RoadNetwork.oneway,
-                RoadNetwork.access,
-                dist_expr.label("distance_m"),
-                azimuth_expr.label("road_azimuth_deg"),
-            )
+            select(*cols)
             .where(
+                RoadNetwork.geom.op("&&")(env_geom),
                 func.ST_DWithin(geom_3857, point_3857, radius_meters),
-                RoadNetwork.status == "active",
+                RoadNetwork.status.in_(["active", "live"]),
                 RoadNetwork.road_id.isnot(None),
             )
             .order_by(dist_expr.asc())
@@ -64,24 +80,29 @@ class TrafficRepository(BaseRepository):
         result = await self.session.execute(query)
         candidates = []
         for row in result.all():
-            candidates.append(
-                {
-                    "road_id": row.road_id,
-                    "road_name": row.road_name,
-                    "road_class": row.road_class,
-                    "max_speed_kmh": row.max_speed_kmh,
-                    "oneway": row.oneway or "no",
-                    "access": row.access or "yes",
-                    "distance_m": float(row.distance_m)
-                    if row.distance_m is not None
-                    else 0.0,
-                    "road_azimuth_deg": (
-                        float(row.road_azimuth_deg)
-                        if row.road_azimuth_deg is not None
-                        else 0.0
-                    ),
-                }
-            )
+            cand: dict[str, Any] = {
+                "road_id": row.road_id,
+                "road_name": row.road_name,
+                "road_class": row.road_class,
+                "max_speed_kmh": row.max_speed_kmh,
+                "oneway": row.oneway or "no",
+                "access": row.access or "yes",
+                "distance_m": float(row.distance_m)
+                if row.distance_m is not None
+                else 0.0,
+                "road_azimuth_deg": (
+                    float(row.road_azimuth_deg)
+                    if row.road_azimuth_deg is not None
+                    else 0.0
+                ),
+            }
+            if include_geom:
+                cand["geometry"] = (
+                    json.loads(row.geojson)
+                    if hasattr(row, "geojson") and row.geojson
+                    else None
+                )
+            candidates.append(cand)
         return candidates
 
     async def get_road_metadata(self, road_id: str) -> dict[str, Any] | None:
@@ -161,7 +182,18 @@ class TrafficRepository(BaseRepository):
         include_geom: bool = False,
         limit: int = 500,
     ) -> list[dict[str, Any]]:
-        """Query live traffic conditions for road segments inside a spatial bounding box."""
+        """Query live traffic conditions for road segments inside a spatial bounding box.
+
+        If min_lon == max_lon and min_lat == max_lat (degenerate single-point bbox),
+        auto-expands by a spatial buffer (~100m, delta=0.001) to find intersecting roads.
+        """
+        if min_lon == max_lon and min_lat == max_lat:
+            delta = 0.001
+            min_lon -= delta
+            max_lon += delta
+            min_lat -= delta
+            max_lat += delta
+
         bbox_geom = func.ST_MakeEnvelope(min_lon, min_lat, max_lon, max_lat, 4326)
 
         cols = [
@@ -203,6 +235,26 @@ class TrafficRepository(BaseRepository):
             }
             rows.append(item)
         return rows
+
+    async def get_historical_bucket(
+        self,
+        road_id: str,
+        day_of_week: int,
+        time_bucket: int,
+    ) -> TrafficHistory | None:
+        """Fetch historical speed record for a specific road, day, and 15-minute time bucket."""
+        query = (
+            select(TrafficHistory)
+            .where(
+                TrafficHistory.road_id == road_id,
+                TrafficHistory.day_of_week == day_of_week,
+                TrafficHistory.time_bucket == time_bucket,
+            )
+            .limit(1)
+        )
+        result = await self.session.execute(query)
+        return result.scalar_one_or_none()
+
 
     async def upsert_traffic_history(self, values: dict[str, Any]) -> TrafficHistory:
         """Upsert aggregated 15-minute time bucket traffic into traffic_history."""

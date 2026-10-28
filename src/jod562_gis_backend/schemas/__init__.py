@@ -131,6 +131,7 @@ from jod562_gis_backend.schemas.traffic import (
     TrafficDataSource,
     TrafficHistoryBucket,
     TrafficHistoryResponse,
+    TrafficPointResponse,
     TrafficRoadItem,
     TrafficRoadResponse,
 )
@@ -234,6 +235,7 @@ __all__ = [
     "TrafficDataSource",
     "TrafficHistoryBucket",
     "TrafficHistoryResponse",
+    "TrafficPointResponse",
     "TrafficRoadItem",
     "TrafficRoadResponse",
     "TrafficRoutingRequest",

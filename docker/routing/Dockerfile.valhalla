@@ -1,0 +1,24 @@
+# Self-contained Valhalla multi-modal routing engine with pre-baked Gujarat graph tiles
+FROM ghcr.io/gis-ops/docker-valhalla/valhalla:latest
+
+# Create custom files directory
+RUN mkdir -p /custom_files
+
+# Copy configuration and pre-compiled tiles extract
+COPY docker/routing/valhalla.json /custom_files/valhalla.json
+COPY docker/routing/data/valhalla/valhalla_tiles.tar /custom_files/valhalla_tiles.tar
+
+ENV build_elevation=False \
+    build_admins=False \
+    build_time_zones=False \
+    force_rebuild=False \
+    use_tiles_ignore_pbf=True \
+    server_threads=4
+
+EXPOSE 8002
+
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=20s \
+  CMD curl -f http://localhost:8002/status || exit 1
+
+ENTRYPOINT ["/valhalla/scripts/run.sh"]
+

@@ -18,6 +18,7 @@ from jod562_gis_backend.schemas.traffic import (
     TrafficBBoxResponse,
     TrafficHistoryBucket,
     TrafficHistoryResponse,
+    TrafficPointResponse,
     TrafficRoadItem,
     TrafficRoadResponse,
 )
@@ -245,6 +246,104 @@ class TrafficService(BaseGISService):
             confidence=record.confidence,
             age_seconds=max(0, age),
             source=record.source,
+        )
+
+    async def get_point_traffic(
+        self,
+        lat: float,
+        lon: float,
+        radius_meters: float = 50.0,
+        include_geom: bool = False,
+    ) -> TrafficPointResponse | None:
+        """Fetch traffic condition at a specific GPS coordinate using multi-tier fallback:
+        1. Live telemetry (Redis cache -> PostGIS traffic_live)
+        2. Historical 15-minute profile (traffic_history)
+        3. Baseline road free speed (max_speed_kmh or 50 km/h, congestion: free)
+        """
+        now = datetime.now(UTC)
+        candidates = await self.repo.find_candidate_roads_for_point(
+            lng=lon,
+            lat=lat,
+            radius_meters=radius_meters,
+            include_geom=include_geom,
+        )
+        if not candidates:
+            return None
+
+        nearest = candidates[0]
+        road_id = nearest["road_id"]
+        snapped_dist = float(nearest.get("distance_m", 0.0))
+        road_geom = nearest.get("geometry")
+        road_name = nearest.get("road_name")
+        road_class = nearest.get("road_class")
+        baseline_speed = float(nearest.get("max_speed_kmh") or 50.0)
+
+        # Tier 1: Check Live Traffic (Redis / DB)
+        live_traffic = await self.get_road_traffic(road_id)
+        if live_traffic:
+            return TrafficPointResponse(
+                road_id=road_id,
+                road_name=road_name,
+                road_class=road_class,
+                snapped_distance_meters=round(snapped_dist, 2),
+                live_speed_kmh=live_traffic.live_speed_kmh,
+                free_speed_kmh=live_traffic.free_speed_kmh,
+                speed_ratio=live_traffic.speed_ratio,
+                congestion_level=live_traffic.congestion_level,
+                confidence=live_traffic.confidence,
+                sample_count=live_traffic.sample_count,
+                age_seconds=live_traffic.age_seconds,
+                source=live_traffic.source,
+                timestamp=live_traffic.timestamp,
+                geometry=road_geom,
+            )
+
+        # Tier 2: Check Historical 15-minute profile
+        day_of_week = now.weekday()
+        bucket = timestamp_to_bucket(now)
+        hist_record = await self.repo.get_historical_bucket(
+            road_id=road_id,
+            day_of_week=day_of_week,
+            time_bucket=bucket,
+        )
+        if hist_record:
+            speed_ratio, level = self.aggregator.classify_congestion(
+                live_speed_kmh=hist_record.average_speed_kmh,
+                free_speed_kmh=hist_record.free_speed_kmh,
+            )
+            return TrafficPointResponse(
+                road_id=road_id,
+                road_name=road_name,
+                road_class=road_class,
+                snapped_distance_meters=round(snapped_dist, 2),
+                live_speed_kmh=hist_record.average_speed_kmh,
+                free_speed_kmh=hist_record.free_speed_kmh,
+                speed_ratio=speed_ratio,
+                congestion_level=level.value if hasattr(level, "value") else str(level),
+                confidence=hist_record.confidence,
+                sample_count=hist_record.sample_count,
+                age_seconds=0,
+                source="historical",
+                timestamp=now,
+                geometry=road_geom,
+            )
+
+        # Tier 3: Baseline fallback
+        return TrafficPointResponse(
+            road_id=road_id,
+            road_name=road_name,
+            road_class=road_class,
+            snapped_distance_meters=round(snapped_dist, 2),
+            live_speed_kmh=baseline_speed,
+            free_speed_kmh=baseline_speed,
+            speed_ratio=1.0,
+            congestion_level="free",
+            confidence=0.30,
+            sample_count=0,
+            age_seconds=0,
+            source="baseline",
+            timestamp=now,
+            geometry=road_geom,
         )
 
     async def get_bbox_traffic(
