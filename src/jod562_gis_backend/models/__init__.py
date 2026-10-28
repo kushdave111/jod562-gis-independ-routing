@@ -14,6 +14,7 @@ from jod562_gis_backend.models.environment import (
 )
 from jod562_gis_backend.models.fleet import (
     AuditLog,
+    DeliveryVehicle,
     Driver,
     Geofence,
     Task,
@@ -21,6 +22,9 @@ from jod562_gis_backend.models.fleet import (
     TripBreadcrumb,
     TripWaypoint,
     Vehicle,
+    VehicleBrand,
+    VehicleModel,
+    WebhookDeliveryLog,
     WebhookSubscription,
 )
 from jod562_gis_backend.models.places import (
@@ -38,6 +42,7 @@ from jod562_gis_backend.models.transportation import (
     TurnRestrictionRulePolygon,
 )
 from jod562_gis_backend.models.usage_reconciliation_log import UsageReconciliationLog
+from jod562_gis_backend.models.user_vehicles import UserVehicle
 
 __all__ = [
     "ApiKey",
@@ -45,6 +50,7 @@ __all__ = [
     "BuildingFootprint",
     "BusStopDownbound",
     "BusStopUpbound",
+    "DeliveryVehicle",
     "DistrictBoundary",
     "Driver",
     "Geofence",
@@ -66,8 +72,12 @@ __all__ = [
     "TurnRestrictionRulePoint",
     "TurnRestrictionRulePolygon",
     "UsageReconciliationLog",
+    "UserVehicle",
     "Vehicle",
+    "VehicleBrand",
+    "VehicleModel",
     "WaterbodyLine",
     "WaterbodyPolygon",
+    "WebhookDeliveryLog",
     "WebhookSubscription",
 ]

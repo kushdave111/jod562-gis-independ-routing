@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Query, Request
+from fastapi import APIRouter, Body, Query, Request, Response
 
 from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.schemas.common import Coordinate, PaginationMeta
@@ -17,6 +17,7 @@ router = APIRouter()
 @router.get("/autocomplete")
 async def autocomplete(
     request: Request,
+    response: Response,
     service: PlacesServiceDep,
     q: Annotated[str, Query(min_length=1, description="Typeahead query string")],
     lat: Annotated[
@@ -30,6 +31,7 @@ async def autocomplete(
     """Typeahead autocomplete suggestions with proximity distance ranking."""
     loc = Coordinate(lat=lat, lng=lng) if lat is not None and lng is not None else None
     result = await service.autocomplete(query=q, location=loc, limit=limit)
+    response.headers["X-Cache"] = "HIT" if service.last_cache_hit else "MISS"
     return success_response(
         result, request_id=getattr(request.state, "request_id", None)
     ).model_dump()
@@ -38,6 +40,7 @@ async def autocomplete(
 @router.post("/search-text")
 async def search_places_text(
     request: Request,
+    response: Response,
     payload: Annotated[PlaceSearchTextRequest, Body()],
     service: PlacesServiceDep,
 ) -> dict:
@@ -52,11 +55,11 @@ async def search_places_text(
         offset=payload.offset,
     )
     pois, total = await service.search_pois(search_params)
-    pagination = PaginationMeta(
+    response.headers["X-Cache"] = "HIT" if service.last_cache_hit else "MISS"
+    pagination = PaginationMeta.create(
         total=total,
         limit=payload.limit,
         offset=payload.offset,
-        has_more=(payload.offset + len(pois) < total),
     )
     return success_response(
         pois,
@@ -68,6 +71,7 @@ async def search_places_text(
 @router.post("/search-nearby")
 async def search_places_nearby(
     request: Request,
+    response: Response,
     payload: Annotated[PlaceSearchNearbyRequest, Body()],
     service: PlacesServiceDep,
 ) -> dict:
@@ -82,11 +86,11 @@ async def search_places_nearby(
         offset=payload.offset,
     )
     pois, total = await service.search_pois(search_params)
-    pagination = PaginationMeta(
+    response.headers["X-Cache"] = "HIT" if service.last_cache_hit else "MISS"
+    pagination = PaginationMeta.create(
         total=total,
         limit=payload.limit,
         offset=payload.offset,
-        has_more=(payload.offset + len(pois) < total),
     )
     return success_response(
         pois,
@@ -98,11 +102,13 @@ async def search_places_nearby(
 @router.get("/{place_id}")
 async def get_place_details(
     request: Request,
+    response: Response,
     place_id: str,
     service: PlacesServiceDep,
 ) -> dict:
     """Retrieve details for a single place by identifier."""
     place = await service.get_place_by_id(place_id)
+    response.headers["X-Cache"] = "HIT" if service.last_cache_hit else "MISS"
     return success_response(
         place, request_id=getattr(request.state, "request_id", None)
     ).model_dump()

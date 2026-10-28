@@ -131,6 +131,7 @@ class ValhallaClient(BaseHTTPClient):
         objective: OptimizationObjective = OptimizationObjective.FASTEST,
         avoid_tolls: bool = False,
         avoid_highways: bool = False,
+        avoid_expressways: bool = False,
     ) -> dict[str, Any]:
         """Construct Valhalla costing options tailored for vehicle and Indian regulatory rules."""
         costing = self.map_vehicle_profile(profile)
@@ -180,10 +181,13 @@ class ValhallaClient(BaseHTTPClient):
                 if truck_attributes.hazmat:
                     truck_opts["hazmat"] = True
 
+            truck_opts["top_speed"] = 100
             if avoid_tolls:
                 truck_opts["use_tolls"] = 0.0
             if avoid_highways:
                 truck_opts["use_highways"] = 0.0
+            elif avoid_expressways:
+                truck_opts["use_highways"] = 0.35
             if objective == OptimizationObjective.SHORTEST:
                 truck_opts["shortest"] = True
 
@@ -191,30 +195,39 @@ class ValhallaClient(BaseHTTPClient):
 
         elif costing == "motorcycle":
             moto_opts: dict[str, Any] = {
-                # In India, 2-wheelers are prohibited on certain controlled expressways
-                "use_highways": 0.0 if avoid_highways else 0.2,
-                "use_trails": 0.3,  # Allow narrow alleys and shortcuts
-                "service_penalty": 0,  # Avoid penalizing service road underpasses and local connectors
+                # In India, 2-wheelers prioritize National & State Highways (NH 64 / NH 48); expressways are restricted via access tags (motorcycle=no)
+                "use_highways": 0.0 if avoid_highways else 1.0,
+                "use_tolls": 0.0 if avoid_tolls else 0.5,
+                "use_trails": 0.3,
+                "service_penalty": 0,
                 "service_factor": 1.0,
-                "top_speed": 50,  # Indian city 2-wheeler speed limit (prevents flyover detours)
+                "side_road_multiplier": 0.6,
+                "top_speed": 80,  # Indian MoRTH regulatory motorcycle speed cap for realistic highway pacing
             }
-            if avoid_tolls:
-                moto_opts["use_tolls"] = 0.0
             if objective == OptimizationObjective.SHORTEST:
                 moto_opts["shortest"] = True
             options["motorcycle"] = moto_opts
 
-        elif costing == "auto":
+        elif costing in ("auto", "bus"):
             auto_opts: dict[str, Any] = {
-                "top_speed": 50,  # Indian city speed limit (prevents unnecessary flyover detours)
+                "top_speed": 120,
+                "use_highways": 0.0
+                if avoid_highways
+                else (
+                    0.35
+                    if avoid_expressways
+                    else (0.5 if objective == OptimizationObjective.ECO else 1.0)
+                ),
+                "use_tolls": 0.0
+                if avoid_tolls
+                else (0.5 if objective == OptimizationObjective.ECO else 1.0),
+                "service_penalty": 15,
+                "service_factor": 1.5,
+                "side_road_multiplier": 0.6,
             }
-            if avoid_tolls:
-                auto_opts["use_tolls"] = 0.0
-            if avoid_highways:
-                auto_opts["use_highways"] = 0.0
             if objective == OptimizationObjective.SHORTEST:
                 auto_opts["shortest"] = True
-            options["auto"] = auto_opts
+            options[costing] = auto_opts
 
         elif costing == "bicycle":
             bike_opts: dict[str, Any] = {
@@ -233,6 +246,7 @@ class ValhallaClient(BaseHTTPClient):
         objective: OptimizationObjective = OptimizationObjective.FASTEST,
         avoid_tolls: bool = False,
         avoid_highways: bool = False,
+        avoid_expressways: bool = False,
         exclude_polygons: list[list[list[float]]] | None = None,
         directions_options: dict[str, Any] | None = None,
         alternates: int = 0,
@@ -245,20 +259,29 @@ class ValhallaClient(BaseHTTPClient):
             objective=objective,
             avoid_tolls=avoid_tolls,
             avoid_highways=avoid_highways,
+            avoid_expressways=avoid_expressways,
         )
 
         formatted_locations: list[dict[str, Any]] = []
         for loc in locations:
             if isinstance(loc, Coordinate):
-                formatted_locations.append(
-                    {"lon": loc.lng, "lat": loc.lat, "type": "break", "radius": 50}
-                )
+                loc_entry: dict[str, Any] = {
+                    "lon": loc.lng,
+                    "lat": loc.lat,
+                    "type": "break",
+                    "radius": 250,  # 250m radius lets Valhalla reach arterial roads & expressway on-ramps
+                    "rank_candidates": True,  # Rank edges hierarchically (prefer arterial over residential alleys)
+                    "minimum_reachability": 10,  # Avoid isolated or dead-end alley edges
+                }
+                formatted_locations.append(loc_entry)
             elif isinstance(loc, dict):
                 loc_dict = dict(loc)
                 if "lng" in loc_dict and "lon" not in loc_dict:
                     loc_dict["lon"] = loc_dict.pop("lng")
                 loc_dict.setdefault("type", "break")
-                loc_dict.setdefault("radius", 50)
+                loc_dict.setdefault("radius", 250)
+                loc_dict.setdefault("rank_candidates", True)
+                loc_dict.setdefault("minimum_reachability", 10)
                 formatted_locations.append(loc_dict)
 
         payload: dict[str, Any] = {
@@ -382,4 +405,29 @@ class ValhallaClient(BaseHTTPClient):
         return cast(dict[str, Any], res.json())
 
 
-__all__ = ["ValhallaClient", "decode_polyline6", "encode_polyline6"]
+_valhalla_client_instance: ValhallaClient | None = None
+
+
+def get_valhalla_client() -> ValhallaClient:
+    """Return a shared, persistent connection-pooled ValhallaClient singleton."""
+    global _valhalla_client_instance
+    if _valhalla_client_instance is None:
+        _valhalla_client_instance = ValhallaClient()
+    return _valhalla_client_instance
+
+
+async def close_valhalla_client() -> None:
+    """Gracefully close the shared ValhallaClient session on shutdown."""
+    global _valhalla_client_instance
+    if _valhalla_client_instance is not None:
+        await _valhalla_client_instance.close()
+        _valhalla_client_instance = None
+
+
+__all__ = [
+    "ValhallaClient",
+    "close_valhalla_client",
+    "decode_polyline6",
+    "encode_polyline6",
+    "get_valhalla_client",
+]

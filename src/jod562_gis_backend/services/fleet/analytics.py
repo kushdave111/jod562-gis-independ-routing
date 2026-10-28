@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from jod562_gis_backend.db.pagination import paginate_query
 from jod562_gis_backend.models.fleet import (
     Driver,
     Task,
@@ -13,6 +14,7 @@ from jod562_gis_backend.models.fleet import (
     TripBreadcrumb,
     Vehicle,
 )
+from jod562_gis_backend.schemas.common import PaginationMeta
 from jod562_gis_backend.schemas.fleet import (
     DriverPerformanceItem,
     DriverPerformanceResponse,
@@ -320,13 +322,14 @@ async def get_driver_performance(
     driver_id: uuid.UUID | None = None,
     limit: int = 50,
     offset: int = 0,
-) -> DriverPerformanceResponse:
-    """Retrieve operational performance analytics for drivers."""
-    stmt = select(Driver).order_by(Driver.name).limit(limit).offset(offset)
+) -> tuple[DriverPerformanceResponse, PaginationMeta]:
+    """Retrieve operational performance analytics for drivers with pagination."""
+    stmt = select(Driver).order_by(Driver.name)
     if driver_id:
         stmt = stmt.where(Driver.id == driver_id)
-    d_res = await session.execute(stmt)
-    drivers = list(d_res.scalars().all())
+    drivers, pagination = await paginate_query(
+        session, stmt, limit=limit, offset=offset
+    )
 
     items: list[DriverPerformanceItem] = []
     for d in drivers:
@@ -357,7 +360,7 @@ async def get_driver_performance(
             )
         )
 
-    return DriverPerformanceResponse(count=len(items), drivers=items)
+    return DriverPerformanceResponse(count=len(items), drivers=items), pagination
 
 
 async def get_fleet_metrics(session: AsyncSession) -> FleetMetricsResponse:

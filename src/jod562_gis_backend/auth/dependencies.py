@@ -1,10 +1,12 @@
+import logging
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
 from fastapi import Depends, Header, Query, Request, Response
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
+from jod562_gis_backend.api.deps import DbReadSessionDep, DbSessionDep, RedisDep
 from jod562_gis_backend.auth.api_key import ApiKeyContext, verify_api_key
 from jod562_gis_backend.auth.jwt import verify_gis_token, verify_user_token
 from jod562_gis_backend.auth.principal import AuthPrincipal, UserContext
@@ -13,6 +15,7 @@ from jod562_gis_backend.auth.rate_limiter import (
     check_org_quota,
     check_user_rate_limit,
 )
+from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exceptions import (
     InsufficientPermissionsError,
     InvalidAPIKeyError,
@@ -20,6 +23,22 @@ from jod562_gis_backend.core.exceptions import (
 )
 from jod562_gis_backend.core.logging import org_id_ctx
 from jod562_gis_backend.db.tenant import ensure_org_schema, set_tenant_search_path
+
+logger = logging.getLogger(__name__)
+
+
+def verify_internal_secret(
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+    x_internal_key: Annotated[str | None, Header(alias="X-Internal-Key")] = None,
+    internal_key: Annotated[str | None, Query(alias="internal_key")] = None,
+    internal_secret: Annotated[str | None, Query(alias="internal_secret")] = None,
+) -> None:
+    """Validate internal service secret for service-to-service internal calls."""
+    secret = x_internal_secret or x_internal_key or internal_key or internal_secret
+    if not secret or secret != settings.INTERNAL_SERVICE_SECRET:
+        raise InsufficientPermissionsError(
+            "Invalid or missing 'X-Internal-Secret' header"
+        )
 
 
 def _set_rate_limit_headers(response: Response, rate_info: RateLimitInfo) -> None:
@@ -211,11 +230,37 @@ async def get_org_db_session(
     assert principal.org_id is not None
     schema_name = await ensure_org_schema(session, principal.org_id)
     await set_tenant_search_path(session, schema_name)
-    yield session
+    try:
+        yield session
+    finally:
+        try:
+            await session.execute(text("RESET search_path;"))
+        except Exception as exc:
+            logger.debug("search_path reset on session checkin encountered: %s", exc)
+
+
+async def get_org_read_db_session(
+    principal: Annotated[AuthPrincipal, Depends(get_org_principal)],
+    session: DbReadSessionDep,
+) -> AsyncGenerator[AsyncSession]:
+    """Ensure organization schema exists and set search_path on the read-replica session."""
+    assert principal.org_id is not None
+    schema_name = await ensure_org_schema(session, principal.org_id)
+    await set_tenant_search_path(session, schema_name)
+    try:
+        yield session
+    finally:
+        try:
+            await session.execute(text("RESET search_path;"))
+        except Exception as exc:
+            logger.debug(
+                "search_path reset on read session checkin encountered: %s", exc
+            )
 
 
 OrgPrincipalDep = Annotated[AuthPrincipal, Depends(get_org_principal)]
 OrgDbSessionDep = Annotated[AsyncSession, Depends(get_org_db_session)]
+OrgDbReadSessionDep = Annotated[AsyncSession, Depends(get_org_read_db_session)]
 
 __all__ = [
     "CurrentApiKey",
@@ -223,6 +268,7 @@ __all__ = [
     "CurrentUser",
     "DualAuthPrincipal",
     "OptionalPrincipal",
+    "OrgDbReadSessionDep",
     "OrgDbSessionDep",
     "OrgPrincipalDep",
     "get_current_api_key",
@@ -232,4 +278,6 @@ __all__ = [
     "get_optional_principal",
     "get_org_db_session",
     "get_org_principal",
+    "get_org_read_db_session",
+    "verify_internal_secret",
 ]

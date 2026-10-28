@@ -9,6 +9,8 @@ from starlette.staticfiles import StaticFiles
 
 from jod562_gis_backend.api.system import system_router
 from jod562_gis_backend.api.v1.router import api_v1_router
+from jod562_gis_backend.clients.osrm import close_osrm_client
+from jod562_gis_backend.clients.valhalla import close_valhalla_client
 from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exception_handlers import register_exception_handlers
 from jod562_gis_backend.core.logging import LoggingManager
@@ -19,13 +21,18 @@ from jod562_gis_backend.core.middleware import (
 )
 from jod562_gis_backend.core.scheduler import start_scheduler, stop_scheduler
 from jod562_gis_backend.db.redis import close_redis, get_redis_client
-from jod562_gis_backend.db.session import AsyncSessionLocal, engine
+from jod562_gis_backend.db.session import AsyncSessionLocal, engine, read_engine
 from jod562_gis_backend.db.tenant import sync_all_org_schemas
+from jod562_gis_backend.services.fleet.telemetry_stream import (
+    start_telemetry_stream_worker,
+    stop_telemetry_stream_worker,
+)
 from jod562_gis_backend.services.key_replicator import (
     start_key_replication_worker,
     stop_key_replication_worker,
 )
 from jod562_gis_backend.services.map_tiles import close_martin_http_client
+from jod562_gis_backend.services.ws_broker import close_ws_broker
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +64,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     redis = get_redis_client()
     start_scheduler(redis, AsyncSessionLocal)
     start_key_replication_worker(redis, AsyncSessionLocal)
+    if settings.TELEMETRY_STREAM_ENABLED:
+        start_telemetry_stream_worker(redis, AsyncSessionLocal)
     try:
         synced = await sync_all_org_schemas(engine)
         if synced:
@@ -68,11 +77,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     except Exception as exc:
         logger.warning("Startup tenant schema auto-sync encountered an issue: %s", exc)
     yield
+    if settings.TELEMETRY_STREAM_ENABLED:
+        await stop_telemetry_stream_worker()
     await stop_key_replication_worker()
     stop_scheduler()
     await close_martin_http_client()
+    await close_osrm_client()
+    await close_valhalla_client()
+    await close_ws_broker()
     await close_redis()
     await engine.dispose()
+    if read_engine is not engine:
+        await read_engine.dispose()
 
 
 def create_app() -> FastAPI:

@@ -15,6 +15,7 @@ from jod562_gis_backend.schemas.map_tiles import (
 )
 from jod562_gis_backend.services.fonts import FontGlyphServiceDep
 from jod562_gis_backend.services.map_tiles import MapTileServiceDep
+from jod562_gis_backend.services.satellite_tiles import SatelliteTileServiceDep
 
 router = APIRouter()
 
@@ -96,7 +97,11 @@ async def get_sprite_2x_png() -> FileResponse:
 @router.get("/preview", response_class=FileResponse)
 async def get_map_preview() -> FileResponse:
     """Return interactive MapLibre map inspector UI to verify vector tiles."""
-    return FileResponse(PREVIEW_HTML_PATH, media_type="text/html")
+    return FileResponse(
+        PREVIEW_HTML_PATH,
+        media_type="text/html",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
 
 
 @router.get("/fonts/{fontstack}/{range_pbf}", response_class=Response)
@@ -152,7 +157,7 @@ async def get_style_metadata(
     style: Annotated[
         str | None,
         Query(
-            description="Mapbox GL style identifier: light, dark, satellite-hybrid, topo"
+            description="Mapbox GL style identifier: light, dark, satellite-hybrid, satellite, topo"
         ),
     ] = None,
     buildings_3d: Annotated[
@@ -171,7 +176,7 @@ async def get_style_metadata(
     ] = None,
 ) -> dict[str, Any]:
     """Return Mapbox GL Style Specification (v8) for QGIS and MapLibre clients.
-    Supports Light, Dark, Satellite Hybrid, and Topographic Contours styles.
+    Supports Light, Dark, Satellite Hybrid, Pure Satellite, and Topographic Contours styles.
     """
     base_url = str(request.base_url).rstrip("/") + "/v1/tiles"
     resolved_api_key = api_key or x_api_key
@@ -318,4 +323,57 @@ async def get_vector_mvt_tile(
     if not tile_bytes:
         return Response(content=b"", status_code=204, headers=headers)
 
+    return Response(content=tile_bytes, status_code=200, headers=headers)
+
+
+@router.get("/satellite/{z}/{x}/{y}", response_class=Response)
+@router.get("/satellite/{z}/{x}/{y}.jpg", response_class=Response)
+@router.get("/satellite/{z}/{x}/{y}.jpeg", response_class=Response)
+@router.get("/satellite/{z}/{x}/{y}.webp", response_class=Response)
+async def get_satellite_raster_tile(
+    request: Request,
+    z: int,
+    x: int,
+    y: str,
+    service: SatelliteTileServiceDep,
+    principal: OptionalPrincipal,
+) -> Response:
+    """Return self-hosted Copernicus Sentinel-2 raster satellite tile.
+
+    Dual-format: native JPEG or auto WebP based on route extension or Accept header.
+    Unauthenticated requests receive dynamically watermarked evaluation tiles.
+    Returns 204 No Content if tile is outside local coverage (strict air-gapped).
+    """
+    clean_y_str = y.split(".")[0]
+    try:
+        parsed_y = int(clean_y_str)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid tile coordinate y")
+
+    ext = y.split(".")[-1].lower() if "." in y else ""
+    path = request.url.path.lower()
+    accept = request.headers.get("accept", "").lower()
+
+    if ext == "webp" or path.endswith(".webp") or "image/webp" in accept:
+        requested_format = "webp"
+    else:
+        requested_format = "jpeg"
+
+    is_watermarked = principal is None
+    tile_bytes, media_type = await service.get_tile(
+        z=z, x=x, y=parsed_y, format_type=requested_format, watermarked=is_watermarked
+    )
+
+    if not tile_bytes:
+        return Response(content=b"", status_code=204)
+
+    cache_control = (
+        "no-cache, must-revalidate" if is_watermarked else "public, max-age=604800"
+    )
+    headers = {
+        "Content-Type": media_type,
+        "Cache-Control": cache_control,
+        "X-Tile-Engine": "mbtiles",
+        "X-Tile-Watermarked": "true" if is_watermarked else "false",
+    }
     return Response(content=tile_bytes, status_code=200, headers=headers)
