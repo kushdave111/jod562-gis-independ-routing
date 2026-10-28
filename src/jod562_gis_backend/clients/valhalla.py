@@ -131,6 +131,7 @@ class ValhallaClient(BaseHTTPClient):
         objective: OptimizationObjective = OptimizationObjective.FASTEST,
         avoid_tolls: bool = False,
         avoid_highways: bool = False,
+        avoid_expressways: bool = False,
     ) -> dict[str, Any]:
         """Construct Valhalla costing options tailored for vehicle and Indian regulatory rules."""
         costing = self.map_vehicle_profile(profile)
@@ -185,6 +186,8 @@ class ValhallaClient(BaseHTTPClient):
                 truck_opts["use_tolls"] = 0.0
             if avoid_highways:
                 truck_opts["use_highways"] = 0.0
+            elif avoid_expressways:
+                truck_opts["use_highways"] = 0.35
             if objective == OptimizationObjective.SHORTEST:
                 truck_opts["shortest"] = True
 
@@ -210,7 +213,11 @@ class ValhallaClient(BaseHTTPClient):
                 "top_speed": 120,
                 "use_highways": 0.0
                 if avoid_highways
-                else (0.5 if objective == OptimizationObjective.ECO else 1.0),
+                else (
+                    0.35
+                    if avoid_expressways
+                    else (0.5 if objective == OptimizationObjective.ECO else 1.0)
+                ),
                 "use_tolls": 0.0
                 if avoid_tolls
                 else (0.5 if objective == OptimizationObjective.ECO else 1.0),
@@ -239,6 +246,7 @@ class ValhallaClient(BaseHTTPClient):
         objective: OptimizationObjective = OptimizationObjective.FASTEST,
         avoid_tolls: bool = False,
         avoid_highways: bool = False,
+        avoid_expressways: bool = False,
         exclude_polygons: list[list[list[float]]] | None = None,
         directions_options: dict[str, Any] | None = None,
         alternates: int = 0,
@@ -251,6 +259,7 @@ class ValhallaClient(BaseHTTPClient):
             objective=objective,
             avoid_tolls=avoid_tolls,
             avoid_highways=avoid_highways,
+            avoid_expressways=avoid_expressways,
         )
 
         formatted_locations: list[dict[str, Any]] = []

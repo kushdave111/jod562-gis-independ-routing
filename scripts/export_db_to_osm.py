@@ -771,15 +771,26 @@ async def export_postgis_to_osm(
                             f'    <tag k="oneway" v="{oneway_tag_val}" />\n'
                         )
                         # In Indian city networks, two-wheelers/motorcycles are permitted bidirectional
-                        # passage on urban tertiary, secondary links, residential, unclassified, and service roads.
-                        if highway_tag in (
-                            "tertiary",
-                            "tertiary_link",
-                            "residential",
-                            "unclassified",
-                            "service",
-                            "living_street",
-                            "secondary_link",
+                        # passage on single-lane urban tertiary, residential, unclassified, and service roads.
+                        # Multi-lane divided carriageways (lane_count >= 2) must remain strictly one-way.
+                        lanes_int = 1
+                        if lane_count is not None:
+                            try:
+                                lanes_int = int(lane_count)
+                            except ValueError, TypeError:
+                                lanes_int = 1
+                        if (
+                            highway_tag
+                            in (
+                                "tertiary",
+                                "tertiary_link",
+                                "residential",
+                                "unclassified",
+                                "service",
+                                "living_street",
+                                "secondary_link",
+                            )
+                            and lanes_int < 2
                         ):
                             ways_file.write(
                                 '    <tag k="oneway:motorcycle" v="no" />\n'
