@@ -13,6 +13,7 @@ from jod562_gis_backend.core.logging import (
     org_id_ctx,
 )
 from jod562_gis_backend.main import create_app
+from scripts.migrate_log_structure import migrate_logs
 
 
 def test_date_folder_log_handler_creates_categorized_and_org_logs(tmp_path: Path):
@@ -109,19 +110,20 @@ def test_date_folder_log_handler_creates_categorized_and_org_logs(tmp_path: Path
 
     handler.close()
 
-    # Assertions
-    system_dir = log_dir / "system" / date_str
+    # Assertions for date-first layout: logs/YYYY-MM-DD/{system, orgs}
+    date_dir = log_dir / date_str
+    assert date_dir.is_dir()
+
+    system_dir = date_dir / "system"
     assert system_dir.is_dir()
 
     app_log = system_dir / "app.log"
     assert app_log.is_file()
-    app_lines = [
-        json.loads(line)
-        for line in app_log.read_text(encoding="utf-8").strip().splitlines()
-    ]
-    assert len(app_lines) >= 6
-    assert any("Application initialized" in entry["message"] for entry in app_lines)
+    app_text = app_log.read_text(encoding="utf-8")
+    assert "Application initialized successfully" in app_text
+    assert "[INFO ]" in app_text or "INFO" in app_text
 
+    # error.log is structured JSON (hybrid mode)
     error_log = system_dir / "error.log"
     assert error_log.is_file()
     error_lines = [
@@ -134,40 +136,51 @@ def test_date_folder_log_handler_creates_categorized_and_org_logs(tmp_path: Path
 
     sched_log = system_dir / "scheduler.log"
     assert sched_log.is_file()
-    sched_lines = [
-        json.loads(line)
-        for line in sched_log.read_text(encoding="utf-8").strip().splitlines()
-    ]
-    assert any("Executing usage batch" in entry["message"] for entry in sched_lines)
+    sched_text = sched_log.read_text(encoding="utf-8")
+    assert "Executing usage batch flush job" in sched_text
 
     webhook_log = system_dir / "webhook.log"
     assert webhook_log.is_file()
-    webhook_lines = [
-        json.loads(line)
-        for line in webhook_log.read_text(encoding="utf-8").strip().splitlines()
-    ]
-    assert any(
-        "Dispatched driver arrival" in entry["message"] for entry in webhook_lines
-    )
+    webhook_text = webhook_log.read_text(encoding="utf-8")
+    assert "Dispatched driver arrival webhook" in webhook_text
 
     access_log = system_dir / "access.log"
     assert access_log.is_file()
-    access_lines = [
-        json.loads(line)
-        for line in access_log.read_text(encoding="utf-8").strip().splitlines()
-    ]
-    assert any("GET /v1/fleet/tasks" in entry["message"] for entry in access_lines)
+    access_text = access_log.read_text(encoding="utf-8")
+    assert "GET /v1/fleet/tasks 200" in access_text
 
-    org_file = log_dir / "orgs" / "org_alpha_logistics" / f"{date_str}.log"
+    # Org-specific log: logs/YYYY-MM-DD/orgs/org_alpha_logistics.log
+    org_file = date_dir / "orgs" / "org_alpha_logistics.log"
     assert org_file.is_file()
-    org_lines = [
-        json.loads(line)
-        for line in org_file.read_text(encoding="utf-8").strip().splitlines()
-    ]
-    assert any(
-        "Tenant-specific task assigned" in entry["message"] for entry in org_lines
+    org_text = org_file.read_text(encoding="utf-8")
+    assert "Tenant-specific task assigned" in org_text
+    assert "[org:org_alpha_logistics]" in org_text
+
+
+def test_date_folder_log_handler_json_mode(tmp_path: Path):
+    """Ensure file_format='json' forces pure JSON across all log files."""
+    log_dir = tmp_path / "test_json_logs"
+    handler = DateFolderLogHandler(
+        base_dir=log_dir, max_bytes=1024 * 1024, file_format="json"
     )
-    assert org_lines[0]["org_id"] == "org_alpha_logistics"
+
+    date_str = datetime.now(UTC).strftime("%Y-%m-%d")
+    record = logging.LogRecord(
+        name="test_json_logger",
+        level=logging.INFO,
+        pathname="test.py",
+        lineno=1,
+        msg="Pure JSON entry",
+        args=(),
+        exc_info=None,
+    )
+    handler.emit(record)
+    handler.close()
+
+    app_log = log_dir / date_str / "system" / "app.log"
+    assert app_log.is_file()
+    data = json.loads(app_log.read_text(encoding="utf-8").strip())
+    assert data["message"] == "Pure JSON entry"
 
 
 def test_cleanup_old_logs(tmp_path: Path):
@@ -177,16 +190,23 @@ def test_cleanup_old_logs(tmp_path: Path):
     old_date = (now - timedelta(days=45)).strftime("%Y-%m-%d")
     recent_date = (now - timedelta(days=5)).strftime("%Y-%m-%d")
 
-    # Create old and recent system dirs
-    old_system_dir = log_dir / "system" / old_date
-    old_system_dir.mkdir(parents=True)
-    (old_system_dir / "app.log").write_text("old system data", encoding="utf-8")
+    # 1. Date-first folders: logs/YYYY-MM-DD/
+    old_date_dir = log_dir / old_date / "system"
+    old_date_dir.mkdir(parents=True)
+    (old_date_dir / "app.log").write_text(
+        "old date-first system data", encoding="utf-8"
+    )
 
-    recent_system_dir = log_dir / "system" / recent_date
-    recent_system_dir.mkdir(parents=True)
-    (recent_system_dir / "app.log").write_text("recent system data", encoding="utf-8")
+    recent_date_dir = log_dir / recent_date / "system"
+    recent_date_dir.mkdir(parents=True)
+    (recent_date_dir / "app.log").write_text("recent date-first data", encoding="utf-8")
 
-    # Create old and recent org logs
+    # 2. Legacy system dirs: logs/system/YYYY-MM-DD
+    old_legacy_system = log_dir / "system" / old_date
+    old_legacy_system.mkdir(parents=True)
+    (old_legacy_system / "app.log").write_text("old legacy system", encoding="utf-8")
+
+    # 3. Legacy org dirs: logs/orgs/{org_id}/YYYY-MM-DD.log
     org_dir = log_dir / "orgs" / "org_express"
     org_dir.mkdir(parents=True)
     (org_dir / f"{old_date}.log").write_text("old org log", encoding="utf-8")
@@ -194,14 +214,17 @@ def test_cleanup_old_logs(tmp_path: Path):
 
     # Run cleanup with 30-day retention
     purged = cleanup_old_logs(log_dir, retention_days=30)
-    assert purged >= 2
+    assert purged >= 3
 
-    # Old system dir deleted, recent preserved
-    assert not old_system_dir.exists()
-    assert recent_system_dir.exists()
-    assert (recent_system_dir / "app.log").is_file()
+    # Old date-first dir deleted, recent preserved
+    assert not (log_dir / old_date).exists()
+    assert (log_dir / recent_date).exists()
+    assert (recent_date_dir / "app.log").is_file()
 
-    # Old org file deleted, recent preserved
+    # Legacy old system dir deleted
+    assert not old_legacy_system.exists()
+
+    # Legacy old org file deleted, recent preserved
     assert not (org_dir / f"{old_date}.log").exists()
     assert (org_dir / f"{recent_date}.log").is_file()
 
@@ -226,23 +249,57 @@ async def test_request_context_middleware_emits_access_log(tmp_path: Path):
             assert resp.status_code == 200
 
         date_str = datetime.now(UTC).strftime("%Y-%m-%d")
-        access_file = log_dir / "system" / date_str / "access.log"
+        access_file = log_dir / date_str / "system" / "access.log"
         assert access_file.is_file()
 
-        lines = [
-            json.loads(line)
-            for line in access_file.read_text(encoding="utf-8").strip().splitlines()
-        ]
-        assert any("/health" in line_data["path"] for line_data in lines)
-        matching = [
-            line_data for line_data in lines if line_data.get("path") == "/health"
-        ]
-        assert len(matching) > 0
-        assert matching[0]["status_code"] == 200
-        assert matching[0]["org_id"] == "org_health_check"
+        access_text = access_file.read_text(encoding="utf-8")
+        assert "/health" in access_text
+        assert "200" in access_text
+        assert "[org:org_health_check]" in access_text
 
-        # Also check org-wise log for org_health_check
-        org_file = log_dir / "orgs" / "org_health_check" / f"{date_str}.log"
+        # Also check org-wise log for org_health_check: logs/YYYY-MM-DD/orgs/org_health_check.log
+        org_file = log_dir / date_str / "orgs" / "org_health_check.log"
         assert org_file.is_file()
+        org_text = org_file.read_text(encoding="utf-8")
+        assert "/health" in org_text
     finally:
         LoggingManager.configure(level=logging.INFO, log_format="text")
+
+
+def test_migrate_logs_script(tmp_path: Path):
+    """Test full migration from legacy layout to date-first layout."""
+    test_logs = tmp_path / "legacy_logs"
+    test_logs.mkdir()
+
+    # 1. Legacy system log
+    leg_sys = test_logs / "system" / "2026-10-15"
+    leg_sys.mkdir(parents=True)
+    (leg_sys / "app.log").write_text("system log content", encoding="utf-8")
+
+    # 2. Legacy org log
+    leg_org = test_logs / "orgs" / "org_delta"
+    leg_org.mkdir(parents=True)
+    (leg_org / "2026-10-15.log").write_text("org delta log content", encoding="utf-8")
+
+    # 3. Legacy root audit file
+    audit_file = test_logs / "spatial_sync_audit.jsonl"
+    audit_record = json.dumps(
+        {"timestamp": "2026-10-15T12:00:00Z", "status": "SUCCESS"}
+    )
+    audit_file.write_text(audit_record + "\n", encoding="utf-8")
+
+    # Run migration
+    summary = migrate_logs(log_dir_path=test_logs, dry_run=False, backup=False)
+    assert summary["system"] == 1
+    assert summary["orgs"] == 1
+    assert summary["audit"] == 1
+
+    # Verify target structure
+    assert (test_logs / "2026-10-15" / "system" / "app.log").is_file()
+    assert (test_logs / "2026-10-15" / "orgs" / "org_delta.log").is_file()
+    assert (test_logs / "2026-10-15" / "audit" / "spatial_sync.jsonl").is_file()
+
+    # Verify legacy root and folders are cleaned up
+    assert not audit_file.exists()
+    assert not (test_logs / "system").exists()
+    assert not (test_logs / "orgs").exists()

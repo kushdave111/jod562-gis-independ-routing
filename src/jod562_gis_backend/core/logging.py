@@ -72,6 +72,44 @@ def _sanitize_log_value(key: str, value: Any) -> Any:
     return value
 
 
+_ANSI_RESET = "\033[0m"
+_ANSI_BOLD = "\033[1m"
+_ANSI_DIM = "\033[2m"
+_ANSI_RED = "\033[31m"
+_ANSI_GREEN = "\033[32m"
+_ANSI_YELLOW = "\033[33m"
+_ANSI_BLUE = "\033[34m"
+_ANSI_MAGENTA = "\033[35m"
+_ANSI_CYAN = "\033[36m"
+_ANSI_WHITE = "\033[37m"
+_ANSI_BRIGHT_RED = "\033[91m"
+_ANSI_BRIGHT_BLACK = "\033[90m"
+
+_LEVEL_COLORS = {
+    "DEBUG": _ANSI_CYAN,
+    "INFO": _ANSI_GREEN,
+    "WARNING": _ANSI_YELLOW,
+    "ERROR": _ANSI_RED,
+    "CRITICAL": f"{_ANSI_BOLD}{_ANSI_BRIGHT_RED}",
+}
+
+
+def _colorize_status_code(status_code: int | str) -> str:
+    try:
+        sc = int(status_code)
+        if 200 <= sc < 300:
+            return f"{_ANSI_GREEN}{sc}{_ANSI_RESET}"
+        elif 300 <= sc < 400:
+            return f"{_ANSI_CYAN}{sc}{_ANSI_RESET}"
+        elif 400 <= sc < 500:
+            return f"{_ANSI_YELLOW}{sc}{_ANSI_RESET}"
+        elif sc >= 500:
+            return f"{_ANSI_RED}{sc}{_ANSI_RESET}"
+    except ValueError, TypeError:
+        pass
+    return str(status_code)
+
+
 class JsonFormatter(logging.Formatter):
     """Structured JSON log formatter for enterprise observability."""
 
@@ -110,11 +148,11 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(log_entry, default=str)
 
 
-class ConsoleFormatter(logging.Formatter):
-    """Clean, compact console formatter with extra attributes for local development."""
+class ReadableTextFormatter(logging.Formatter):
+    """Django-style readable text formatter for log files (plain text, no ANSI escape codes)."""
 
     def format(self, record: logging.LogRecord) -> str:
-        time_str = datetime.now(UTC).strftime("%H:%M:%S")
+        time_str = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
         level_padded = f"{record.levelname:<5}"
         short_name = record.name.split(".")[-1]
 
@@ -127,29 +165,96 @@ class ConsoleFormatter(logging.Formatter):
         extra_str = f" | {' '.join(extra_parts)}" if extra_parts else ""
 
         req_id = correlation_id_ctx.get() or getattr(record, "request_id", None)
-        req_str = f" [{req_id[:8]}]" if req_id else ""
+        req_str = f" [req:{req_id[:8]}]" if req_id else ""
 
         org_id = org_id_ctx.get() or getattr(record, "org_id", None)
         org_str = f" [org:{org_id}]" if org_id else ""
 
-        message = f"[{time_str}] {level_padded} [{short_name}]{req_str}{org_str} {record.getMessage()}{extra_str}"
+        message = f"[{time_str}] [{level_padded}] [{short_name}]{req_str}{org_str} {record.getMessage()}{extra_str}"
 
         if record.exc_info:
             message += f"\n{self.formatException(record.exc_info)}"
         elif record.exc_text:
             message += f"\n{record.exc_text}"
 
+        if record.stack_info:
+            message += f"\n{self.formatStack(record.stack_info)}"
+
+        return message
+
+
+class ConsoleFormatter(logging.Formatter):
+    """Django-style colorized, readable console formatter for terminal observability."""
+
+    def __init__(self, use_colors: bool = True) -> None:
+        super().__init__()
+        self.use_colors = use_colors
+
+    def format(self, record: logging.LogRecord) -> str:
+        time_str = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+        level_padded = f"{record.levelname:<5}"
+        short_name = record.name.split(".")[-1]
+
+        extras = {
+            k: _sanitize_log_value(k, v)
+            for k, v in record.__dict__.items()
+            if k not in _STANDARD_LOG_RECORD_ATTRS and k not in ("request_id", "org_id")
+        }
+        extra_parts = [f"{k}={v}" for k, v in extras.items()]
+        extra_str = f" | {' '.join(extra_parts)}" if extra_parts else ""
+
+        req_id = correlation_id_ctx.get() or getattr(record, "request_id", None)
+        req_str = f" [req:{req_id[:8]}]" if req_id else ""
+
+        org_id = org_id_ctx.get() or getattr(record, "org_id", None)
+        org_str = f" [org:{org_id}]" if org_id else ""
+
+        msg_body = record.getMessage()
+
+        if self.use_colors:
+            lvl_color = _LEVEL_COLORS.get(record.levelname, "")
+            color_level = f"{lvl_color}{level_padded}{_ANSI_RESET}"
+            color_time = f"{_ANSI_BRIGHT_BLACK}[{time_str}]{_ANSI_RESET}"
+            color_name = f"{_ANSI_BLUE}[{short_name}]{_ANSI_RESET}"
+            color_req = (
+                f" {_ANSI_CYAN}[req:{req_id[:8]}]{_ANSI_RESET}" if req_id else ""
+            )
+            color_org = f" {_ANSI_MAGENTA}[org:{org_id}]{_ANSI_RESET}" if org_id else ""
+
+            # Highlight status codes if access log
+            if getattr(record, "is_access_log", False) or "status_code" in extras:
+                status_code = extras.get("status_code")
+                if status_code:
+                    status_str = str(status_code)
+                    if status_str in msg_body:
+                        colored_status = _colorize_status_code(status_code)
+                        msg_body = msg_body.replace(
+                            f" {status_str} ", f" {colored_status} ", 1
+                        )
+
+            message = f"{color_time} [{color_level}] {color_name}{color_req}{color_org} {msg_body}{_ANSI_BRIGHT_BLACK}{extra_str}{_ANSI_RESET}"
+        else:
+            message = f"[{time_str}] [{level_padded}] [{short_name}]{req_str}{org_str} {msg_body}{extra_str}"
+
+        if record.exc_info:
+            message += f"\n{self.formatException(record.exc_info)}"
+        elif record.exc_text:
+            message += f"\n{record.exc_text}"
+
+        if record.stack_info:
+            message += f"\n{self.formatStack(record.stack_info)}"
+
         return message
 
 
 class DateFolderLogHandler(logging.Handler):
-    """Dispatches log records to date-wise folders and categorized files in JSON format:
-    logs/system/YYYY-MM-DD/app.log
-    logs/system/YYYY-MM-DD/error.log (warnings, errors, criticals)
-    logs/system/YYYY-MM-DD/scheduler.log (cron, background tasks, worker)
-    logs/system/YYYY-MM-DD/webhook.log (webhook dispatches, billing sync)
-    logs/system/YYYY-MM-DD/access.log (HTTP requests, access metrics)
-    logs/orgs/{org_id}/YYYY-MM-DD.log (tenant-scoped activity logs)
+    """Dispatches log records to date-wise folders and categorized files:
+    logs/YYYY-MM-DD/system/app.log (Readable text)
+    logs/YYYY-MM-DD/system/error.log (Structured JSON for alerts & debugging)
+    logs/YYYY-MM-DD/system/scheduler.log (Readable text)
+    logs/YYYY-MM-DD/system/webhook.log (Readable text)
+    logs/YYYY-MM-DD/system/access.log (Readable text)
+    logs/YYYY-MM-DD/orgs/{org_id}.log (Readable text per-tenant)
     """
 
     def __init__(
@@ -157,12 +262,15 @@ class DateFolderLogHandler(logging.Handler):
         base_dir: str | Path = "logs",
         max_bytes: int = 50 * 1024 * 1024,
         backup_count: int = 5,
+        file_format: str = "hybrid",
     ) -> None:
         super().__init__()
         self.base_dir = Path(base_dir).resolve()
         self.max_bytes = max_bytes
         self.backup_count = backup_count
-        self.formatter = JsonFormatter()
+        self.file_format = file_format.lower()
+        self.json_formatter = JsonFormatter()
+        self.text_formatter = ReadableTextFormatter()
         self._handlers: dict[str, RotatingFileHandler] = {}
         self._lock = threading.Lock()
         self._current_date: str = ""
@@ -197,12 +305,22 @@ class DateFolderLogHandler(logging.Handler):
                     backupCount=self.backup_count,
                     encoding="utf-8",
                 )
-                handler.setFormatter(self.formatter)
+                if self.file_format == "json":
+                    handler.setFormatter(self.json_formatter)
+                elif self.file_format == "text":
+                    handler.setFormatter(self.text_formatter)
+                else:  # "hybrid" default
+                    if file_path.name == "error.log" or file_path.suffix == ".jsonl":
+                        handler.setFormatter(self.json_formatter)
+                    else:
+                        handler.setFormatter(self.text_formatter)
+
                 self._handlers[key] = handler
             return handler
 
     def _get_target_paths(self, record: logging.LogRecord, date_str: str) -> list[Path]:
-        system_dir = self.base_dir / "system" / date_str
+        date_dir = self.base_dir / date_str
+        system_dir = date_dir / "system"
         targets: list[Path] = [system_dir / "app.log"]
 
         # 1. Error log for warnings, errors, and critical exceptions
@@ -239,7 +357,7 @@ class DateFolderLogHandler(logging.Handler):
         if org_id:
             safe_org_id = re.sub(r"[^a-zA-Z0-9_\-]", "", str(org_id))
             if safe_org_id:
-                targets.append(self.base_dir / "orgs" / safe_org_id / f"{date_str}.log")
+                targets.append(date_dir / "orgs" / f"{safe_org_id}.log")
 
         return targets
 
@@ -265,7 +383,8 @@ class DateFolderLogHandler(logging.Handler):
 
 
 def cleanup_old_logs(log_dir: str | Path = "logs", retention_days: int = 30) -> int:
-    """Purge date folders in logs/system/ and date log files in logs/orgs/ older than retention_days.
+    """Purge date folders in logs/YYYY-MM-DD/ older than retention_days.
+    Also cleans up any lingering legacy directories (logs/system/YYYY-MM-DD and logs/orgs/).
     Returns the total number of deleted files and directories.
     """
     base_path = Path(log_dir)
@@ -275,7 +394,18 @@ def cleanup_old_logs(log_dir: str | Path = "logs", retention_days: int = 30) -> 
     cutoff_date = (datetime.now(UTC) - timedelta(days=retention_days)).date()
     deleted_count = 0
 
-    # 1. Clean system date folders: logs/system/YYYY-MM-DD
+    # 1. Clean date folders: logs/YYYY-MM-DD/
+    for item in base_path.iterdir():
+        if item.is_dir() and re.match(r"^\d{4}-\d{2}-\d{2}$", item.name):
+            try:
+                folder_date = datetime.strptime(item.name, "%Y-%m-%d").date()
+                if folder_date < cutoff_date:
+                    shutil.rmtree(item, ignore_errors=True)
+                    deleted_count += 1
+            except ValueError:
+                pass
+
+    # 2. Backward compatibility: clean legacy system date folders: logs/system/YYYY-MM-DD
     system_dir = base_path / "system"
     if system_dir.is_dir():
         for item in system_dir.iterdir():
@@ -287,8 +417,13 @@ def cleanup_old_logs(log_dir: str | Path = "logs", retention_days: int = 30) -> 
                         deleted_count += 1
                 except ValueError:
                     pass
+        try:
+            if not any(system_dir.iterdir()):
+                system_dir.rmdir()
+        except OSError:
+            pass
 
-    # 2. Clean org date files: logs/orgs/{org_id}/YYYY-MM-DD*.log
+    # 3. Backward compatibility: clean legacy org date files: logs/orgs/{org_id}/YYYY-MM-DD*.log
     orgs_dir = base_path / "orgs"
     if orgs_dir.is_dir():
         for org_folder in orgs_dir.iterdir():
@@ -310,6 +445,11 @@ def cleanup_old_logs(log_dir: str | Path = "logs", retention_days: int = 30) -> 
                         org_folder.rmdir()
                 except OSError:
                     pass
+        try:
+            if not any(orgs_dir.iterdir()):
+                orgs_dir.rmdir()
+        except OSError:
+            pass
 
     return deleted_count
 
@@ -323,12 +463,13 @@ class LoggingManager:
     def configure(
         cls,
         level: int | str = logging.INFO,
-        log_format: str = "json",
+        log_format: str = "text",
         file_logging_enabled: bool = False,
         log_dir: str | Path = "logs",
         retention_days: int = 30,
         max_bytes: int = 50 * 1024 * 1024,
         backup_count: int = 5,
+        file_format: str = "hybrid",
     ) -> None:
         """Configure structured application logging with console and date-wise file handlers."""
         root_logger = logging.getLogger()
@@ -359,6 +500,7 @@ class LoggingManager:
                 base_dir=log_dir,
                 max_bytes=max_bytes,
                 backup_count=backup_count,
+                file_format=file_format,
             )
             cls._file_handler.setLevel(level)
             root_logger.addHandler(cls._file_handler)
@@ -386,6 +528,7 @@ __all__ = [
     "DateFolderLogHandler",
     "JsonFormatter",
     "LoggingManager",
+    "ReadableTextFormatter",
     "cleanup_old_logs",
     "configure_logging",
     "correlation_id_ctx",
