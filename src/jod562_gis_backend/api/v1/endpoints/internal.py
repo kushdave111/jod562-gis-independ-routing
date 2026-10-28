@@ -12,6 +12,7 @@ from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.db.tenant import ensure_org_schema
 from jod562_gis_backend.services.key_replicator import replicate_key_data
 from jod562_gis_backend.services.map_tiles import MapTileServiceDep
+from jod562_gis_backend.services.places import PlacesServiceDep
 
 logger = logging.getLogger(__name__)
 
@@ -136,3 +137,38 @@ async def inspect_tile_cache(
     stats = await tile_service.inspect_tile_cache()
     request_id = getattr(request.state, "request_id", None)
     return success_response(stats, request_id=request_id).model_dump()
+
+
+class PlacesCachePurgeRequest(BaseModel):
+    purge_all: bool = Field(
+        default=True, description="Flush all places and geocoding search caches"
+    )
+    prefix: str | None = Field(
+        default=None,
+        description="Optional namespace prefix to purge (e.g. 'auto', 'text', 'nearby', 'detail', 'rev', 'fwd')",
+    )
+
+
+@router.post(
+    "/places/cache/purge",
+    summary="Purge places and geocoding cache from Redis",
+    dependencies=[Depends(verify_internal_secret)],
+)
+async def purge_places_cache(
+    request: Request,
+    payload: PlacesCachePurgeRequest,
+    places_service: PlacesServiceDep,
+) -> dict:
+    """Purge cached places and geocoding queries from Redis globally or by namespace prefix."""
+    prefix = None if payload.purge_all and not payload.prefix else payload.prefix
+    purged_count = await places_service.purge_cache(prefix=prefix)
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        {
+            "status": "purged",
+            "purged_keys_count": purged_count,
+            "purge_all": payload.purge_all,
+            "prefix": payload.prefix,
+        },
+        request_id=request_id,
+    ).model_dump()

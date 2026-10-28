@@ -136,6 +136,8 @@ class Settings(BaseSettings):
     OSRM_TIMEOUT_SECONDS: float = 5.0
     ROUTING_CACHE_TTL_SECONDS: int = 300  # 5 minutes
     MATRIX_CACHE_TTL_SECONDS: int = 600  # 10 minutes
+    PLACES_SEARCH_CACHE_TTL_SECONDS: int = 3600  # 1 hour
+    PLACES_DETAILS_CACHE_TTL_SECONDS: int = 86400  # 24 hours
     VROOM_URL: str | None = None
     VROOM_TIMEOUT_SECONDS: float = 30.0
 
