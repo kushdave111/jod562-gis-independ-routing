@@ -82,7 +82,7 @@ class RoutingService(BaseGISService):
         if engine_override == EnginePreference.VALHALLA:
             return "valhalla"
 
-        # Default to jod-router if Valhalla is not configured
+        # Default to proprietary jod-router if Valhalla is not configured
         if not getattr(settings, "VALHALLA_URL", None):
             return "osrm"
         return "valhalla"
