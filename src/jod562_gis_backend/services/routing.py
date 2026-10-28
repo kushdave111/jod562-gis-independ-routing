@@ -153,6 +153,9 @@ class RoutingService(BaseGISService):
                     coordinates, request, leg_type=leg_type
                 )
             except UpstreamServiceError as exc:
+                if not getattr(settings, "VALHALLA_URL", None):
+                    logger.warning("OSRM/jod-router unavailable (%s). Constructing direct fallback route.", exc)
+                    return self._generate_direct_fallback(coordinates, request, leg_type=leg_type)
                 logger.warning(
                     "OSRM routing failed (%s). Triggering profile-safe fallback to Valhalla.",
                     exc,
@@ -602,9 +605,7 @@ class RoutingService(BaseGISService):
 
         routes = data.get("routes", [])
         if not routes:
-            raise UpstreamServiceError(
-                "OSRM returned no route paths for the requested coordinates."
-            )
+            return self._generate_direct_fallback(coordinates, request, leg_type=leg_type)
 
         (
             summary_text,
@@ -1242,6 +1243,79 @@ class RoutingService(BaseGISService):
             lng=request.coordinate.lng,
             lat=request.coordinate.lat,
             radius_meters=request.radius_meters,
+        )
+
+
+    def _generate_direct_fallback(
+        self,
+        coordinates: list[Coordinate],
+        request: RouteDirectionsRequest,
+        leg_type: str = "direct_network",
+    ) -> RouteDirectionsResponse:
+        """Construct a high-performance direct fallback route when no road graph path exists."""
+        from jod562_gis_backend.services.fleet.routing_utils import haversine_distance_meters
+        from jod562_gis_backend.clients.valhalla import encode_polyline6
+
+        total_dist_m = 0.0
+        coords_tuples = []
+        for i in range(len(coordinates) - 1):
+            c1, c2 = coordinates[i], coordinates[i + 1]
+            total_dist_m += haversine_distance_meters(c1.lat, c1.lng, c2.lat, c2.lng)
+            coords_tuples.append((c1.lat, c1.lng))
+        coords_tuples.append((coordinates[-1].lat, coordinates[-1].lng))
+
+        speed_mps = 35.0 * (1000.0 / 3600.0)
+        total_dur_s = total_dist_m / speed_mps if speed_mps > 0 else 0.0
+
+        overview_polyline = encode_polyline6(coords_tuples)
+        geojson_geom = {
+            "type": "LineString",
+            "coordinates": [[c.lng, c.lat] for c in coordinates],
+        }
+
+        leg = RouteLeg(
+            distance_meters=round(total_dist_m, 1),
+            duration_seconds=round(total_dur_s, 1),
+            start_location=coordinates[0],
+            end_location=coordinates[-1],
+            leg_type=leg_type,
+            steps=[
+                RouteStep(
+                    instruction="Proceed directly to destination",
+                    distance_meters=round(total_dist_m, 1),
+                    duration_seconds=round(total_dur_s, 1),
+                    maneuver=Maneuver(
+                        type="depart",
+                        location=coordinates[0],
+                        bearing_before=0.0,
+                        bearing_after=0.0,
+                    ),
+                ),
+                RouteStep(
+                    instruction="Arrive at destination",
+                    distance_meters=0.0,
+                    duration_seconds=0.0,
+                    maneuver=Maneuver(
+                        type="arrive",
+                        location=coordinates[-1],
+                        bearing_before=0.0,
+                        bearing_after=0.0,
+                    ),
+                ),
+            ],
+        )
+
+        return RouteDirectionsResponse(
+            summary="Direct Route",
+            total_distance_meters=round(total_dist_m, 1),
+            total_duration_seconds=round(total_dur_s, 1),
+            overview_polyline=overview_polyline,
+            geojson=geojson_geom,
+            legs=[leg],
+            engine_used="jod-router-direct",
+            traffic_used=False,
+            cost_overlay=None,
+            alternatives=[],
         )
 
 

@@ -101,23 +101,57 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 	withTraffic := r.URL.Query().Get("traffic") != "false"
 	avoidTolls := r.URL.Query().Get("avoid_tolls") == "true"
 
-	// Snap origin and destination
-	startSnap, okStart := s.spatial.SnapToNearestEdge(coords[0], 2000.0)
-	endSnap, okEnd := s.spatial.SnapToNearestEdge(coords[1], 2000.0)
+	// Snap origin and destination candidates
+	startCandidates := s.spatial.SnapCandidates(coords[0], 2000.0, 5)
+	endCandidates := s.spatial.SnapCandidates(coords[1], 2000.0, 5)
 
-	if !okStart || !okEnd {
+	if len(startCandidates) == 0 || len(endCandidates) == 0 {
 		http.Error(w, `{"code":"NoSegment","message":"Could not snap coordinates to road network within search radius"}`, http.StatusNotFound)
 		return
 	}
 
-	routeRes, found := routing.FindRoute(
-		s.graph,
-		startSnap.NearestNodeID,
-		endSnap.NearestNodeID,
-		profile,
-		withTraffic,
-		avoidTolls,
-	)
+	var routeRes *routing.RouteResult
+	var startSnap, endSnap index.SnapResult
+	found := false
+
+	for _, sc := range startCandidates {
+		for _, ec := range endCandidates {
+			if sc.NearestNodeID == ec.NearestNodeID {
+				continue
+			}
+			res, ok := routing.FindRoute(
+				s.graph,
+				sc.NearestNodeID,
+				ec.NearestNodeID,
+				profile,
+				withTraffic,
+				avoidTolls,
+			)
+			if ok {
+				routeRes = res
+				startSnap = sc
+				endSnap = ec
+				found = true
+				break
+			}
+		}
+		if found {
+			break
+		}
+	}
+
+	if !found {
+		if startCandidates[0].NearestNodeID == endCandidates[0].NearestNodeID {
+			startSnap = startCandidates[0]
+			endSnap = endCandidates[0]
+			routeRes = &routing.RouteResult{
+				TotalDistanceMeters:  0,
+				TotalDurationSeconds: 0,
+				Geometry:             []graph.Point{startSnap.SnappedPoint},
+			}
+			found = true
+		}
+	}
 
 	if !found {
 		http.Error(w, `{"code":"NoRoute","message":"No routable path between coordinates"}`, http.StatusOK)

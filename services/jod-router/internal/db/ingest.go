@@ -22,15 +22,23 @@ type IngestOptions struct {
 	Limit       int
 }
 
-// NodeKey hashes a coordinate to a 64-bit integer for spatial matching (~1 meter grid)
-func NodeKey(lng, lat float64) uint64 {
-	lonInt := uint64(uint32(math.Round(lng * 1e5)))
-	latInt := uint64(uint32(math.Round(lat * 1e5)))
-	return (lonInt << 32) | latInt
+const SnapToleranceMeters = 25.0
+
+func cellCoords(lng, lat float64) (int32, int32) {
+	metersPerDegLat := 111320.0
+	metersPerDegLng := 111320.0 * math.Cos(lat*math.Pi/180.0)
+	gx := int32(math.Floor(lng * metersPerDegLng / SnapToleranceMeters))
+	gy := int32(math.Floor(lat * metersPerDegLat / SnapToleranceMeters))
+	return gx, gy
+}
+
+func cellHash(gx, gy int32) uint64 {
+	return (uint64(uint32(gx)) << 32) | uint64(uint32(gy))
 }
 
 type nodeEntry struct {
 	id     uint32
+	point  graph.Point
 	level  float32
 	isLink bool
 }
@@ -158,13 +166,11 @@ func IngestRoadNetworks(ctx context.Context, opts IngestOptions) (*graph.Graph, 
 
 		// 1. Resolve start node
 		startPt := coords[0]
-		startKey := NodeKey(startPt.Lng, startPt.Lat)
-		startNodeID := resolveOrCreateNode(g, nodeCache, &nodeCounter, startKey, startPt, vLevelF32, isLink)
+		startNodeID := resolveOrCreateNode(g, nodeCache, &nodeCounter, startPt, vLevelF32, isLink)
 
 		// 2. Resolve end node
 		endPt := coords[len(coords)-1]
-		endKey := NodeKey(endPt.Lng, endPt.Lat)
-		endNodeID := resolveOrCreateNode(g, nodeCache, &nodeCounter, endKey, endPt, vLevelF32, isLink)
+		endNodeID := resolveOrCreateNode(g, nodeCache, &nodeCounter, endPt, vLevelF32, isLink)
 
 		// Calculate road distance if not supplied
 		if lengthM <= 0 {
@@ -283,18 +289,26 @@ func IngestRoadNetworks(ctx context.Context, opts IngestOptions) (*graph.Graph, 
 
 func resolveOrCreateNode(
 	g *graph.Graph,
-	cache map[uint64][]nodeEntry,
+	grid map[uint64][]nodeEntry,
 	counter *uint32,
-	key uint64,
 	pt graph.Point,
 	level float32,
 	isLink bool,
 ) uint32 {
-	entries := cache[key]
-	for _, entry := range entries {
-		// Grade separation check: nodes only connect if on identical vertical level or connector ramp
-		if math.Abs(float64(entry.level-level)) < 0.1 || entry.isLink || isLink {
-			return entry.id
+	gx, gy := cellCoords(pt.Lng, pt.Lat)
+
+	// Check 3x3 neighboring cells for any existing node within SnapToleranceMeters
+	for dx := int32(-1); dx <= 1; dx++ {
+		for dy := int32(-1); dy <= 1; dy++ {
+			k := cellHash(gx+dx, gy+dy)
+			for _, entry := range grid[k] {
+				// Grade separation check: nodes only connect if on identical vertical level or connector ramp
+				if math.Abs(float64(entry.level-level)) < 0.1 || entry.isLink || isLink {
+					if pt.DistanceTo(entry.point) <= SnapToleranceMeters {
+						return entry.id
+					}
+				}
+			}
 		}
 	}
 
@@ -308,8 +322,10 @@ func resolveOrCreateNode(
 	}
 	g.Nodes = append(g.Nodes, newNode)
 
-	cache[key] = append(cache[key], nodeEntry{
+	centerKey := cellHash(gx, gy)
+	grid[centerKey] = append(grid[centerKey], nodeEntry{
 		id:     nodeID,
+		point:  pt,
 		level:  level,
 		isLink: isLink,
 	})

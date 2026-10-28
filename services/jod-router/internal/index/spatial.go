@@ -115,6 +115,81 @@ func (s *SpatialIndex) SnapToNearestEdge(pt graph.Point, radiusMeters float64) (
 	return &bestResult, true
 }
 
+// SnapCandidates returns the top N nearest candidate road segments within search radius
+func (s *SpatialIndex) SnapCandidates(pt graph.Point, radiusMeters float64, maxCandidates int) []SnapResult {
+	if radiusMeters <= 0 {
+		radiusMeters = 1000.0
+	}
+	if maxCandidates <= 0 {
+		maxCandidates = 5
+	}
+
+	latDelta := radiusMeters / 111320.0
+	lngDelta := radiusMeters / (111320.0 * math.Cos(pt.Lat*math.Pi/180.0))
+
+	minLng, minLat := pt.Lng-lngDelta, pt.Lat-latDelta
+	maxLng, maxLat := pt.Lng+lngDelta, pt.Lat+latDelta
+
+	var candidates []SnapResult
+
+	s.tree.Search([2]float64{minLng, minLat}, [2]float64{maxLng, maxLat}, func(min, max [2]float64, edgeID uint32) bool {
+		edge := &s.graph.Edges[edgeID]
+		if len(edge.Geometry) < 2 {
+			return true
+		}
+
+		for j := 0; j < len(edge.Geometry)-1; j++ {
+			p1 := edge.Geometry[j]
+			p2 := edge.Geometry[j+1]
+
+			proj, frac := projectPointOnSegment(pt, p1, p2)
+			dist := pt.DistanceTo(proj)
+
+			if dist <= radiusMeters {
+				var nearestNode uint32
+				if frac <= 0.5 {
+					nearestNode = edge.FromNode
+				} else {
+					nearestNode = edge.ToNode
+				}
+
+				candidates = append(candidates, SnapResult{
+					EdgeID:         edgeID,
+					NearestNodeID:  nearestNode,
+					SnappedPoint:   proj,
+					DistanceMeters: dist,
+					FractionAlong:  frac,
+				})
+			}
+		}
+		return true
+	})
+
+	// Sort candidates by ascending distance
+	for i := 0; i < len(candidates)-1; i++ {
+		for j := i + 1; j < len(candidates); j++ {
+			if candidates[j].DistanceMeters < candidates[i].DistanceMeters {
+				candidates[i], candidates[j] = candidates[j], candidates[i]
+			}
+		}
+	}
+
+	// Deduplicate by NearestNodeID
+	unique := make([]SnapResult, 0, maxCandidates)
+	seenNodes := make(map[uint32]bool)
+	for _, c := range candidates {
+		if !seenNodes[c.NearestNodeID] {
+			seenNodes[c.NearestNodeID] = true
+			unique = append(unique, c)
+			if len(unique) >= maxCandidates {
+				break
+			}
+		}
+	}
+
+	return unique
+}
+
 // projectPointOnSegment finds the closest point on line segment (p1 -> p2) to p
 func projectPointOnSegment(p, p1, p2 graph.Point) (graph.Point, float64) {
 	dx := p2.Lng - p1.Lng
