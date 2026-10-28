@@ -110,6 +110,7 @@ async def create_task(
     )
     session.add(task)
     await session.flush()
+    await session.refresh(task)
 
     await record_audit_log(
         session,
@@ -179,6 +180,8 @@ async def create_tasks_batch(
 
     if new_tasks:
         await session.flush()
+        for task in new_tasks:
+            await session.refresh(task)
         for task in new_tasks:
             await record_audit_log(
                 session,
@@ -384,6 +387,7 @@ async def transition_task_status(
         )
 
     await session.flush()
+    await session.refresh(task)
     await record_audit_log(
         session,
         entity_type="task",
@@ -475,6 +479,7 @@ async def update_trip_waypoint(
         waypoint.actual_arrival = datetime.now(UTC)
 
     await session.flush()
+    await session.refresh(waypoint)
     await record_audit_log(
         session,
         entity_type="trip_waypoint",
@@ -513,6 +518,7 @@ async def replace_task(
     task.metadata_json = data.metadata_json or {}
 
     await session.flush()
+    await session.refresh(task)
     await record_audit_log(
         session,
         entity_type="task",
@@ -553,6 +559,7 @@ async def update_task_fields(
         task.metadata_json = data.metadata_json
 
     await session.flush()
+    await session.refresh(task)
     await record_audit_log(
         session,
         entity_type="task",
@@ -611,6 +618,7 @@ async def mark_task_arrived(
         task.status = "en_route"
 
     await session.flush()
+    await session.refresh(task)
     await record_audit_log(
         session,
         entity_type="task",
@@ -789,6 +797,7 @@ async def create_trip_manual(
     )
     session.add(trip)
     await session.flush()
+    await session.refresh(trip)
     await record_audit_log(
         session,
         entity_type="trip",
@@ -821,6 +830,7 @@ async def replace_trip(
     trip.polyline = data.polyline
 
     await session.flush()
+    await session.refresh(trip)
     await record_audit_log(
         session,
         entity_type="trip",
@@ -861,6 +871,7 @@ async def update_trip(
         trip.end_time = data.end_time
 
     await session.flush()
+    await session.refresh(trip)
     await record_audit_log(
         session,
         entity_type="trip",
@@ -887,6 +898,7 @@ async def delete_trip(
     trip.end_time = datetime.now(UTC)
 
     await session.flush()
+    await session.refresh(trip)
     await record_audit_log(
         session,
         entity_type="trip",

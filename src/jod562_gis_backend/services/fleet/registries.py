@@ -84,6 +84,7 @@ async def create_driver(
     )
     session.add(driver)
     await session.flush()
+    await session.refresh(driver)
 
     await record_audit_log(
         session,
@@ -138,6 +139,8 @@ async def create_drivers_batch(
         created_drivers.append(driver)
 
     await session.flush()
+    for driver in created_drivers:
+        await session.refresh(driver)
 
     for driver in created_drivers:
         await record_audit_log(
@@ -217,6 +220,7 @@ async def update_driver(
         driver.metadata_json = data.metadata_json
 
     await session.flush()
+    await session.refresh(driver)
     await record_audit_log(
         session,
         entity_type="driver",
@@ -262,6 +266,7 @@ async def replace_driver(
     driver.metadata_json = data.metadata_json or {}
 
     await session.flush()
+    await session.refresh(driver)
     await record_audit_log(
         session,
         entity_type="driver",
@@ -302,6 +307,7 @@ async def delete_driver(
     driver.status = "inactive"
     driver.current_vehicle_id = None
     await session.flush()
+    await session.refresh(driver)
 
     await record_audit_log(
         session,
@@ -371,6 +377,7 @@ async def pair_driver_vehicle(
     )
     driver.current_vehicle_id = vehicle.id
     await session.flush()
+    await session.refresh(driver)
 
     await record_audit_log(
         session,
@@ -425,6 +432,7 @@ async def create_vehicle_brand(
     )
     session.add(brand)
     await session.flush()
+    await session.refresh(brand)
 
     await record_audit_log(
         session,
@@ -502,6 +510,7 @@ async def update_vehicle_brand(
         brand.is_active = data.is_active
 
     await session.flush()
+    await session.refresh(brand)
     await record_audit_log(
         session,
         entity_type="vehicle_brand",
@@ -551,6 +560,7 @@ async def create_vehicle_model(
     )
     session.add(model)
     await session.flush()
+    await session.refresh(model)
 
     await record_audit_log(
         session,
@@ -656,6 +666,7 @@ async def update_vehicle_model(
         model.nominal_range_km = data.nominal_range_km
 
     await session.flush()
+    await session.refresh(model)
     await record_audit_log(
         session,
         entity_type="vehicle_model",
@@ -721,6 +732,7 @@ async def create_vehicle(
     session.add(vehicle)
     try:
         await session.flush()
+        await session.refresh(vehicle)
     except IntegrityError as e:
         raise ConflictError(f"Vehicle plate {data.plate_number} already exists") from e
 
@@ -802,6 +814,8 @@ async def create_vehicles_batch(
 
     try:
         await session.flush()
+        for veh in created_vehicles:
+            await session.refresh(veh)
     except IntegrityError as e:
         raise ConflictError("Vehicle plate conflict during batch insert") from e
 
@@ -911,6 +925,7 @@ async def update_vehicle(
         vehicle.is_active = data.is_active
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="vehicle",
@@ -976,6 +991,7 @@ async def replace_vehicle(
     vehicle.maintenance_flags = data.maintenance_flags or {}
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="vehicle",
@@ -1026,6 +1042,7 @@ async def delete_vehicle(
         )
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="vehicle",

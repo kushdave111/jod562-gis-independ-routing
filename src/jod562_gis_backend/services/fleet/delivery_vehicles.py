@@ -88,6 +88,7 @@ async def create_delivery_vehicle(
     )
     session.add(vehicle)
     await session.flush()
+    await session.refresh(vehicle)
 
     await record_audit_log(
         session,
@@ -161,6 +162,7 @@ async def replace_delivery_vehicle(
     vehicle.metadata_json = data.metadata_json or {}
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="delivery_vehicle",
@@ -217,6 +219,7 @@ async def update_delivery_vehicle(
         vehicle.metadata_json = data.metadata_json
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="delivery_vehicle",
@@ -244,6 +247,7 @@ async def delete_delivery_vehicle(
     vehicle.is_active = False
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="delivery_vehicle",
@@ -278,6 +282,7 @@ async def unassign_delivery_vehicle(
         vehicle.remaining_volume_m3 = vehicle.max_volume_m3
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="delivery_vehicle",
