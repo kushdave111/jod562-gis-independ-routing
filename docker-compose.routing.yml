@@ -5,7 +5,7 @@ services:
     image: ${VALHALLA_IMAGE:-ghcr.io/gis-ops/docker-valhalla/valhalla:latest}
     container_name: jod562-valhalla
     cpus: 3.0
-    mem_limit: 8g
+    mem_limit: 12g
     restart: unless-stopped
     ports:
       - "127.0.0.1:8012:8002"
