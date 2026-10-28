@@ -63,5 +63,7 @@ services:
     mem_limit: 1536m
     logging: *logging
 
+    volumes:
+      - ./data/tiles:/app/data/tiles:ro
 volumes:
   pgdata:
