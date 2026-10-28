@@ -180,10 +180,80 @@ def upgrade() -> None:
             DECLARE
                 r RECORD;
             BEGIN
+                -- 7a. Ensure vehicles table has all expected columns from modern Vehicle model
                 IF EXISTS (
                     SELECT FROM information_schema.tables
                     WHERE table_schema = '{schema}' AND table_name = 'vehicles'
                 ) THEN
+                    -- Add missing columns
+                    EXECUTE 'ALTER TABLE "{schema}"."vehicles" ADD COLUMN IF NOT EXISTS model_id UUID';
+                    EXECUTE 'ALTER TABLE "{schema}"."vehicles" ADD COLUMN IF NOT EXISTS vin VARCHAR(64)';
+                    EXECUTE 'ALTER TABLE "{schema}"."vehicles" ADD COLUMN IF NOT EXISTS height_m DOUBLE PRECISION';
+                    EXECUTE 'ALTER TABLE "{schema}"."vehicles" ADD COLUMN IF NOT EXISTS gross_weight_tons DOUBLE PRECISION';
+                    EXECUTE 'ALTER TABLE "{schema}"."vehicles" ADD COLUMN IF NOT EXISTS status VARCHAR(32) NOT NULL DEFAULT ''available''';
+
+                    -- 7b. Map existing make/model text values to common catalog if model_id is NULL
+                    -- 1. Insert brands from distinct make text
+                    INSERT INTO "common"."vehicle_brands" (id, name, slug, country_code, is_active)
+                    SELECT
+                        gen_random_uuid(),
+                        TRIM(v.make),
+                        LOWER(REGEXP_REPLACE(TRIM(v.make), '[^a-zA-Z0-9]+', '-', 'g')),
+                        'IN',
+                        TRUE
+                    FROM (
+                        SELECT DISTINCT TRIM(make) AS make
+                        FROM "{schema}"."vehicles"
+                        WHERE make IS NOT NULL AND TRIM(make) <> ''
+                    ) v
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM "common"."vehicle_brands" vb
+                        WHERE LOWER(vb.name) = LOWER(TRIM(v.make))
+                           OR vb.slug = LOWER(REGEXP_REPLACE(TRIM(v.make), '[^a-zA-Z0-9]+', '-', 'g'))
+                    );
+
+                    -- 2. Insert models from distinct (make, model) text
+                    INSERT INTO "common"."vehicle_models" (
+                        id, brand_id, name, slug, category, body_type, fuel_type, is_active
+                    )
+                    SELECT
+                        gen_random_uuid(),
+                        b.id,
+                        TRIM(v.model),
+                        LOWER(REGEXP_REPLACE(TRIM(b.name || '-' || v.model || '-' || SUBSTRING(gen_random_uuid()::text, 1, 8)), '[^a-zA-Z0-9]+', '-', 'g')),
+                        'FOUR_WHEELER',
+                        'SEDAN',
+                        COALESCE(NULLIF(TRIM(v.fuel_type), ''), 'petrol'),
+                        TRUE
+                    FROM (
+                        SELECT DISTINCT TRIM(make) AS make, TRIM(model) AS model, MAX(fuel_type) AS fuel_type
+                        FROM "{schema}"."vehicles"
+                        WHERE make IS NOT NULL AND TRIM(make) <> ''
+                          AND model IS NOT NULL AND TRIM(model) <> ''
+                        GROUP BY TRIM(make), TRIM(model)
+                    ) v
+                    JOIN "common"."vehicle_brands" b ON LOWER(b.name) = LOWER(v.make)
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM "common"."vehicle_models" vm
+                        WHERE vm.brand_id = b.id AND LOWER(vm.name) = LOWER(v.model)
+                    );
+
+                    -- 3. Map vehicles to matching common model
+                    UPDATE "{schema}"."vehicles" v
+                    SET model_id = m.id
+                    FROM "common"."vehicle_models" m
+                    JOIN "common"."vehicle_brands" b ON b.id = m.brand_id
+                    WHERE v.model_id IS NULL
+                      AND v.make IS NOT NULL AND LOWER(TRIM(v.make)) = LOWER(b.name)
+                      AND v.model IS NOT NULL AND LOWER(TRIM(v.model)) = LOWER(m.name);
+
+                    -- 4. Fallback: assign 'Custom Vehicle' placeholder to any remaining unmapped vehicles
+                    UPDATE "{schema}"."vehicles"
+                    SET model_id = '00000000-0000-0000-0000-000000000002'
+                    WHERE model_id IS NULL;
+
+                    -- 7c. Manage foreign key constraint
+                    -- Drop existing foreign key constraints on model_id
                     FOR r IN (
                         SELECT tc.constraint_name
                         FROM information_schema.table_constraints tc
@@ -198,9 +268,18 @@ def upgrade() -> None:
                         EXECUTE 'ALTER TABLE "{schema}"."vehicles" DROP CONSTRAINT IF EXISTS "' || r.constraint_name || '"';
                     END LOOP;
 
+                    -- Drop specific constraint name if already present
+                    EXECUTE 'ALTER TABLE "{schema}"."vehicles" DROP CONSTRAINT IF EXISTS fk_{schema[:35]}_vehicles_model_id';
+
+                    -- Add foreign key constraint pointing to common.vehicle_models
                     EXECUTE 'ALTER TABLE "{schema}"."vehicles" ADD CONSTRAINT fk_{schema[:35]}_vehicles_model_id FOREIGN KEY (model_id) REFERENCES "common"."vehicle_models"(id) ON DELETE SET NULL';
+
+                    -- Ensure indexes exist
+                    EXECUTE 'CREATE INDEX IF NOT EXISTS ix_{schema[:40]}_vehicles_model_id ON "{schema}"."vehicles" (model_id)';
+                    EXECUTE 'CREATE INDEX IF NOT EXISTS ix_{schema[:40]}_vehicles_status ON "{schema}"."vehicles" (status)';
                 END IF;
 
+                -- 7d. Safely drop deprecated per-org catalog tables if they exist
                 EXECUTE 'DROP TABLE IF EXISTS "{schema}"."vehicle_models" CASCADE';
                 EXECUTE 'DROP TABLE IF EXISTS "{schema}"."vehicle_brands" CASCADE';
             END $$;
