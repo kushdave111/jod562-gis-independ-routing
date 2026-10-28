@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 import orjson
@@ -10,13 +11,35 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from jod562_gis_backend.auth.api_key import ApiKeyContext
 from jod562_gis_backend.core.config import settings
-from jod562_gis_backend.db.tenant import ensure_org_schema
+from jod562_gis_backend.db.tenant import ensure_org_schema, sanitize_schema_name
 from jod562_gis_backend.models.api_key import ApiKey
+from jod562_gis_backend.models.enterprise import Enterprise
+from jod562_gis_backend.models.organization import Organization
 
 logger = logging.getLogger(__name__)
 
 _worker_task: asyncio.Task[None] | None = None
 _stop_event = asyncio.Event()
+
+
+def _parse_expires_at(val: Any) -> datetime | None:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val if val.tzinfo else val.replace(tzinfo=UTC)
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return None
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(s)
+            return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+        except ValueError:
+            logger.warning("Unrecognized expires_at timestamp format: %s", val)
+            return None
+    return None
 
 
 async def replicate_key_data(
@@ -33,7 +56,8 @@ async def replicate_key_data(
     if not key_hash:
         raise ValueError("Missing 'key_hash' in API key replication data")
 
-    org_id = data.get("org_id", "")
+    org_id = str(data.get("org_id", ""))
+    enterprise_id = str(data.get("enterprise_id") or org_id)
     org_name = data.get("org_name", org_id)
     tenant_id = data.get("tenant_id", f"tenant_{org_id}")
     monthly_quota = int(data.get("monthly_quota", 100_000))
@@ -41,7 +65,64 @@ async def replicate_key_data(
     is_revoked = bool(data.get("is_revoked", False))
     provision_schema = bool(data.get("provision_schema", not is_revoked))
 
-    # 1. Upsert into PostgreSQL api_keys table
+    app_key_id = (
+        str(data["key_id"])
+        if data.get("key_id") is not None
+        else (str(data["app_key_id"]) if data.get("app_key_id") is not None else None)
+    )
+    key_type = str(data.get("key_type", "publishable"))
+    environment = str(data.get("environment", "live"))
+    raw_status = data.get("status")
+    if raw_status:
+        status = str(raw_status).lower()
+    else:
+        status = "revoked" if is_revoked else "active"
+    if is_revoked and status == "active":
+        status = "revoked"
+
+    scopes = list(data.get("scopes") or [])
+    expires_at = _parse_expires_at(data.get("expires_at"))
+    allowed_web_origins = list(data.get("allowed_web_origins") or [])
+    allowed_android_apps = list(data.get("allowed_android_apps") or [])
+    allowed_ios_bundle_ids = list(data.get("allowed_ios_bundle_ids") or [])
+
+    # 1. Upsert into PostgreSQL enterprises table
+    if enterprise_id:
+        stmt_ent = select(Enterprise).where(Enterprise.id == enterprise_id)
+        res_ent = await db.execute(stmt_ent)
+        ent_record = res_ent.scalar_one_or_none()
+        if ent_record is None:
+            ent_record = Enterprise(
+                id=enterprise_id,
+                name=org_name,
+                status="active",
+            )
+            db.add(ent_record)
+        else:
+            ent_record.name = org_name
+        await db.flush()
+
+    # 2. Upsert into PostgreSQL organizations table (auto-upsert for resilience)
+    if org_id:
+        stmt_org = select(Organization).where(Organization.id == org_id)
+        res_org = await db.execute(stmt_org)
+        org_record = res_org.scalar_one_or_none()
+        org_schema_name = sanitize_schema_name(org_id)
+        if org_record is None:
+            org_record = Organization(
+                id=org_id,
+                enterprise_id=enterprise_id,
+                name=org_name,
+                status="active",
+                schema_name=org_schema_name,
+            )
+            db.add(org_record)
+        else:
+            org_record.enterprise_id = enterprise_id
+            org_record.name = org_name
+        await db.flush()
+
+    # 3. Upsert into PostgreSQL api_keys table
     stmt = select(ApiKey).where(ApiKey.key_hash == key_hash)
     result = await db.execute(stmt)
     record = result.scalar_one_or_none()
@@ -49,21 +130,41 @@ async def replicate_key_data(
     if record is None:
         record = ApiKey(
             key_hash=key_hash,
+            enterprise_id=enterprise_id,
             org_id=org_id,
             org_name=org_name,
             tenant_id=tenant_id,
             monthly_quota=monthly_quota,
             monthly_usage=monthly_usage,
             is_revoked=is_revoked,
+            app_key_id=app_key_id,
+            key_type=key_type,
+            environment=environment,
+            status=status,
+            scopes=scopes,
+            expires_at=expires_at,
+            allowed_web_origins=allowed_web_origins,
+            allowed_android_apps=allowed_android_apps,
+            allowed_ios_bundle_ids=allowed_ios_bundle_ids,
         )
         db.add(record)
     else:
+        record.enterprise_id = enterprise_id
         record.org_id = org_id
         record.org_name = org_name
         record.tenant_id = tenant_id
         record.monthly_quota = monthly_quota
         record.monthly_usage = monthly_usage
         record.is_revoked = is_revoked
+        record.app_key_id = app_key_id
+        record.key_type = key_type
+        record.environment = environment
+        record.status = status
+        record.scopes = scopes
+        record.expires_at = expires_at
+        record.allowed_web_origins = allowed_web_origins
+        record.allowed_android_apps = allowed_android_apps
+        record.allowed_ios_bundle_ids = allowed_ios_bundle_ids
 
     await db.commit()
     try:
@@ -71,33 +172,47 @@ async def replicate_key_data(
     except Exception as e:  # noqa: BLE001
         logger.debug("Database refresh skipped: %s", e)
 
-    # 2. Synchronize Redis cache (zero-delay replication / instant invalidation)
+    # 3. Synchronize Redis cache (zero-delay replication / instant invalidation)
     redis_key = f"apikey:{key_hash}"
-    if is_revoked:
+    if is_revoked or status in ("revoked", "suspended"):
         await redis.delete(redis_key, f"api_key:{key_hash}")
-        logger.info("Evicted revoked API key hash %s from Redis", key_hash[:12])
+        logger.info(
+            "Evicted revoked/inactive API key hash %s from Redis", key_hash[:12]
+        )
     else:
         ctx = ApiKeyContext(
             key_id=str(record.id),
+            app_key_id=record.app_key_id,
+            enterprise_id=record.enterprise_id,
             org_id=record.org_id,
             tenant_id=record.tenant_id,
             is_revoked=record.is_revoked,
             monthly_quota=record.monthly_quota,
             monthly_usage=record.monthly_usage,
+            status=record.status,
+            key_type=record.key_type,
+            environment=record.environment,
+            scopes=record.scopes or [],
+            expires_at=record.expires_at,
+            allowed_web_origins=record.allowed_web_origins or [],
+            allowed_android_apps=record.allowed_android_apps or [],
+            allowed_ios_bundle_ids=record.allowed_ios_bundle_ids or [],
         )
-        await redis.set(redis_key, orjson.dumps(ctx.model_dump()), ex=86400)
+        await redis.set(redis_key, orjson.dumps(ctx.model_dump(mode="json")), ex=86400)
         logger.info("Cached active API key hash %s in Redis", key_hash[:12])
 
-    # 3. Best-effort proactive schema & fleet table provisioning
+    # 4. Best-effort proactive schema & fleet table provisioning
     schema_name: str | None = None
     schema_provisioned: bool = False
-    if not is_revoked and provision_schema and org_id:
+    if not is_revoked and status == "active" and provision_schema and org_id:
         try:
             fn = ensure_schema_fn or ensure_org_schema
             schema_name = await fn(db, org_id)
             schema_provisioned = True
             logger.info(
-                "Proactively provisioned schema '%s' for org %s", schema_name, org_id
+                "Proactively provisioned schema '%s' for org %s",
+                schema_name,
+                org_id,
             )
         except Exception as e:  # noqa: BLE001
             logger.warning("Failed to auto-provision schema for org %s: %s", org_id, e)
@@ -105,10 +220,13 @@ async def replicate_key_data(
     return {
         "status": "synced",
         "key_id": str(record.id),
+        "app_key_id": record.app_key_id,
         "key_hash": record.key_hash,
+        "enterprise_id": record.enterprise_id,
         "org_id": record.org_id,
         "tenant_id": record.tenant_id,
         "is_revoked": record.is_revoked,
+        "key_status": record.status,
         "monthly_quota": record.monthly_quota,
         "schema_name": schema_name,
         "schema_provisioned": schema_provisioned,
@@ -127,7 +245,9 @@ async def ensure_stream_group(redis: Redis) -> bool:
             mkstream=True,
         )
         logger.info(
-            "Created Redis consumer group '%s' for stream '%s'", group_name, stream_name
+            "Created Redis consumer group '%s' for stream '%s'",
+            group_name,
+            stream_name,
         )
         return True
     except ResponseError as e:

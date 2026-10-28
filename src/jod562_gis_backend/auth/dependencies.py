@@ -47,6 +47,76 @@ def _set_rate_limit_headers(response: Response, rate_info: RateLimitInfo) -> Non
     response.headers["X-RateLimit-Reset"] = str(rate_info.reset)
 
 
+def check_client_restrictions(
+    ctx: ApiKeyContext,
+    request: Request,
+) -> None:
+    """Validate client web origins and mobile bundle IDs in Log/Warn monitoring mode."""
+    # 1. Allowed Web Origins
+    if ctx.allowed_web_origins:
+        origin = request.headers.get("origin")
+        referer = request.headers.get("referer")
+        caller_origin = origin or (
+            referer.split("/")[2] if referer and "//" in referer else referer
+        )
+        if not caller_origin:
+            logger.warning(
+                "API key %s has web origin restrictions %s, but request is missing Origin/Referer headers",
+                ctx.key_id,
+                ctx.allowed_web_origins,
+            )
+        elif not any(
+            allowed == "*"
+            or caller_origin == allowed
+            or caller_origin.endswith(f".{allowed.lstrip('*.')}")
+            for allowed in ctx.allowed_web_origins
+        ):
+            logger.warning(
+                "API key %s origin mismatch: presented '%s', allowed: %s",
+                ctx.key_id,
+                caller_origin,
+                ctx.allowed_web_origins,
+            )
+
+    # 2. Allowed Mobile App IDs (iOS bundle IDs & Android packages)
+    if ctx.allowed_ios_bundle_ids:
+        bundle_id = request.headers.get("x-bundle-id")
+        if not bundle_id:
+            logger.warning(
+                "API key %s requires iOS bundle ID %s, but X-Bundle-ID header is missing",
+                ctx.key_id,
+                ctx.allowed_ios_bundle_ids,
+            )
+        elif bundle_id not in ctx.allowed_ios_bundle_ids:
+            logger.warning(
+                "API key %s iOS bundle ID mismatch: presented '%s', allowed: %s",
+                ctx.key_id,
+                bundle_id,
+                ctx.allowed_ios_bundle_ids,
+            )
+
+    if ctx.allowed_android_apps:
+        package_name = request.headers.get("x-package-name")
+        allowed_pkgs = [
+            app if isinstance(app, str) else app.get("package_name")
+            for app in ctx.allowed_android_apps
+            if app
+        ]
+        if not package_name:
+            logger.warning(
+                "API key %s requires Android package %s, but X-Package-Name header is missing",
+                ctx.key_id,
+                allowed_pkgs,
+            )
+        elif package_name not in allowed_pkgs:
+            logger.warning(
+                "API key %s Android package mismatch: presented '%s', allowed: %s",
+                ctx.key_id,
+                package_name,
+                allowed_pkgs,
+            )
+
+
 async def get_current_api_key(
     request: Request,
     redis: RedisDep,
@@ -59,6 +129,9 @@ async def get_current_api_key(
     request.state.api_key_ctx = ctx
     request.state.org_id = ctx.org_id
     org_id_ctx.set(ctx.org_id)
+
+    check_client_restrictions(ctx, request)
+
     return ctx
 
 
@@ -88,9 +161,7 @@ async def get_current_principal(
     response: Response,
     authorization: Annotated[str | None, Header(alias="Authorization")] = None,
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
-    api_key: Annotated[
-        str | None, Query(description="API Key for GIS clients")
-    ] = None,  # <-- added
+    api_key: Annotated[str | None, Query(description="API Key for GIS clients")] = None,
 ) -> AuthPrincipal:
     # 1. Check for Bearer token first
     if authorization and authorization.startswith("Bearer "):
@@ -107,6 +178,9 @@ async def get_current_principal(
         request.state.api_key_ctx = api_key_ctx
         request.state.org_id = api_key_ctx.org_id
         org_id_ctx.set(api_key_ctx.org_id)
+
+        check_client_restrictions(api_key_ctx, request)
+
         return AuthPrincipal(api_key=api_key_ctx)
 
     raise MissingAuthError(
@@ -175,6 +249,8 @@ async def get_dual_auth_principal(
 
     api_key_ctx = await verify_api_key(redis, resolved_api_key.strip(), db=db)
     request.state.api_key_ctx = api_key_ctx
+
+    check_client_restrictions(api_key_ctx, request)
 
     # 2. Validate Bearer Token
     if not authorization or not authorization.startswith("Bearer "):
@@ -271,6 +347,7 @@ __all__ = [
     "OrgDbReadSessionDep",
     "OrgDbSessionDep",
     "OrgPrincipalDep",
+    "check_client_restrictions",
     "get_current_api_key",
     "get_current_principal",
     "get_current_user",
