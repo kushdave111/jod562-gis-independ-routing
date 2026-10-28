@@ -2,7 +2,7 @@ import inspect
 import logging
 
 from geoalchemy2.shape import to_shape
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jod562_gis_backend.models.transportation import (
@@ -36,6 +36,20 @@ class RoadNetworkRepository(BaseRepository):
         closest_pt = func.ST_ClosestPoint(RoadNetwork.geom, point_geom)
         dist_expr = func.ST_Distance(geom_3857, point_3857)
 
+        # Hierarchical edge ranking: prioritize arterial/primary highways over residential/service alleys
+        class_penalty = case(
+            (RoadNetwork.road_class.in_(["motorway", "trunk", "primary"]), 0.0),
+            (RoadNetwork.road_class == "secondary", 25.0),
+            (RoadNetwork.road_class == "tertiary", 50.0),
+            (RoadNetwork.road_class.in_(["residential", "unclassified"]), 100.0),
+            else_=150.0,
+        )
+        oneway_penalty = case(
+            (RoadNetwork.oneway.is_(True), 40.0),
+            else_=0.0,
+        )
+        effective_score = dist_expr + class_penalty + oneway_penalty
+
         query = (
             select(
                 RoadNetwork,
@@ -44,7 +58,7 @@ class RoadNetworkRepository(BaseRepository):
                 dist_expr.label("distance_m"),
             )
             .where(func.ST_DWithin(geom_3857, point_3857, radius_meters))
-            .order_by(dist_expr.asc())
+            .order_by(effective_score.asc())
             .limit(1)
         )
 

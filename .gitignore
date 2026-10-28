@@ -189,3 +189,7 @@ docker/routing/data/
 *.osm.pbf
 *.osrm*
 valhalla_tiles/
+
+# Map Tile Databases & Local Cache
+*.mbtiles
+data/

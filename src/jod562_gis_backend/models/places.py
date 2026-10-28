@@ -121,6 +121,12 @@ class PointOfInterest(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
             postgresql_using="gin",
             postgresql_ops={"place_name": "gin_trgm_ops"},
         ),
+        Index(
+            "idx_pois_address_trgm",
+            "full_address",
+            postgresql_using="gin",
+            postgresql_ops={"full_address": "gin_trgm_ops"},
+        ),
         CheckConstraint(
             "latitude IS NULL OR (latitude >= -90.0 AND latitude <= 90.0)",
             name="ck_pois_lat_range",
@@ -157,6 +163,12 @@ class PoiBuilding(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
             "place_name",
             postgresql_using="gin",
             postgresql_ops={"place_name": "gin_trgm_ops"},
+        ),
+        Index(
+            "idx_pois_bld_address_trgm",
+            "full_address",
+            postgresql_using="gin",
+            postgresql_ops={"full_address": "gin_trgm_ops"},
         ),
         CheckConstraint(
             "latitude IS NULL OR (latitude >= -90.0 AND latitude <= 90.0)",

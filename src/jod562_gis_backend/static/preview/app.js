@@ -221,13 +221,38 @@
         ]
       };
     }
+    if (val === 'sentinel2-pure') {
+      return {
+        version: 8,
+        sources: {
+          's2cloudless': {
+            type: 'raster',
+            tiles: [
+              '/v1/tiles/satellite/{z}/{x}/{y}.jpg'
+            ],
+            tileSize: 256,
+            maxzoom: 14,
+            attribution: '&copy; JOD562 Self-Hosted Copernicus Sentinel-2 (CC BY 4.0)'
+          }
+        },
+        layers: [
+          {
+            id: 's2cloudless-layer',
+            type: 'raster',
+            source: 's2cloudless',
+            minzoom: 0,
+            maxzoom: 24
+          }
+        ]
+      };
+    }
     return val;
   }
 
   function getVectorStyleUrl() {
     const val = elSelectStyleUrl.value;
-    if (val === 'osm-raster') {
-      return getMapStyleDefinition('osm-raster');
+    if (val === 'osm-raster' || val === 'sentinel2-pure') {
+      return getMapStyleDefinition(val);
     }
     if (!val.startsWith('/v1/tiles')) {
       return val;
@@ -248,8 +273,13 @@
       params.push('_t=' + sessionNonce);
     }
 
+    const [basePath, existingQs] = val.split('?');
+    if (existingQs) {
+      params.unshift(existingQs);
+    }
+
     const qs = params.length > 0 ? '?' + params.join('&') : '';
-    return `/v1/tiles/style.json${qs}`;
+    return `${basePath}${qs}`;
   }
 
   function refreshMapSource() {
@@ -278,6 +308,7 @@
       style: styleSource,
       center: [72.5714, 23.0225], // Gujarat (Ahmedabad) default
       zoom: 12,
+      maxZoom: 22,
       pitch: 0,
       bearing: 0,
       attributionControl: true,
@@ -288,7 +319,20 @@
         const apiKey = (elInputApiKey.value || '').trim();
         const jwt = (elInputJwtToken.value || '').trim();
 
-        if (isAuth) {
+        // Only attach internal auth credentials to our own API origin / relative endpoints
+        let isInternal = false;
+        try {
+          if (url.startsWith('/')) {
+            isInternal = true;
+          } else {
+            const parsedUrl = new URL(url);
+            isInternal = parsedUrl.origin === window.location.origin;
+          }
+        } catch {
+          isInternal = false;
+        }
+
+        if (isAuth && isInternal) {
           if (apiKey) headers['X-API-Key'] = apiKey;
           if (jwt) headers['Authorization'] = `Bearer ${jwt.replace(/^Bearer\s+/i, '')}`;
         }
@@ -976,23 +1020,63 @@
         item.className = 'ac-item';
         item.dataset.index = idx;
 
+        const placeType = (s.place_type || '').toLowerCase();
+        const isLandmark = ['roundabout', 'traffic_circle', 'junction', 'rotary', 'locality', 'landmark'].includes(placeType);
+        const isBuilding = placeType === 'building' || (s.id && s.id.startsWith('bld_'));
+
+        let badgeClass = 'ac-badge-poi';
+        let badgeLabel = s.category || placeType || 'Place';
+        let iconSvg = '';
+
+        if (isLandmark) {
+          badgeClass = 'ac-badge-landmark';
+          badgeLabel = placeType === 'roundabout' ? 'Roundabout' : 'Landmark';
+          iconSvg = `
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="8"></circle>
+              <path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path>
+            </svg>
+          `;
+        } else if (isBuilding) {
+          badgeClass = 'ac-badge-building';
+          badgeLabel = 'Building / Office';
+          iconSvg = `
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect>
+              <line x1="9" y1="22" x2="9" y2="12"></line>
+              <line x1="15" y1="22" x2="15" y2="12"></line>
+            </svg>
+          `;
+        } else {
+          iconSvg = `
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+              <circle cx="12" cy="10" r="3"></circle>
+            </svg>
+          `;
+        }
+
         const iconBox = document.createElement('div');
         iconBox.className = 'ac-icon';
-        iconBox.innerHTML = `
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
-            <circle cx="12" cy="10" r="3"></circle>
-          </svg>
-        `;
+        iconBox.innerHTML = iconSvg;
 
         const content = document.createElement('div');
         content.className = 'ac-content';
 
-        const title = document.createElement('div');
-        title.className = 'ac-title';
-        title.textContent = s.name || s.primary_text || 'Place';
+        const titleRow = document.createElement('div');
+        titleRow.className = 'ac-title-row';
 
-        content.appendChild(title);
+        const titleText = document.createElement('span');
+        titleText.className = 'ac-title-text';
+        titleText.textContent = s.name || s.primary_text || 'Place';
+
+        const badge = document.createElement('span');
+        badge.className = `ac-badge ${badgeClass}`;
+        badge.textContent = badgeLabel;
+
+        titleRow.appendChild(titleText);
+        titleRow.appendChild(badge);
+        content.appendChild(titleRow);
 
         const subText = s.secondary_text || s.formatted_address || s.place_type;
         if (subText) {
@@ -1725,18 +1809,7 @@
 
     // Basemap style switcher
     elSelectStyleUrl.addEventListener('change', () => {
-      if (map) {
-        map.setStyle(getMapStyleDefinition(elSelectStyleUrl.value));
-        map.once('style.load', () => {
-          initRouteLayers();
-          if (currentRouteGeoJson && map.getSource('route-line-source')) {
-            map.getSource('route-line-source').setData({
-              type: 'FeatureCollection',
-              features: [{ type: 'Feature', geometry: currentRouteGeoJson, properties: {} }]
-            });
-          }
-        });
-      }
+      refreshMapSource();
     });
 
     // Reload map button

@@ -21,13 +21,13 @@ def test_alembic_single_head_unbroken_chain() -> None:
     assert len(heads) == 1, (
         f"Expected exactly 1 Alembic head revision, found {len(heads)}: {heads}"
     )
-    assert heads[0] == "d4e5f6a7b8c9", (
-        f"Expected head revision 'd4e5f6a7b8c9', got {heads[0]}"
+    assert heads[0] == "01a2b3c4d5e6", (
+        f"Expected head revision '01a2b3c4d5e6', got {heads[0]}"
     )
 
     # Verify linear revision walk from base to head without cycles or orphan nodes
     revisions = list(script.walk_revisions(base="base", head=heads[0]))
-    assert len(revisions) >= 5, f"Expected at least 5 revisions, got {len(revisions)}"
+    assert len(revisions) >= 6, f"Expected at least 6 revisions, got {len(revisions)}"
 
 
 def test_models_registered_in_metadata() -> None:

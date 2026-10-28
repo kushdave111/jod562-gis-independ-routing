@@ -1,5 +1,6 @@
 from enum import StrEnum
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -249,6 +250,10 @@ class RouteDirectionsRequest(BaseModel):
         le=3,
         description="Maximum number of alternative routes to compute (1-3, default 2)",
     )
+    vehicle_id: UUID | None = Field(
+        default=None,
+        description="Optional saved personal vehicle ID from common.user_vehicles for auto-profile & EV tuning",
+    )
 
 
 class RouteAlternative(BaseModel):
@@ -279,6 +284,14 @@ class RouteAlternative(BaseModel):
     engine_used: str = Field(
         "valhalla", description="Backing engine that computed the route (valhalla/osrm)"
     )
+    route_flag: str = Field(
+        "normal",
+        description="Machine-readable route classification flag (fastest, eco-route, shortest, normal)",
+    )
+    badge: str = Field(
+        "NORMAL",
+        description="UI display badge text (FASTEST, ECO-ROUTE, SHORTEST, NORMAL)",
+    )
 
 
 class RouteDirectionsResponse(BaseModel):
@@ -300,6 +313,14 @@ class RouteDirectionsResponse(BaseModel):
     cost_overlay: CostOverlaySummary | None = None
     engine_used: str = Field(
         "valhalla", description="Backing engine that computed the route (valhalla/osrm)"
+    )
+    route_flag: str = Field(
+        "fastest",
+        description="Machine-readable route classification flag (fastest, eco-route, shortest, normal)",
+    )
+    badge: str = Field(
+        "FASTEST",
+        description="UI display badge text (FASTEST, ECO-ROUTE, SHORTEST, NORMAL)",
     )
     pudo_routing_applied: bool = Field(
         False, description="Whether Dual-Coordinate PUDO was applied"

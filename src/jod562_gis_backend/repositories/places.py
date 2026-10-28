@@ -49,6 +49,17 @@ def _haversine_distance_meters(
     return r * c
 
 
+def _bounding_box_deg_delta(
+    radius_meters: float, lat: float, safety_factor: float = 1.2
+) -> float:
+    """Calculate bounding degree delta with safety factor for geometry GiST index pre-filtering."""
+    lat_rad = math.radians(lat)
+    deg_lat = (radius_meters / 111320.0) * safety_factor
+    cos_lat = max(math.cos(lat_rad), 0.01)
+    deg_lng = (radius_meters / (111320.0 * cos_lat)) * safety_factor
+    return max(deg_lat, deg_lng)
+
+
 class PlacesRepository(BaseRepository):
     """Repository handling all database queries and PostGIS operations for Places."""
 
@@ -75,16 +86,21 @@ class PlacesRepository(BaseRepository):
         place_type: str | None,
         center_geom: Any,
         radius_meters: float,
+        location: Coordinate | None = None,
     ) -> list[Any]:
         """Build filter expressions for either PointOfInterest or PoiBuilding."""
         conditions: list[Any] = []
         if query:
-            # Expand query with synonyms for broader category/name matching
+            # Expand query with synonyms for broader category/name/address matching
             terms = expand_query(query)
-            name_conditions = [model.place_name.ilike(f"%{t}%") for t in terms]
             from sqlalchemy import or_
 
-            conditions.append(or_(*name_conditions))
+            match_conditions = []
+            for t in terms:
+                match_conditions.append(model.place_name.ilike(f"%{t}%"))
+                if hasattr(model, "full_address"):
+                    match_conditions.append(model.full_address.ilike(f"%{t}%"))
+            conditions.append(or_(*match_conditions))
         if category_group:
             if hasattr(model, "category_group"):
                 conditions.append(model.category_group == category_group)
@@ -94,6 +110,11 @@ class PlacesRepository(BaseRepository):
         if place_type:
             conditions.append(model.place_type == place_type)
         if center_geom is not None:
+            if location is not None:
+                deg_delta = _bounding_box_deg_delta(radius_meters, location.lat)
+                conditions.append(
+                    model.geom.op("&&")(func.ST_Expand(center_geom, deg_delta))
+                )
             conditions.append(
                 func.ST_DWithin(
                     cast(model.geom, Geography),
@@ -169,6 +190,7 @@ class PlacesRepository(BaseRepository):
             place_type,
             center_geom,
             radius_meters,
+            location=location,
         )
         base_poi_stmt = select(primary_poi_model)
         if poi_conditions:
@@ -187,6 +209,7 @@ class PlacesRepository(BaseRepository):
                 place_type,
                 center_geom,
                 radius_meters,
+                location=location,
             )
             sec_stmt = select(sec_model)
             if sec_conditions:
@@ -233,6 +256,11 @@ class PlacesRepository(BaseRepository):
         if place_type:
             place_conditions.append(PlaceName.feature.ilike(f"%{place_type}%"))
         if center_geom is not None:
+            if location is not None:
+                deg_delta = _bounding_box_deg_delta(radius_meters, location.lat)
+                place_conditions.append(
+                    PlaceName.geom.op("&&")(func.ST_Expand(center_geom, deg_delta))
+                )
             place_conditions.append(
                 func.ST_DWithin(
                     cast(PlaceName.geom, Geography),
@@ -430,6 +458,10 @@ class PlacesRepository(BaseRepository):
             center_geom = func.ST_SetSRID(
                 func.ST_MakePoint(location.lng, location.lat), 4326
             )
+            deg_delta = _bounding_box_deg_delta(radius_meters, location.lat)
+            conditions.append(
+                PlaceName.geom.op("&&")(func.ST_Expand(center_geom, deg_delta))
+            )
             conditions.append(
                 func.ST_DWithin(
                     cast(PlaceName.geom, Geography),
@@ -464,57 +496,20 @@ class PlacesRepository(BaseRepository):
         center_geom = func.ST_SetSRID(
             func.ST_MakePoint(location.lng, location.lat), 4326
         )
+        deg_delta = _bounding_box_deg_delta(radius_meters, location.lat)
+        bbox_geom = func.ST_Expand(center_geom, deg_delta)
+        place_bbox_geom = func.ST_Expand(center_geom, deg_delta * 5)
 
-        # 1. Nearest POI
-        poi_stmt = (
-            select(PointOfInterest)
-            .where(
-                func.ST_DWithin(
-                    cast(PointOfInterest.geom, Geography),
-                    cast(center_geom, Geography),
-                    radius_meters,
-                )
-            )
-            .order_by(
-                func.ST_Distance(
-                    cast(PointOfInterest.geom, Geography),
-                    cast(center_geom, Geography),
-                )
-            )
-            .limit(1)
-        )
-        poi = (await self.session.execute(poi_stmt)).scalar_one_or_none()
-
-        # 2. Nearest Road
-        road_stmt = (
-            select(RoadNetwork.road_name)
-            .where(
-                func.ST_DWithin(
-                    cast(RoadNetwork.geom, Geography),
-                    cast(center_geom, Geography),
-                    radius_meters,
-                ),
-                RoadNetwork.road_name.isnot(None),
-            )
-            .order_by(
-                func.ST_Distance(
-                    cast(RoadNetwork.geom, Geography),
-                    cast(center_geom, Geography),
-                )
-            )
-            .limit(1)
-        )
-        road_name = (await self.session.execute(road_stmt)).scalar_one_or_none()
-
-        # 3. Nearest Place Name (locality/district)
+        # 1. Nearest Place Name (locality/district) -> helps resolve state partition
         place_stmt = (
             select(PlaceName)
             .where(
+                PlaceName.geom.op("&&")(place_bbox_geom),
                 func.ST_DWithin(
                     cast(PlaceName.geom, Geography),
                     cast(center_geom, Geography),
                     radius_meters * 5,
-                )
+                ),
             )
             .order_by(
                 func.ST_Distance(
@@ -525,6 +520,78 @@ class PlacesRepository(BaseRepository):
             .limit(1)
         )
         place = (await self.session.execute(place_stmt)).scalar_one_or_none()
+
+        # 2. Nearest Road (with optional state partition pruning when locality resolves state)
+        road_conditions = [
+            RoadNetwork.geom.op("&&")(bbox_geom),
+            func.ST_DWithin(
+                cast(RoadNetwork.geom, Geography),
+                cast(center_geom, Geography),
+                radius_meters,
+            ),
+            RoadNetwork.road_name.isnot(None),
+        ]
+        if place and place.state_code:
+            road_conditions.append(RoadNetwork.state_code == place.state_code.upper())
+
+        road_stmt = (
+            select(RoadNetwork.road_name)
+            .where(*road_conditions)
+            .order_by(
+                func.ST_Distance(
+                    cast(RoadNetwork.geom, Geography),
+                    cast(center_geom, Geography),
+                )
+            )
+            .limit(1)
+        )
+        road_name = (await self.session.execute(road_stmt)).scalar_one_or_none()
+
+        # Fallback if state pruning returned no road (e.g. cross-border edge)
+        if road_name is None and place and place.state_code:
+            fallback_road_stmt = (
+                select(RoadNetwork.road_name)
+                .where(
+                    RoadNetwork.geom.op("&&")(bbox_geom),
+                    func.ST_DWithin(
+                        cast(RoadNetwork.geom, Geography),
+                        cast(center_geom, Geography),
+                        radius_meters,
+                    ),
+                    RoadNetwork.road_name.isnot(None),
+                )
+                .order_by(
+                    func.ST_Distance(
+                        cast(RoadNetwork.geom, Geography),
+                        cast(center_geom, Geography),
+                    )
+                )
+                .limit(1)
+            )
+            road_name = (
+                await self.session.execute(fallback_road_stmt)
+            ).scalar_one_or_none()
+
+        # 3. Nearest POI
+        poi_stmt = (
+            select(PointOfInterest)
+            .where(
+                PointOfInterest.geom.op("&&")(bbox_geom),
+                func.ST_DWithin(
+                    cast(PointOfInterest.geom, Geography),
+                    cast(center_geom, Geography),
+                    radius_meters,
+                ),
+            )
+            .order_by(
+                func.ST_Distance(
+                    cast(PointOfInterest.geom, Geography),
+                    cast(center_geom, Geography),
+                )
+            )
+            .limit(1)
+        )
+        poi = (await self.session.execute(poi_stmt)).scalar_one_or_none()
 
         parts = [
             p for p in (poi and poi.place_name, road_name, place and place.text) if p
@@ -717,22 +784,40 @@ class PlacesRepository(BaseRepository):
         # ------------------------------------------------------------------ #
         tokens = clean_query.split()
         for model in self._get_poi_models():
-            poi_sim = func.greatest(
-                *[func.similarity(model.place_name, literal(t)) for t in sim_candidates]
-            )
-            # Base clauses: substring matches + trigram matches on expanded phrases
+            sim_exprs = []
+            for t in sim_candidates:
+                sim_exprs.append(func.similarity(model.place_name, literal(t)))
+                if hasattr(model, "full_address"):
+                    sim_exprs.append(
+                        func.similarity(
+                            func.coalesce(model.full_address, literal("")), literal(t)
+                        )
+                    )
+            poi_sim = func.greatest(*sim_exprs)
+
+            # Base clauses: substring matches + trigram matches on expanded phrases (place_name & full_address)
             poi_clauses = [model.place_name.ilike(f"%{t}%") for t in syn_terms[:8]]
             poi_clauses.extend([model.place_name.op("%")(t) for t in syn_terms[:3]])
+            if hasattr(model, "full_address"):
+                poi_clauses.extend(
+                    [model.full_address.ilike(f"%{t}%") for t in syn_terms[:8]]
+                )
+                poi_clauses.extend(
+                    [model.full_address.op("%")(t) for t in syn_terms[:3]]
+                )
 
-            # Token-aware matching for multi-word queries (e.g. 'aanand enterpriz')
-            # Matches records where all transformed tokens appear anywhere in the name
+            # Token-aware matching for multi-word queries (e.g. 'aanand enterpriz', 'apollo station road')
+            # Matches records where all transformed tokens appear anywhere in place_name or full_address
             if len(tokens) > 1:
                 token_match_clauses = []
                 for tok in tokens:
                     tok_vars = generate_phonetic_variants(tok)
-                    token_match_clauses.append(
-                        or_(*[model.place_name.ilike(f"%{v}%") for v in tok_vars])
-                    )
+                    tok_or = [model.place_name.ilike(f"%{v}%") for v in tok_vars]
+                    if hasattr(model, "full_address"):
+                        tok_or.extend(
+                            [model.full_address.ilike(f"%{v}%") for v in tok_vars]
+                        )
+                    token_match_clauses.append(or_(*tok_or))
                 poi_clauses.append(and_(*token_match_clauses))
 
             poi_text_filter = or_(*poi_clauses)
@@ -803,12 +888,50 @@ class PlacesRepository(BaseRepository):
                     p.full_address or f"{primary_text}, {secondary_text}"
                 )
 
-                # Score calculation with Prefix Boost
+                # Score calculation with Prefix Boost and Landmark Prominence Boost
                 base_text_sim = float(text_sim or 0.0)
                 if p_name.lower().startswith(clean_query.lower()):
                     base_text_sim = min(1.0, base_text_sim + 0.20)
+                elif p.full_address and p.full_address.lower().startswith(
+                    clean_query.lower()
+                ):
+                    base_text_sim = min(1.0, base_text_sim + 0.15)
 
-                score = min(1.0, _weighted_score(base_text_sim, dist_m_f))
+                p_type = (
+                    p.place_type or ("building" if model is PoiBuilding else "poi")
+                ).lower()
+                is_landmark_type = p_type in (
+                    "roundabout",
+                    "traffic_circle",
+                    "junction",
+                    "rotary",
+                    "locality",
+                    "landmark",
+                )
+                is_landmark_query = any(
+                    w in clean_query.lower()
+                    for w in (
+                        "circle",
+                        "chowk",
+                        "junction",
+                        "crossroad",
+                        "rotary",
+                        "square",
+                    )
+                )
+
+                # Prioritize true landmarks/traffic circles over commercial building/office units
+                landmark_boost = 0.0
+                if is_landmark_type:
+                    landmark_boost = 0.35 if is_landmark_query else 0.20
+                elif model is PoiBuilding or p_type == "building":
+                    if is_landmark_query and not is_landmark_type:
+                        landmark_boost = -0.10
+
+                score = min(
+                    1.0,
+                    max(0.0, _weighted_score(base_text_sim, dist_m_f) + landmark_boost),
+                )
                 poi_candidates.append(
                     GeocodeCandidate(
                         id=f"{prefix}{p.id}",

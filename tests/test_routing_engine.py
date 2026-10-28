@@ -116,6 +116,21 @@ def test_valhalla_costing_options_motorcycle():
     assert moto_opt["service_factor"] == 1.0
 
 
+def test_valhalla_costing_options_auto():
+    client = ValhallaClient()
+    options = client.build_costing_options(
+        profile=VehicleProfileType.CAR,
+        avoid_tolls=False,
+        avoid_highways=False,
+    )
+    auto_opt = options["auto"]
+    assert auto_opt["top_speed"] == 120
+    assert auto_opt["use_highways"] == 1.0
+    assert auto_opt["use_tolls"] == 1.0
+    assert auto_opt["service_penalty"] == 15
+    assert auto_opt["service_factor"] == 1.5
+
+
 @pytest.mark.asyncio
 async def test_valhalla_route_success():
     client = ValhallaClient()
@@ -1649,6 +1664,39 @@ async def test_calculate_matrix_defaults_to_valhalla_for_car():
 
 
 @pytest.mark.asyncio
+async def test_calculate_matrix_valhalla_null_cell_handling():
+    """Verify calculate_matrix safely handles Valhalla null distance/time for unreachable targets."""
+    mock_db = AsyncMock()
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    # Valhalla returns distance: null, time: null when unreachable
+    mock_valhalla.matrix.return_value = {
+        "sources_to_targets": [[{"distance": None, "time": None}]]
+    }
+    mock_osrm = AsyncMock(spec=OSRMClient)
+
+    service = RoutingService(
+        db=mock_db,
+        redis=mock_redis,
+        valhalla_client=mock_valhalla,
+        osrm_client=mock_osrm,
+    )
+    req = DistanceMatrixRequest(
+        origins=[Coordinate(lat=28.6139, lng=77.2090)],
+        destinations=[Coordinate(lat=28.6239, lng=77.2190)],
+        profile=VehicleProfileType.CAR,
+    )
+
+    resp = await service.calculate_matrix(req)
+    assert resp.engine_used == "valhalla"
+    assert resp.matrix[0][0].status == "ZERO_RESULTS"
+    assert resp.matrix[0][0].duration_seconds == 0.0
+    assert resp.matrix[0][0].distance_meters == 0.0
+
+
+@pytest.mark.asyncio
 async def test_calculate_matrix_valhalla_fallback_to_osrm_for_car():
     """Verify calculate_matrix falls back to OSRM table when Valhalla fails for car profile."""
     mock_db = AsyncMock()
@@ -1912,3 +1960,307 @@ async def test_valhalla_maneuver_bearings_and_uturn_mapping():
     assert steps[1].maneuver.bearing_before == pytest.approx(90.0, abs=1.0)
     assert steps[1].maneuver.bearing_after == pytest.approx(180.0, abs=1.0)
     assert steps[1].speed_kmh == pytest.approx(27.0, abs=0.5)
+
+
+def test_route_flags_assignment_fastest():
+    """Verify that when objective is FASTEST, primary is FASTEST and alternatives get ECO-ROUTE and SHORTEST."""
+    from jod562_gis_backend.schemas.routing import (
+        OptimizationObjective,
+        RouteAlternative,
+    )
+    from jod562_gis_backend.services.routing import RoutingService
+
+    alts = [
+        RouteAlternative(
+            summary="Alt 1",
+            total_distance_meters=125000.0,
+            total_duration_seconds=6000.0,
+            delta_distance_meters=5000.0,
+            delta_duration_seconds=500.0,
+            overview_polyline="poly1",
+            geojson={"type": "LineString", "coordinates": []},
+            legs=[],
+        ),
+        RouteAlternative(
+            summary="Alt 2",
+            total_distance_meters=119000.0,  # Shorter distance
+            total_duration_seconds=6500.0,
+            delta_distance_meters=-1000.0,
+            delta_duration_seconds=1000.0,
+            overview_polyline="poly2",
+            geojson={"type": "LineString", "coordinates": []},
+            legs=[],
+        ),
+    ]
+
+    flag, badge = RoutingService._assign_route_flags(
+        objective=OptimizationObjective.FASTEST,
+        alternatives=alts,
+    )
+    assert flag == "fastest"
+    assert badge == "FASTEST"
+    assert alts[0].route_flag == "eco-route"
+    assert alts[0].badge == "ECO-ROUTE"
+    assert alts[1].route_flag == "shortest"
+    assert alts[1].badge == "SHORTEST"
+
+
+def test_route_flags_assignment_shortest():
+    """Verify that when objective is SHORTEST, primary is SHORTEST and alternatives get FASTEST and ECO-ROUTE."""
+    from jod562_gis_backend.schemas.routing import (
+        OptimizationObjective,
+        RouteAlternative,
+    )
+    from jod562_gis_backend.services.routing import RoutingService
+
+    alts = [
+        RouteAlternative(
+            summary="Alt 1",
+            total_distance_meters=125000.0,
+            total_duration_seconds=5400.0,
+            delta_distance_meters=5000.0,
+            delta_duration_seconds=-600.0,
+            overview_polyline="poly1",
+            geojson={"type": "LineString", "coordinates": []},
+            legs=[],
+        ),
+        RouteAlternative(
+            summary="Alt 2",
+            total_distance_meters=128000.0,
+            total_duration_seconds=5800.0,
+            delta_distance_meters=8000.0,
+            delta_duration_seconds=-200.0,
+            overview_polyline="poly2",
+            geojson={"type": "LineString", "coordinates": []},
+            legs=[],
+        ),
+    ]
+
+    flag, badge = RoutingService._assign_route_flags(
+        objective=OptimizationObjective.SHORTEST,
+        alternatives=alts,
+    )
+    assert flag == "shortest"
+    assert badge == "SHORTEST"
+    assert alts[0].route_flag == "fastest"
+    assert alts[0].badge == "FASTEST"
+    assert alts[1].route_flag == "eco-route"
+    assert alts[1].badge == "ECO-ROUTE"
+
+
+def test_extract_prominent_corridor_name_expressway_priority():
+    """Verify that _extract_prominent_corridor_name prioritizes National Expressway (NE 1)
+
+    over initial departure road (Ozone Complex Internal Road), matching Google Maps corridor labeling.
+    """
+    from jod562_gis_backend.schemas.common import Coordinate
+    from jod562_gis_backend.schemas.routing import Maneuver, RouteLeg, RouteStep
+    from jod562_gis_backend.services.routing import RoutingService
+
+    coord = Coordinate(lat=22.3072, lng=73.1812)
+    dummy_maneuver = Maneuver(type="depart", location=coord)
+
+    legs = [
+        RouteLeg(
+            distance_meters=110000.0,
+            duration_seconds=4200.0,
+            start_location=coord,
+            end_location=coord,
+            steps=[
+                RouteStep(
+                    instruction="Depart Ozone Complex Internal Road",
+                    distance_meters=450.0,
+                    duration_seconds=60.0,
+                    maneuver=dummy_maneuver,
+                    name="Ozone Complex Internal Road",
+                ),
+                RouteStep(
+                    instruction="Take ramp onto NE 1",
+                    distance_meters=150.0,
+                    duration_seconds=20.0,
+                    maneuver=dummy_maneuver,
+                    name="Ramp",
+                    ref="NE 1",
+                ),
+                RouteStep(
+                    instruction="Continue onto Ahmedabad-Vadodara Expressway",
+                    distance_meters=95000.0,
+                    duration_seconds=3200.0,
+                    maneuver=dummy_maneuver,
+                    name="Ahmedabad-Vadodara Expressway",
+                    ref="NE 1",
+                ),
+                RouteStep(
+                    instruction="Take exit towards S.P. Ring Road",
+                    distance_meters=14400.0,
+                    duration_seconds=920.0,
+                    maneuver=dummy_maneuver,
+                    name="Sardar Patel Ring Road",
+                    ref="NH 48",
+                ),
+            ],
+        )
+    ]
+
+    corridor = RoutingService._extract_prominent_corridor_name(legs)
+    assert corridor is not None
+    assert "NE 1" in corridor or "Ahmedabad-Vadodara Expressway" in corridor
+    assert "Internal Road" not in corridor
+
+
+def test_extract_prominent_corridor_name_filters_internal_driveway():
+    """Verify that if all steps are driveways/internal roads, it does not pick them as a highway summary."""
+    from jod562_gis_backend.schemas.common import Coordinate
+    from jod562_gis_backend.schemas.routing import Maneuver, RouteLeg, RouteStep
+    from jod562_gis_backend.services.routing import RoutingService
+
+    coord = Coordinate(lat=22.3072, lng=73.1812)
+    dummy_maneuver = Maneuver(type="depart", location=coord)
+
+    legs = [
+        RouteLeg(
+            distance_meters=300.0,
+            duration_seconds=50.0,
+            start_location=coord,
+            end_location=coord,
+            steps=[
+                RouteStep(
+                    instruction="Depart parking driveway",
+                    distance_meters=150.0,
+                    duration_seconds=25.0,
+                    maneuver=dummy_maneuver,
+                    name="Parking Driveway",
+                ),
+                RouteStep(
+                    instruction="Continue on internal road",
+                    distance_meters=150.0,
+                    duration_seconds=25.0,
+                    maneuver=dummy_maneuver,
+                    name="Internal Road",
+                ),
+            ],
+        )
+    ]
+
+    corridor = RoutingService._extract_prominent_corridor_name(legs)
+    assert corridor is None
+
+
+@pytest.mark.asyncio
+async def test_bypass_continuity_stitching():
+    """Verify that _apply_bypass_continuity identifies when a route enters a bypass and exits prematurely,
+
+    re-routing the continuation with arterial costing and stitching the trip.
+    """
+    from jod562_gis_backend.clients.valhalla import encode_polyline6
+    from jod562_gis_backend.schemas.routing import (
+        Coordinate,
+        RouteDirectionsRequest,
+        VehicleProfileType,
+    )
+
+    dummy_db = MagicMock()
+    dummy_redis = MagicMock()
+    service = RoutingService(db=dummy_db, redis=dummy_redis)
+    service.valhalla = MagicMock()
+
+    origin = Coordinate(lat=23.0, lng=72.5)
+    dest = Coordinate(lat=22.3, lng=73.2)
+    request = RouteDirectionsRequest(
+        origin=origin,
+        destination=dest,
+        profile=VehicleProfileType.MOTORCYCLE,
+        alternatives=True,
+    )
+
+    # 1. Candidate trip where maneuver 0 is on SH, maneuver 1 is on Nadiad Ring Road, maneuver 2 exits to town
+    shape_coords = [
+        [72.50, 23.00],
+        [72.60, 22.90],
+        [72.70, 22.80],
+        [72.84, 22.72],  # Bypass entry
+        [72.85, 22.71],  # Exit to town
+        [72.86, 22.70],
+        [72.90, 22.60],
+        [73.00, 22.50],
+        [73.10, 22.40],
+        [73.20, 22.30],
+    ]
+    candidate_trip = {
+        "summary": {"length": 110.0, "time": 6000.0},
+        "legs": [
+            {
+                "summary": {"length": 110.0, "time": 6000.0},
+                "shape": encode_polyline6(shape_coords),
+                "maneuvers": [
+                    {
+                        "instruction": "Drive on SH3",
+                        "street_names": ["SH3"],
+                        "length": 45.0,
+                        "time": 2500.0,
+                        "begin_shape_index": 0,
+                        "end_shape_index": 3,
+                    },
+                    {
+                        "instruction": "Turn onto Nadiad Ring Road",
+                        "street_names": ["NH848K", "Nadiad Ring Road"],
+                        "ref": "NH848K",
+                        "length": 2.5,
+                        "time": 150.0,
+                        "begin_shape_index": 3,
+                        "end_shape_index": 4,
+                    },
+                    {
+                        "instruction": "Turn right onto SH59",
+                        "street_names": ["SH59"],
+                        "length": 62.5,
+                        "time": 3350.0,
+                        "begin_shape_index": 4,
+                        "end_shape_index": 9,
+                    },
+                ],
+            }
+        ],
+    }
+
+    # Mock Valhalla route for continuation from bypass entry
+    cont_shape_coords = [
+        [72.84, 22.72],
+        [72.83, 22.71],
+        [72.85, 22.60],
+        [73.00, 22.50],
+        [73.20, 22.30],
+    ]
+    service.valhalla.route = AsyncMock(
+        return_value={
+            "trip": {
+                "summary": {"length": 65.0, "time": 3000.0},
+                "legs": [
+                    {
+                        "summary": {"length": 65.0, "time": 3000.0},
+                        "shape": encode_polyline6(cont_shape_coords),
+                        "maneuvers": [
+                            {
+                                "instruction": "Continue on NH848K to NH48",
+                                "street_names": ["NH848K", "NH48"],
+                                "length": 65.0,
+                                "time": 3000.0,
+                                "begin_shape_index": 0,
+                                "end_shape_index": 4,
+                            }
+                        ],
+                    }
+                ],
+            }
+        }
+    )
+
+    stitched = await service._apply_bypass_continuity(
+        candidate_trip, [origin, dest], request
+    )
+    assert stitched is not None
+    assert stitched["summary"]["length"] == 45.0 + 65.0
+    assert stitched["summary"]["time"] == 2500.0 + 3000.0
+    assert len(stitched["legs"][0]["maneuvers"]) == 2
+    assert stitched["legs"][0]["maneuvers"][0]["instruction"] == "Drive on SH3"
+    assert "NH48" in stitched["legs"][0]["maneuvers"][1]["street_names"]

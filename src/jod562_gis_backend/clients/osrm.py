@@ -168,4 +168,23 @@ class OSRMClient(BaseHTTPClient):
         return cast(dict[str, Any], data)
 
 
-__all__ = ["OSRMClient"]
+_osrm_client_instance: OSRMClient | None = None
+
+
+def get_osrm_client() -> OSRMClient:
+    """Return a shared, persistent connection-pooled OSRMClient singleton."""
+    global _osrm_client_instance
+    if _osrm_client_instance is None:
+        _osrm_client_instance = OSRMClient()
+    return _osrm_client_instance
+
+
+async def close_osrm_client() -> None:
+    """Gracefully close the shared OSRMClient session on shutdown."""
+    global _osrm_client_instance
+    if _osrm_client_instance is not None:
+        await _osrm_client_instance.close()
+        _osrm_client_instance = None
+
+
+__all__ = ["OSRMClient", "close_osrm_client", "get_osrm_client"]
