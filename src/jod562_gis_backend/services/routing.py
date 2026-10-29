@@ -120,6 +120,31 @@ class RoutingService(BaseGISService):
     dual-coordinate PUDO, Indian cost overlays, and road network lookups.
     """
 
+    async def _compute_elevation_summary(
+        self, overview_polyline: str
+    ) -> tuple[float | None, float | None, bool | None]:
+        """Compute ascent, descent, and steep grade warning along route overview polyline."""
+        if not overview_polyline:
+            return None, None, None
+        try:
+            from jod562_gis_backend.core.config import get_settings
+            from jod562_gis_backend.services.elevation import get_elevation_service
+
+            elev_svc = get_elevation_service(get_settings())
+            coords = elev_svc.parse_polyline_coordinates(overview_polyline)
+            if len(coords) >= 2:
+                prof = await elev_svc.get_elevation_profile(
+                    coords, sample_distance_m=100.0
+                )
+                return (
+                    prof.summary.total_ascent_m,
+                    prof.summary.total_descent_m,
+                    prof.summary.steep_grade_warning,
+                )
+        except Exception as e:
+            logger.warning(f"Route elevation calculation failed: {e}")
+        return None, None, None
+
     def __init__(
         self,
         db: AsyncSession,
@@ -1248,6 +1273,12 @@ class RoutingService(BaseGISService):
             primary_dist_m=total_dist_m,
         )
 
+        ascent_m, descent_m, steep_warn = None, None, None
+        if getattr(request, "elevation", False):
+            ascent_m, descent_m, steep_warn = await self._compute_elevation_summary(
+                overview_polyline
+            )
+
         return RouteDirectionsResponse(
             summary=summary_text,
             total_distance_meters=round(total_dist_m, 1),
@@ -1261,6 +1292,9 @@ class RoutingService(BaseGISService):
             badge=primary_badge,
             pudo_routing_applied=False,
             alternatives=alternatives_list,
+            ascent_meters=ascent_m,
+            descent_meters=descent_m,
+            steep_grade_warning=steep_warn,
         )
 
     def _parse_osrm_route_data(
@@ -1465,6 +1499,12 @@ class RoutingService(BaseGISService):
             primary_dist_m=total_dist_m,
         )
 
+        ascent_m, descent_m, steep_warn = None, None, None
+        if getattr(request, "elevation", False):
+            ascent_m, descent_m, steep_warn = await self._compute_elevation_summary(
+                overview_polyline
+            )
+
         return RouteDirectionsResponse(
             summary=summary_text,
             total_distance_meters=round(total_dist_m, 1),
@@ -1478,6 +1518,9 @@ class RoutingService(BaseGISService):
             badge=primary_badge,
             pudo_routing_applied=False,
             alternatives=alternatives_list,
+            ascent_meters=ascent_m,
+            descent_meters=descent_m,
+            steep_grade_warning=steep_warn,
         )
 
     async def _handle_dual_coordinate_pudo(

@@ -505,6 +505,7 @@ class MapTileService(BaseGISService):
         api_key: str | None = None,
         style_id: str = "light",
         buildings_3d: bool = False,
+        terrain_3d: bool = False,
     ) -> dict[str, Any]:
         clean_base = base_url.rstrip("/")
         tile_url = f"{clean_base}/{{z}}/{{x}}/{{y}}.pbf"
@@ -516,6 +517,7 @@ class MapTileService(BaseGISService):
             clean_base=clean_base,
             tile_url=tile_url,
             buildings_3d=buildings_3d,
+            terrain_3d=terrain_3d,
         )
 
     async def purge_tile_cache(

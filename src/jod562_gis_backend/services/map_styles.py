@@ -6,6 +6,7 @@ def get_mapbox_style(
     clean_base: str = "",
     tile_url: str = "",
     buildings_3d: bool = False,
+    terrain_3d: bool = False,
 ) -> dict[str, Any]:
     """Build and return Mapbox GL Style Specification (v8) by style identifier.
 
@@ -31,8 +32,23 @@ def get_mapbox_style(
     elif normalized in ("satellite", "sentinel2", "sentinel-2", "pure-satellite"):
         return _build_pure_satellite_style(clean_base, tile_url=tile_url)
     elif normalized in ("topo", "topographic"):
-        return _build_topo_style(clean_base, tile_url, buildings_3d=buildings_3d)
-    return _build_light_style(clean_base, tile_url, buildings_3d=buildings_3d)
+        style = _build_topo_style(clean_base, tile_url, buildings_3d=buildings_3d)
+    else:
+        style = _build_light_style(clean_base, tile_url, buildings_3d=buildings_3d)
+
+    if terrain_3d:
+        if "sources" not in style:
+            style["sources"] = {}
+        if "terrain-rgb" not in style["sources"]:
+            style["sources"]["terrain-rgb"] = {
+                "type": "raster-dem",
+                "tiles": [f"{clean_base}/terrain/{{z}}/{{x}}/{{y}}.webp"],
+                "tileSize": 256,
+                "maxzoom": 14,
+                "encoding": "mapbox",
+            }
+        style["terrain"] = {"source": "terrain-rgb", "exaggeration": 1.2}
+    return style
 
 
 _POI_ICON_EXPR: list[Any] = [
@@ -1117,7 +1133,14 @@ def _build_light_style(
                 "tiles": [tile_url],
                 "minzoom": 0,
                 "maxzoom": 22,
-            }
+            },
+            "terrain-rgb": {
+                "type": "raster-dem",
+                "tiles": [f"{clean_base}/terrain/{{z}}/{{x}}/{{y}}.webp"],
+                "tileSize": 256,
+                "maxzoom": 14,
+                "encoding": "mapbox",
+            },
         },
         "layers": [
             {
@@ -1341,7 +1364,14 @@ def _build_dark_style(
                 "tiles": [tile_url],
                 "minzoom": 0,
                 "maxzoom": 22,
-            }
+            },
+            "terrain-rgb": {
+                "type": "raster-dem",
+                "tiles": [f"{clean_base}/terrain/{{z}}/{{x}}/{{y}}.webp"],
+                "tileSize": 256,
+                "maxzoom": 14,
+                "encoding": "mapbox",
+            },
         },
         "layers": [
             {
@@ -1637,13 +1667,32 @@ def _build_topo_style(
                 "tiles": [tile_url],
                 "minzoom": 0,
                 "maxzoom": 22,
-            }
+            },
+            "terrain-rgb": {
+                "type": "raster-dem",
+                "tiles": [f"{clean_base}/terrain/{{z}}/{{x}}/{{y}}.webp"],
+                "tileSize": 256,
+                "maxzoom": 14,
+                "encoding": "mapbox",
+            },
         },
         "layers": [
             {
                 "id": "background",
                 "type": "background",
                 "paint": {"background-color": "#f5f0e6"},
+            },
+            {
+                "id": "terrain-hillshade",
+                "type": "hillshade",
+                "source": "terrain-rgb",
+                "layout": {"visibility": "visible"},
+                "paint": {
+                    "hillshade-shadow-color": "#3f3b38",
+                    "hillshade-highlight-color": "#ffffff",
+                    "hillshade-accent-color": "#5b664d",
+                    "hillshade-exaggeration": 0.6,
+                },
             },
             {
                 "id": "lulc",

@@ -262,9 +262,13 @@
     const isAuth = elAuthEnabledToggle.checked;
     const apiKey = (elInputApiKey.value || '').trim();
     const el3dToggle = document.getElementById('layer-buildings-3d');
+    const elTerrainToggle = document.getElementById('layer-terrain-3d');
 
     if (el3dToggle && el3dToggle.checked) {
       params.push('buildings_3d=true');
+    }
+    if (elTerrainToggle && elTerrainToggle.checked) {
+      params.push('terrain_3d=true');
     }
     if (isAuth && apiKey) {
       params.push('api_key=' + encodeURIComponent(apiKey));
@@ -1861,6 +1865,36 @@
         }
       });
     });
+
+    const elTerrainToggle = document.getElementById('layer-terrain-3d');
+    if (elTerrainToggle) {
+      elTerrainToggle.addEventListener('change', () => {
+        if (!map) return;
+        if (elTerrainToggle.checked) {
+          if (!map.getSource('terrain-rgb')) {
+            map.addSource('terrain-rgb', {
+              type: 'raster-dem',
+              tiles: [window.location.origin + '/v1/tiles/terrain/{z}/{x}/{y}.webp'],
+              tileSize: 256,
+              maxzoom: 14,
+              encoding: 'mapbox'
+            });
+          }
+          try {
+            map.setTerrain({ source: 'terrain-rgb', exaggeration: 1.2 });
+            if (map.getPitch() < 30) {
+              map.easeTo({ pitch: 55, duration: 800 });
+            }
+          } catch (e) {
+            console.warn('Terrain activation notice:', e);
+          }
+        } else {
+          try {
+            map.setTerrain(null);
+          } catch (e) {}
+        }
+      });
+    }
 
     // Bookmarks fly-to
     document.querySelectorAll('.chip-item[data-flyto]').forEach((chip) => {

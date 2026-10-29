@@ -129,6 +129,14 @@ class Settings(BaseSettings):
     SENTINEL2_WATERMARK_TEXT: str = "JOD562 EVALUATION ONLY"
     SENTINEL2_CACHE_TTL_SECONDS: int = 604800  # 7 days
 
+    # Self-Hosted Terrain-RGB Elevation Tile Configuration
+    TERRAIN_MBTILES_PATH: str | None = "data/tiles/terrain_india.mbtiles"
+    TERRAIN_MAX_ZOOM: int = 14
+    TERRAIN_CACHE_TTL_SECONDS: int = 604800  # 7 days
+    VALHALLA_CIRCUIT_BREAKER_FAILURES: int = 3
+    VALHALLA_CIRCUIT_BREAKER_COOLDOWN_SECONDS: float = 15.0
+    ELEVATION_SAMPLE_DEFAULT_INTERVAL_METERS: float = 100.0
+
     # Routing Engine Configurations
     VALHALLA_URL: str | None = "http://localhost:8012"
     VALHALLA_TIMEOUT_SECONDS: float = 10.0
