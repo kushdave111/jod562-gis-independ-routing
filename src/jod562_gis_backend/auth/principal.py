@@ -10,6 +10,8 @@ class UserContext(BaseModel):
     role: str = "consumer"
     org_id: str | None = None
     tenant_id: str | None = None
+    gis_driver_id: str | None = None
+    key_id: str | None = None
     jti: str | None = None
     issued_at: int | None = None
     expires_at: int | None = None
@@ -30,18 +32,32 @@ class AuthPrincipal(BaseModel):
 
     @property
     def tenant_id(self) -> str | None:
-        if self.user:
+        if self.user and self.user.tenant_id:
             return self.user.tenant_id
-        if self.api_key:
+        if self.api_key and self.api_key.tenant_id:
             return self.api_key.tenant_id
         return None
 
     @property
     def org_id(self) -> str | None:
-        if self.user:
+        if self.user and self.user.org_id:
             return self.user.org_id
-        if self.api_key:
+        if self.api_key and self.api_key.org_id:
             return self.api_key.org_id
+        return None
+
+    @property
+    def gis_driver_id(self) -> str | None:
+        if self.user and self.user.gis_driver_id:
+            return self.user.gis_driver_id
+        return None
+
+    @property
+    def key_id(self) -> str | None:
+        if self.user and self.user.key_id:
+            return self.user.key_id
+        if self.api_key and self.api_key.key_id:
+            return self.api_key.key_id
         return None
 
     @property

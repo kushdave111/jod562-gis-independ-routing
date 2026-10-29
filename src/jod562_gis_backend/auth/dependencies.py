@@ -163,24 +163,52 @@ async def get_current_principal(
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
     api_key: Annotated[str | None, Query(description="API Key for GIS clients")] = None,
 ) -> AuthPrincipal:
+    resolved_api_key = x_api_key or api_key
+    api_key_ctx: ApiKeyContext | None = None
+    if resolved_api_key and resolved_api_key.strip():
+        api_key_ctx = await verify_api_key(redis, resolved_api_key.strip(), db=db)
+        request.state.api_key_ctx = api_key_ctx
+        check_client_restrictions(api_key_ctx, request)
+
     # 1. Check for Bearer token first
     if authorization and authorization.startswith("Bearer "):
         user = await get_current_user(redis, response, authorization)
+        if api_key_ctx:
+            # First-party check: jod-driver-app waives tenant mismatch requirement
+            is_first_party = (
+                getattr(user, "key_id", None) == "jod-driver-app"
+                or getattr(api_key_ctx, "key_id", None) == "jod-driver-app"
+                or getattr(api_key_ctx, "app_key_id", None) == "jod-driver-app"
+            )
+            # If token lacks org_id, inherit from API key
+            if not user.org_id and api_key_ctx.org_id:
+                user = user.model_copy(
+                    update={
+                        "org_id": api_key_ctx.org_id,
+                        "tenant_id": user.tenant_id or api_key_ctx.tenant_id,
+                    }
+                )
+            elif (
+                user.org_id
+                and api_key_ctx.org_id
+                and user.org_id != api_key_ctx.org_id
+                and not is_first_party
+                and user.token_type in ("org", "sdk")
+            ):
+                raise InsufficientPermissionsError(
+                    f"Organization token tenant ('{user.org_id}') does not match presenting API key tenant ('{api_key_ctx.org_id}')"
+                )
+
         request.state.user = user
-        request.state.org_id = user.org_id
-        org_id_ctx.set(user.org_id)
-        return AuthPrincipal(user=user)
+        effective_org = user.org_id or (api_key_ctx.org_id if api_key_ctx else None)
+        request.state.org_id = effective_org
+        org_id_ctx.set(effective_org)
+        return AuthPrincipal(user=user, api_key=api_key_ctx)
 
     # 2. Check for API key
-    resolved_api_key = x_api_key or api_key
-    if resolved_api_key:
-        api_key_ctx = await verify_api_key(redis, resolved_api_key.strip(), db=db)
-        request.state.api_key_ctx = api_key_ctx
+    if api_key_ctx:
         request.state.org_id = api_key_ctx.org_id
         org_id_ctx.set(api_key_ctx.org_id)
-
-        check_client_restrictions(api_key_ctx, request)
-
         return AuthPrincipal(api_key=api_key_ctx)
 
     raise MissingAuthError(
@@ -262,8 +290,14 @@ async def get_dual_auth_principal(
     token_claims = verify_gis_token(raw_token)
 
     # 3. Branch on token_type and enforce tenant cross-validation
-    if token_claims.token_type == "org":
-        if token_claims.org_id != api_key_ctx.org_id:
+    is_first_party = (
+        getattr(token_claims, "key_id", None) == "jod-driver-app"
+        or getattr(api_key_ctx, "key_id", None) == "jod-driver-app"
+        or getattr(api_key_ctx, "app_key_id", None) == "jod-driver-app"
+    )
+
+    if token_claims.token_type in ("org", "sdk"):
+        if not is_first_party and token_claims.org_id != api_key_ctx.org_id:
             raise InsufficientPermissionsError(
                 f"Organization token tenant ('{token_claims.org_id}') does not match presenting API key tenant ('{api_key_ctx.org_id}')"
             )

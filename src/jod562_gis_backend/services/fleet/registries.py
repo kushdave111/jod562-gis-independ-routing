@@ -95,11 +95,13 @@ async def create_driver(
         actor_role=actor_role,
         new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
     )
+    driver_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+    driver_dict["driver_id"] = str(driver.id)
     _dispatch_bg_webhook(
         session,
         org_id,
         "driver.created",
-        DriverResponse.model_validate(driver).model_dump(mode="json"),
+        driver_dict,
     )
     return driver
 
@@ -156,11 +158,13 @@ async def create_drivers_batch(
                 "phone": driver.phone,
             },
         )
+        driver_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+        driver_dict["driver_id"] = str(driver.id)
         _dispatch_bg_webhook(
             session,
             org_id,
             "driver.created",
-            DriverResponse.model_validate(driver).model_dump(mode="json"),
+            driver_dict,
         )
 
     return created_drivers
@@ -232,6 +236,7 @@ async def update_driver(
         new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
     )
     driver_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+    driver_dict["driver_id"] = str(driver.id)
     _dispatch_bg_webhook(session, org_id, "driver.updated", driver_dict)
     if data.status is not None and data.status != old_state["status"]:
         _dispatch_bg_webhook(
@@ -278,6 +283,7 @@ async def replace_driver(
         new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
     )
     driver_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+    driver_dict["driver_id"] = str(driver.id)
     _dispatch_bg_webhook(session, org_id, "driver.updated", driver_dict)
     if data.status != old_state["status"]:
         _dispatch_bg_webhook(
@@ -319,11 +325,13 @@ async def delete_driver(
         old_state={"status": old_status},
         new_state={"status": "inactive"},
     )
+    del_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+    del_dict["driver_id"] = str(driver.id)
     _dispatch_bg_webhook(
         session,
         org_id,
         "driver.deleted",
-        DriverResponse.model_validate(driver).model_dump(mode="json"),
+        del_dict,
     )
     return driver
 

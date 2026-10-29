@@ -442,6 +442,7 @@ async def dispatch_webhook_event(
         "status": payload.get("status", "success"),
         "timestamp": int(time.time()),
         "data": payload,
+        **payload,
     }
     payload_bytes = orjson.dumps(envelope)
 
@@ -510,6 +511,7 @@ async def dispatch_system_webhook(
         "status": payload.get("status", "success"),
         "timestamp": int(time.time()),
         "data": payload,
+        **payload,
     }
     payload_bytes = orjson.dumps(envelope)
 

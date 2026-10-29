@@ -59,6 +59,15 @@ def _dispatch_task_webhook(
     if org_id:
         try:
             payload = TaskResponse.model_validate(task).model_dump(mode="json")
+            payload["task_id"] = str(task.id)
+            payload["driver_id"] = (
+                str(task.assigned_driver_id) if task.assigned_driver_id else None
+            )
+            payload["vehicle_id"] = (
+                str(task.assigned_vehicle_id) if task.assigned_vehicle_id else None
+            )
+            payload["pickup_address"] = task.pickup_address
+            payload["dropoff_address"] = task.dropoff_address
             asyncio.create_task(
                 dispatch_webhook_event(
                     session=session,
@@ -252,7 +261,14 @@ async def transition_task_status(
     target_status = req.status.lower()
     old_status = task.status.lower()
 
-    if old_status == target_status:
+    is_reassignment = (
+        old_status == "assigned"
+        and target_status == "assigned"
+        and req.driver_id is not None
+        and str(req.driver_id) != str(task.assigned_driver_id)
+    )
+
+    if old_status == target_status and not is_reassignment:
         return task
 
     old_state = {
@@ -263,11 +279,20 @@ async def transition_task_status(
     }
 
     # -------------------------------------------------------------
-    # 1. created -> assigned
+    # 1. created -> assigned (or reassignment)
     # -------------------------------------------------------------
-    if old_status == "created" and target_status == "assigned":
+    if (old_status == "created" and target_status == "assigned") or is_reassignment:
         if not req.driver_id:
             raise BadRequestError("Transition to 'assigned' requires 'driver_id'")
+
+        # Restore previous driver availability on reassignment
+        if is_reassignment and task.assigned_driver_id:
+            try:
+                prev_driver = await get_driver(session, task.assigned_driver_id)
+                if prev_driver.status == "active_on_trip":
+                    prev_driver.status = "available"
+            except Exception:  # noqa: BLE001
+                pass
 
         driver = await get_driver(session, req.driver_id)
         assigned_vehicle_id = req.vehicle_id or driver.current_vehicle_id
@@ -406,7 +431,7 @@ async def transition_task_status(
     )
 
     event_map = {
-        "assigned": "task.assigned",
+        "assigned": "task.reassigned" if is_reassignment else "task.assigned",
         "en_route": "task.en_route",
         "completed": "task.completed",
         "cancelled": "task.cancelled",
