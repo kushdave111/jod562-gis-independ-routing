@@ -42,12 +42,11 @@ def get_mapbox_style(
         if "terrain-rgb" not in style["sources"]:
             style["sources"]["terrain-rgb"] = {
                 "type": "raster-dem",
-                "tiles": [f"{clean_base}/terrain/{{z}}/{{x}}/{{y}}.webp"],
+                "url": f"{clean_base}/terrain/tilejson.json",
                 "tileSize": 256,
-                "maxzoom": 14,
                 "encoding": "mapbox",
             }
-        style["terrain"] = {"source": "terrain-rgb", "exaggeration": 1.2}
+        style["terrain"] = {"source": "terrain-rgb", "exaggeration": 1.5}
     return style
 
 
@@ -1136,9 +1135,8 @@ def _build_light_style(
             },
             "terrain-rgb": {
                 "type": "raster-dem",
-                "tiles": [f"{clean_base}/terrain/{{z}}/{{x}}/{{y}}.webp"],
+                "url": f"{clean_base}/terrain/tilejson.json",
                 "tileSize": 256,
-                "maxzoom": 14,
                 "encoding": "mapbox",
             },
         },
@@ -1367,9 +1365,8 @@ def _build_dark_style(
             },
             "terrain-rgb": {
                 "type": "raster-dem",
-                "tiles": [f"{clean_base}/terrain/{{z}}/{{x}}/{{y}}.webp"],
+                "url": f"{clean_base}/terrain/tilejson.json",
                 "tileSize": 256,
-                "maxzoom": 14,
                 "encoding": "mapbox",
             },
         },
@@ -1670,9 +1667,8 @@ def _build_topo_style(
             },
             "terrain-rgb": {
                 "type": "raster-dem",
-                "tiles": [f"{clean_base}/terrain/{{z}}/{{x}}/{{y}}.webp"],
+                "url": f"{clean_base}/terrain/tilejson.json",
                 "tileSize": 256,
-                "maxzoom": 14,
                 "encoding": "mapbox",
             },
         },

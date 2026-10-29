@@ -462,9 +462,7 @@ async def dispatch_webhook_event(
     # Global System Forwarder: Forward to App Backend if configured
     from jod562_gis_backend.core.config import settings
 
-    app_backend_url = getattr(settings, "APP_TEAM_WEBHOOK_ENDPOINT", None) or getattr(
-        settings, "APP_TEAM_USAGE_ENDPOINT", None
-    )
+    app_backend_url = getattr(settings, "APP_TEAM_WEBHOOK_ENDPOINT", None)
     if app_backend_url:
         asyncio.create_task(
             _send_app_backend_webhook(
@@ -488,9 +486,7 @@ async def dispatch_system_webhook(
     """Dispatch an event directly to the central App Backend system webhook endpoint."""
     from jod562_gis_backend.core.config import settings
 
-    app_backend_url = getattr(settings, "APP_TEAM_WEBHOOK_ENDPOINT", None) or getattr(
-        settings, "APP_TEAM_USAGE_ENDPOINT", None
-    )
+    app_backend_url = getattr(settings, "APP_TEAM_WEBHOOK_ENDPOINT", None)
     if not app_backend_url:
         return False
 

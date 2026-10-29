@@ -387,15 +387,18 @@ async def get_satellite_raster_tile(
 
 @router.get("/terrain/tilejson.json")
 @router.get("/terrain/tilejson")
-async def get_terrain_tilejson(request: Request) -> dict[str, Any]:
+async def get_terrain_tilejson(
+    request: Request,
+    service: TerrainTileServiceDep,
+) -> dict[str, Any]:
     """Return TileJSON 3.0.0 specification for MapLibre 3D Terrain & Hillshading."""
     base_url = str(request.base_url).rstrip("/") + "/v1/tiles"
     return {
         "tilejson": "3.0.0",
         "name": "JOD562 India 3D Terrain-RGB",
         "format": "webp",
-        "minzoom": 0,
-        "maxzoom": 14,
+        "minzoom": service.min_zoom,
+        "maxzoom": service.max_zoom,
         "bounds": [68.1, 6.7, 97.4, 35.7],
         "tiles": [f"{base_url}/terrain/{{z}}/{{x}}/{{y}}.webp"],
     }

@@ -63,6 +63,8 @@ class TerrainTileService:
         self.redis = redis_client
         self._db_conn: sqlite3.Connection | None = None
         self._mbtiles_path: Path | None = None
+        self._min_zoom: int | None = None
+        self._max_zoom: int | None = None
         self._l1_cache: OrderedDict[tuple[int, int, int], Image.Image] = OrderedDict()
         self._max_l1_tiles = max_l1_tiles
         self._init_mbtiles()
@@ -82,18 +84,60 @@ class TerrainTileService:
                 conn.execute("PRAGMA cache_size = -64000;")  # 64MB cache
                 conn.execute("PRAGMA mmap_size = 1073741824;")  # 1GB memory mapping
                 self._db_conn = conn
-                logger.info(f"Loaded enterprise Terrain-RGB MBTiles from {p}")
+                self._load_zoom_bounds(conn)
+                logger.info(
+                    f"Loaded enterprise Terrain-RGB MBTiles from {p} (zooms {self.min_zoom}..{self.max_zoom})"
+                )
             except Exception as e:
                 logger.warning(f"Failed to open Terrain MBTiles at {p}: {e}")
                 self._db_conn = None
         else:
             logger.info(f"Terrain MBTiles not found at {p}. Will serve on fallback.")
 
+    def _load_zoom_bounds(self, conn: sqlite3.Connection) -> None:
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT name, value FROM metadata WHERE name IN ('minzoom', 'maxzoom');"
+            )
+            meta = dict(cursor.fetchall())
+            if "minzoom" in meta and meta["minzoom"] is not None:
+                self._min_zoom = int(meta["minzoom"])
+            if "maxzoom" in meta and meta["maxzoom"] is not None:
+                self._max_zoom = int(meta["maxzoom"])
+
+            if self._min_zoom is None or self._max_zoom is None:
+                cursor.execute("SELECT MIN(zoom_level), MAX(zoom_level) FROM tiles;")
+                row = cursor.fetchone()
+                if row and row[0] is not None and row[1] is not None:
+                    if self._min_zoom is None:
+                        self._min_zoom = int(row[0])
+                    if self._max_zoom is None:
+                        self._max_zoom = int(row[1])
+        except Exception as e:
+            logger.warning(f"Could not load terrain zoom bounds from MBTiles: {e}")
+
     @property
     def is_available(self) -> bool:
         if self._db_conn is None:
             self._init_mbtiles()
         return self._db_conn is not None
+
+    @property
+    def min_zoom(self) -> int:
+        if not self.is_available:
+            return 0
+        return self._min_zoom if self._min_zoom is not None else 0
+
+    @property
+    def max_zoom(self) -> int:
+        if not self.is_available:
+            return self.settings.TERRAIN_MAX_ZOOM
+        return (
+            self._max_zoom
+            if self._max_zoom is not None
+            else self.settings.TERRAIN_MAX_ZOOM
+        )
 
     def _read_tile_from_mbtiles(self, z: int, x: int, y: int) -> bytes | None:
         """Read raw tile bytes from MBTiles using TMS coordinate translation."""
@@ -214,7 +258,10 @@ class TerrainTileService:
         clamped_lat = max(-85.0511, min(85.0511, lat))
         clamped_lon = max(-180.0, min(180.0, lon))
 
-        for z in range(target_zoom, 5, -1):
+        start_zoom = min(target_zoom, self.max_zoom)
+        end_zoom = max(0, self.min_zoom) - 1
+
+        for z in range(start_zoom, end_zoom, -1):
             n = 1 << z
             world_x = (clamped_lon + 180.0) / 360.0 * n * 256.0
             lat_rad = math.radians(clamped_lat)

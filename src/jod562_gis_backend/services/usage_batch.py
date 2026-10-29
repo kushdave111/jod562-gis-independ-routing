@@ -431,9 +431,7 @@ async def flush_usage_batch(
         redis, events_buffer_key, max_count=settings.USAGE_EVENT_MAX_BATCH_SIZE
     )
 
-    app_team_endpoint = settings.APP_TEAM_USAGE_ENDPOINT or getattr(
-        settings, "APP_TEAM_WEBHOOK_ENDPOINT", None
-    )
+    app_team_endpoint = getattr(settings, "APP_TEAM_WEBHOOK_ENDPOINT", None)
     if app_team_endpoint:
         if events:
             sem = asyncio.Semaphore(10)
@@ -461,7 +459,7 @@ async def flush_usage_batch(
     else:
         if events:
             logger.debug(
-                "Neither APP_TEAM_WEBHOOK_ENDPOINT nor APP_TEAM_USAGE_ENDPOINT is configured; skipping external sync for %d event(s)",
+                "APP_TEAM_WEBHOOK_ENDPOINT is not configured; skipping external sync for %d event(s)",
                 len(events),
             )
 

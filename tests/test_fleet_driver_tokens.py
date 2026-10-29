@@ -11,7 +11,7 @@ from httpx import ASGITransport, AsyncClient
 
 from jod562_gis_backend.api.deps import get_db_session, get_read_db_session, get_redis
 from jod562_gis_backend.auth.api_key import hash_api_key
-from jod562_gis_backend.auth.jwt import verify_gis_token
+from jod562_gis_backend.auth.jwt import verify_gis_token, verify_user_token
 from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exceptions import (
     InvalidTokenError,
@@ -112,6 +112,21 @@ def test_driver_token_validation_success(rsa_keypair: tuple[str, str]):
     assert user_ctx.key_id == "jod-driver-app"
 
 
+def test_driver_token_validation_driver_app_token_type(rsa_keypair: tuple[str, str]):
+    private_pem, _ = rsa_keypair
+    driver_id = str(uuid.uuid4())
+    token = make_driver_jwt(
+        private_pem, gis_driver_id=driver_id, org_id="org_15", token_type="driver_app"
+    )
+
+    user_ctx = verify_gis_token(token)
+    assert user_ctx.token_type == "driver_app"
+    assert user_ctx.role == "driver"
+    assert user_ctx.org_id == "org_15"
+    assert user_ctx.gis_driver_id == driver_id
+    assert user_ctx.key_id == "jod-driver-app"
+
+
 def test_driver_token_validation_invalid_aud(rsa_keypair: tuple[str, str]):
     private_pem, _ = rsa_keypair
     token = make_driver_jwt(
@@ -161,6 +176,37 @@ def test_driver_token_validation_missing_gis_driver_id(rsa_keypair: tuple[str, s
     token = make_driver_jwt(private_pem, gis_driver_id="", extra={"gis_driver_id": ""})
     with pytest.raises(InvalidTokenError, match="missing required 'gis_driver_id'"):
         verify_gis_token(token)
+
+
+@pytest.mark.asyncio
+async def test_user_driver_token_with_long_expiry_accepted(
+    rsa_keypair: tuple[str, str],
+):
+    private_pem, _ = rsa_keypair
+    driver_id = str(uuid.uuid4())
+    now = int(time.time())
+    # Standard user login token: token_type=user, 30 days expiry, sub=18, gis_driver_id
+    payload = {
+        "token_type": "user",
+        "tokenType": "user",
+        "user_id": "18",
+        "userId": "18",
+        "sub": "18",
+        "role": "driver",
+        "org_id": "2",
+        "orgId": "2",
+        "gis_driver_id": driver_id,
+        "iat": now,
+        "exp": now + 2592000,
+    }
+    raw_jwt = jwt.encode(payload, private_pem, algorithm="RS256")
+    fake_redis = InMemoryFakeRedis()
+    user_ctx = await verify_user_token(fake_redis, raw_jwt)
+    assert user_ctx.token_type == "user"
+    assert user_ctx.user_id == "18"
+    assert user_ctx.role == "driver"
+    assert user_ctx.org_id == "2"
+    assert user_ctx.gis_driver_id == driver_id
 
 
 # =========================================================================

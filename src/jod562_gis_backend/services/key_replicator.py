@@ -180,6 +180,11 @@ async def replicate_key_data(
             "Evicted revoked/inactive API key hash %s from Redis", key_hash[:12]
         )
     else:
+        is_plat = record.key_type in ("platform", "internal") or record.app_key_id in (
+            "jod-platform",
+            "jod-portal",
+            "jod-driver-app",
+        )
         ctx = ApiKeyContext(
             key_id=str(record.id),
             app_key_id=record.app_key_id,
@@ -187,6 +192,7 @@ async def replicate_key_data(
             org_id=record.org_id,
             tenant_id=record.tenant_id,
             is_revoked=record.is_revoked,
+            is_platform_key=is_plat,
             monthly_quota=record.monthly_quota,
             monthly_usage=record.monthly_usage,
             status=record.status,

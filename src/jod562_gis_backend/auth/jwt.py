@@ -14,7 +14,7 @@ from jod562_gis_backend.core.exceptions import InvalidTokenError, TokenRevokedEr
 
 logger = logging.getLogger(__name__)
 
-TokenType = Literal["user", "org", "sdk"]
+TokenType = Literal["user", "org", "sdk", "driver_app"]
 GISTokenClaims = UserContext
 
 
@@ -27,6 +27,11 @@ def _get_jwks_client_for_url(
         cache_keys=True,
         max_cached_keys=max_cached_keys,
         lifespan=lifespan,
+        headers={
+            "ngrok-skip-browser-warning": "true",
+            "User-Agent": "JOD562-GIS-Backend/1.0",
+        },
+        cooldown_duration=1,
     )
 
 
@@ -103,11 +108,14 @@ def decode_jwt_token(token: str) -> dict[str, Any]:
     verify_iss = bool(settings.JWT_ISSUER)
     decode_kwargs: dict[str, Any] = {
         "algorithms": [settings.JWT_ALGORITHM],
+        "leeway": settings.JWT_LEEWAY_SECONDS,
         "options": {
             "verify_exp": True,
             "verify_signature": True,
             "verify_aud": verify_aud,
             "verify_iss": verify_iss,
+            "verify_iat": False,
+            "verify_nbf": False,
         },
     }
     if settings.JWT_AUDIENCE:
@@ -126,14 +134,28 @@ def decode_jwt_token(token: str) -> dict[str, Any]:
     if jwks_client:
         try:
             signing_key = jwks_client.get_signing_key_from_jwt(cleaned_token)
-            claims = jwt.decode(cleaned_token, signing_key.key, **decode_kwargs)
-        except jwt.ExpiredSignatureError as e:
-            raise InvalidTokenError("Authentication token has expired") from e
         except (PyJWKClientError, jwt.PyJWTError) as e:
-            logger.debug(
-                "JWKS validation did not resolve key: %s. Falling back to static keys if configured.",
+            logger.warning(
+                "JWKS validation did not resolve key for token (kid: '%s'): %s. Falling back to static keys if configured.",
+                kid,
                 e,
             )
+            signing_key = None
+
+        if signing_key is not None:
+            try:
+                claims = jwt.decode(cleaned_token, signing_key.key, **decode_kwargs)
+            except jwt.ExpiredSignatureError as e:
+                raise InvalidTokenError("Authentication token has expired") from e
+            except jwt.ImmatureSignatureError as e:
+                raise InvalidTokenError(
+                    f"Authentication token is not yet valid: {e}"
+                ) from e
+            except jwt.PyJWTError as e:
+                logger.warning(
+                    "JWT signature verification failed with discovered JWKS key: %s. Attempting static key fallback.",
+                    e,
+                )
 
     # Step 2b: Fall back to static public keys / key rotation mapping
     if claims is None:
@@ -142,6 +164,10 @@ def decode_jwt_token(token: str) -> dict[str, Any]:
             claims = jwt.decode(cleaned_token, public_key, **decode_kwargs)
         except jwt.ExpiredSignatureError as e:
             raise InvalidTokenError("Authentication token has expired") from e
+        except jwt.ImmatureSignatureError as e:
+            raise InvalidTokenError(
+                f"Authentication token is not yet valid: {e}"
+            ) from e
         except jwt.PyJWTError as e:
             raise InvalidTokenError(
                 f"Invalid authentication token signature: {e}"
@@ -179,11 +205,11 @@ def _validate_driver_sdk_token(
             f"Driver token has invalid issuer: expected 'jod-app-backend', got '{iss}'"
         )
 
-    # 3. token_type=sdk
+    # 3. token_type in ("sdk", "driver_app")
     token_type = claims.get("token_type")
-    if token_type != "sdk":
+    if token_type not in ("sdk", "driver_app"):
         raise InvalidTokenError(
-            f"Driver token has invalid token_type: expected 'sdk', got '{token_type}'"
+            f"Driver token has invalid token_type: expected 'sdk' or 'driver_app', got '{token_type}'"
         )
 
     # 4. role=driver
@@ -230,7 +256,7 @@ def _validate_driver_sdk_token(
     key_id = str(claims.get("key_id")) if claims.get("key_id") else None
 
     return UserContext(
-        token_type="sdk",
+        token_type=token_type or "sdk",
         user_id=user_id,
         org_id=str(org_id),
         role="driver",
@@ -250,9 +276,9 @@ def verify_gis_token(token: str) -> UserContext:
     claims = decode_jwt_token(token)
     kid = claims.pop("_kid", None)
 
-    token_type = claims.get("token_type")
-    # Check if this is a driver SDK token
-    if token_type == "sdk" or (
+    token_type = claims.get("token_type") or claims.get("tokenType")
+    # Check if this is a driver SDK or driver app token
+    if token_type in ("sdk", "driver_app") or (
         token_type is None
         and claims.get("role") == "driver"
         and claims.get("aud") == "jod-gis"
@@ -265,13 +291,15 @@ def verify_gis_token(token: str) -> UserContext:
             "Token is missing or has invalid 'token_type' claim (must be 'user', 'org', or 'sdk')"
         )
 
-    user_id = claims.get("user_id") or claims.get("sub")
+    user_id = claims.get("user_id") or claims.get("sub") or claims.get("userId")
     if not user_id:
         raise InvalidTokenError(
             "Token is missing required user identifier ('user_id' or 'sub')"
         )
 
-    org_id = claims.get("org_id")
+    org_id = claims.get("org_id") or claims.get("orgId")
+    gis_driver_id = claims.get("gis_driver_id") or claims.get("gisDriverId")
+    key_id = claims.get("key_id") or claims.get("keyId")
     role = claims.get("role")
 
     if token_type == "org":
@@ -289,10 +317,8 @@ def verify_gis_token(token: str) -> UserContext:
         user_id=str(user_id),
         org_id=str(org_id) if org_id else None,
         role=str(role) if role else ("consumer" if token_type == "user" else None),
-        gis_driver_id=str(claims["gis_driver_id"])
-        if claims.get("gis_driver_id")
-        else None,
-        key_id=str(claims["key_id"]) if claims.get("key_id") else None,
+        gis_driver_id=str(gis_driver_id) if gis_driver_id else None,
+        key_id=str(key_id) if key_id else None,
         email=claims.get("email"),
         tenant_id=claims.get("tenant_id") or (str(org_id) if org_id else None),
         jti=claims.get("jti"),
@@ -335,29 +361,36 @@ async def verify_user_token(redis: Redis, token: str) -> UserContext:
     await verify_revocation(redis, claims)
     kid = claims.pop("_kid", None)
 
-    token_type = claims.get("token_type")
-    # Check if this is a driver SDK token
-    if token_type == "sdk" or (
+    token_type = claims.get("token_type") or claims.get("tokenType")
+    # Check if this is a driver SDK or driver app token
+    if token_type in ("sdk", "driver_app") or (
         claims.get("role") == "driver"
-        and (claims.get("aud") == "jod-gis" or "gis_driver_id" in claims)
+        and claims.get("aud") == "jod-gis"
+        and token_type != "user"
     ):
         return _validate_driver_sdk_token(claims, kid=kid)
 
-    user_id = claims.get("sub") or claims.get("user_id")
+    user_id = claims.get("sub") or claims.get("user_id") or claims.get("userId")
     if not user_id:
         raise InvalidTokenError("Token is missing subject claim ('sub')")
+
+    org_id = claims.get("org_id") or claims.get("orgId")
+    gis_driver_id = claims.get("gis_driver_id") or claims.get("gisDriverId")
+    key_id = claims.get("key_id") or claims.get("keyId")
 
     return UserContext(
         token_type=token_type or "user",
         user_id=str(user_id),
         email=claims.get("email"),
         role=claims.get("role") or claims.get("user_type", "consumer"),
-        org_id=str(claims["org_id"]) if claims.get("org_id") else None,
-        tenant_id=str(claims["tenant_id"]) if claims.get("tenant_id") else None,
-        gis_driver_id=str(claims["gis_driver_id"])
-        if claims.get("gis_driver_id")
-        else None,
-        key_id=str(claims["key_id"]) if claims.get("key_id") else None,
+        org_id=str(org_id) if org_id else None,
+        tenant_id=(
+            str(claims.get("tenant_id") or claims.get("tenantId") or org_id)
+            if (claims.get("tenant_id") or claims.get("tenantId") or org_id)
+            else None
+        ),
+        gis_driver_id=str(gis_driver_id) if gis_driver_id else None,
+        key_id=str(key_id) if key_id else None,
         jti=claims.get("jti"),
         issued_at=claims.get("iat"),
         expires_at=claims.get("exp"),

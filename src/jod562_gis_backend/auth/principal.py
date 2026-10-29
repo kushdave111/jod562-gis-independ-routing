@@ -63,3 +63,7 @@ class AuthPrincipal(BaseModel):
     @property
     def caller_type(self) -> str:
         return "user" if self.user else "api_key"
+
+    @property
+    def is_platform_key(self) -> bool:
+        return self.api_key.is_platform_key if self.api_key else False

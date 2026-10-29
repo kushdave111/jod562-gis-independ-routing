@@ -180,15 +180,23 @@ ALLOWED_DRIVER_ROUTES: list[tuple[str, re.Pattern[str]]] = [
 def is_driver_principal(principal: CurrentPrincipal) -> bool:
     if not principal.user:
         return False
-    return principal.user.role == "driver" or principal.user.token_type == "sdk"
+    return principal.user.role == "driver" or principal.user.token_type in (
+        "sdk",
+        "driver_app",
+    )
 
 
 def get_token_driver_id(principal: CurrentPrincipal) -> str:
-    driver_id = (
-        principal.gis_driver_id
-        or (principal.user.gis_driver_id if principal.user else None)
-        or (principal.user.user_id if principal.user else None)
+    driver_id = principal.gis_driver_id or (
+        principal.user.gis_driver_id if principal.user else None
     )
+    if not driver_id and principal.user and principal.user.user_id:
+        try:
+            uuid.UUID(str(principal.user.user_id))
+            driver_id = str(principal.user.user_id)
+        except ValueError, AttributeError:
+            pass
+
     if not driver_id:
         raise InsufficientPermissionsError(
             "Driver token is missing required 'gis_driver_id' claim"
@@ -535,44 +543,19 @@ async def api_get_vehicle(
     principal: OrgPrincipalDep,
 ) -> dict:
     """Get vehicle specifications by ID."""
-    logger.warning(
-        "[DEBUG] api_get_vehicle called: vehicle_id=%s principal.user=%s gis_driver_id=%s",
-        vehicle_id,
-        principal.user,
-        principal.gis_driver_id,
-    )
     if is_driver_principal(principal):
         token_driver_id = get_token_driver_id(principal)
-        logger.warning(
-            "[DEBUG] is_driver_principal=True token_driver_id=%s",
-            token_driver_id,
-        )
         try:
             driver = await get_driver(session, uuid.UUID(token_driver_id))
-            logger.warning(
-                "[DEBUG] driver found: id=%s current_vehicle_id=%s",
-                driver.id,
-                driver.current_vehicle_id,
-            )
         except Exception as e:
-            logger.warning(
-                "[DEBUG] get_driver failed for token_driver_id=%s: %s",
-                token_driver_id,
-                e,
-            )
             raise InsufficientPermissionsError(
-                f"Driver tokens may only access their paired vehicle (driver '{token_driver_id}' lookup failed: {e})"
+                "Driver tokens may only access their paired vehicle"
             ) from e
         if not driver.current_vehicle_id or str(driver.current_vehicle_id) != str(
             vehicle_id
         ):
-            logger.warning(
-                "[DEBUG] vehicle mismatch: driver paired=%s vs requested=%s",
-                driver.current_vehicle_id,
-                vehicle_id,
-            )
             raise InsufficientPermissionsError(
-                f"Driver tokens may only access their paired vehicle (driver is paired with '{driver.current_vehicle_id}')"
+                "Driver tokens may only access their paired vehicle"
             )
 
     vehicle = await get_vehicle(session, vehicle_id)

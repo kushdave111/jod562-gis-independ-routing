@@ -174,9 +174,10 @@ async def get_current_principal(
     if authorization and authorization.startswith("Bearer "):
         user = await get_current_user(redis, response, authorization)
         if api_key_ctx:
-            # First-party check: jod-driver-app waives tenant mismatch requirement
-            is_first_party = (
-                getattr(user, "key_id", None) == "jod-driver-app"
+            # First-party platform key check: platform keys waive tenant mismatch requirement
+            is_platform_or_first_party = (
+                api_key_ctx.is_platform_key
+                or getattr(user, "key_id", None) == "jod-driver-app"
                 or getattr(api_key_ctx, "key_id", None) == "jod-driver-app"
                 or getattr(api_key_ctx, "app_key_id", None) == "jod-driver-app"
             )
@@ -192,8 +193,7 @@ async def get_current_principal(
                 user.org_id
                 and api_key_ctx.org_id
                 and user.org_id != api_key_ctx.org_id
-                and not is_first_party
-                and user.token_type in ("org", "sdk")
+                and not is_platform_or_first_party
             ):
                 raise InsufficientPermissionsError(
                     f"Organization token tenant ('{user.org_id}') does not match presenting API key tenant ('{api_key_ctx.org_id}')"
@@ -290,14 +290,15 @@ async def get_dual_auth_principal(
     token_claims = verify_gis_token(raw_token)
 
     # 3. Branch on token_type and enforce tenant cross-validation
-    is_first_party = (
-        getattr(token_claims, "key_id", None) == "jod-driver-app"
+    is_platform_or_first_party = (
+        api_key_ctx.is_platform_key
+        or getattr(token_claims, "key_id", None) == "jod-driver-app"
         or getattr(api_key_ctx, "key_id", None) == "jod-driver-app"
         or getattr(api_key_ctx, "app_key_id", None) == "jod-driver-app"
     )
 
-    if token_claims.token_type in ("org", "sdk"):
-        if not is_first_party and token_claims.org_id != api_key_ctx.org_id:
+    if token_claims.token_type in ("org", "sdk", "driver_app"):
+        if not is_platform_or_first_party and token_claims.org_id != api_key_ctx.org_id:
             raise InsufficientPermissionsError(
                 f"Organization token tenant ('{token_claims.org_id}') does not match presenting API key tenant ('{api_key_ctx.org_id}')"
             )
