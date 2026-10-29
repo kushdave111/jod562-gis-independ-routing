@@ -250,7 +250,7 @@ def test_map_tile_service_tilejson_logic():
     assert "glyphs" in style
     assert (
         style["glyphs"]
-        == "http://localhost:8000/v1/tiles/fonts/{fontstack}/{range}.pbf?v=4"
+        == "http://localhost:8000/v1/tiles/fonts/{fontstack}/{range}.pbf?v=9"
     )
 
 
@@ -825,3 +825,61 @@ async def test_single_flight_tile_deduplication():
 
         # Martin upstream should have been called only ONCE!
         assert mock_get.call_count == 1
+
+
+def test_road_direction_layers_in_styles():
+    """Verify road direction arrows are present, theme-adaptive, and properly formatted."""
+    from jod562_gis_backend.services.map_styles import get_mapbox_style
+
+    expected_colors = {
+        "light": "#0f172a",
+        "dark": "#38bdf8",
+        "satellite-hybrid": "#ffffff",
+        "topo": "#1c1917",
+    }
+
+    for theme in ["light", "dark", "satellite-hybrid", "topo"]:
+        style = get_mapbox_style(
+            style_id=theme, clean_base="http://localhost:8000/v1/tiles"
+        )
+        major_dir = next(
+            (ly for ly in style["layers"] if ly["id"] == "roads-direction-major"), None
+        )
+        local_dir = next(
+            (ly for ly in style["layers"] if ly["id"] == "roads-direction-local"), None
+        )
+
+        assert major_dir is not None, f"roads-direction-major missing in {theme}"
+        assert local_dir is not None, f"roads-direction-local missing in {theme}"
+
+        # Zoom thresholds (Google Maps street level z >= 17)
+        assert major_dir["minzoom"] == 17
+        assert local_dir["minzoom"] == 17
+
+        # Symbol placement on lines
+        for lyr in [major_dir, local_dir]:
+            assert lyr["type"] == "symbol"
+            assert lyr["source-layer"] == "road_networks"
+            assert lyr["layout"]["symbol-placement"] == "line"
+            assert lyr["layout"]["symbol-spacing"] == 100
+            assert lyr["layout"]["text-rotation-alignment"] == "map"
+            assert lyr["layout"]["text-keep-upright"] is False
+            assert lyr["layout"]["text-allow-overlap"] is True
+            assert lyr["layout"]["text-ignore-placement"] is True
+            assert lyr["layout"]["text-anchor"] == "center"
+            assert lyr["layout"]["text-offset"] == [0, 0]
+            assert lyr["layout"]["text-font"] == ["Open Sans Bold"]
+            assert lyr["paint"]["text-color"] == expected_colors[theme]
+
+            # Expression checks
+            expr = lyr["layout"]["text-field"]
+            assert expr[0] == "match"
+            # Bidirectional check: 'no', '0', 'b'
+            assert expr[2] == ["no", "0", "b", "both", "false", "n"]
+            assert expr[3] == "\u21c4"  # ⇄
+            # Forward check: 'yes', '1', 'forward' -> chevron >
+            assert expr[4] == ["yes", "1", "true", "forward", "f", "y"]
+            assert expr[5] == ">"
+            # Backward check: '-1', 'backward' -> chevron <
+            assert expr[6] == ["-1", "backward", "reverse", "against", "r"]
+            assert expr[7] == "<"

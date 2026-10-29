@@ -3,6 +3,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Annotated
 
+import numpy as np
 from fastapi import Depends
 from PIL import Image, ImageDraw, ImageFont
 from redis.asyncio import Redis
@@ -39,63 +40,132 @@ def _encode_glyph(
     except ValueError:
         return b""
 
-    bbox = font.getbbox(char)
-    if not bbox:
-        return b""
-    left, top, right, bottom = (round(v) for v in bbox)
-    w = int(right - left)
-    h = int(bottom - top)
-    if w <= 0 or h <= 0:
+    # Use 4x resolution for exact signed distance transform (SDF)
+    scale = 4
+    high_font = font
+    font_path = getattr(font, "path", None)
+    if font_path:
+        try:
+            high_font = ImageFont.truetype(str(font_path), 24 * scale)
+        except Exception:  # noqa: BLE001
+            high_font = font
+
+    # Apply bold stroke on arrow and math symbols so they are prominent on map roads
+    stroke_w = 2 if char_code in (8644, 8596, 60, 62, 8250, 8249) else 0
+    try:
+        bbox = high_font.getbbox(char, stroke_width=stroke_w)
+    except Exception:  # noqa: BLE001
+        bbox = high_font.getbbox(char)
+        stroke_w = 0
+
+    if not bbox or bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
         return b""
 
-    img_w = int(w + 2 * padding)
-    img_h = int(h + 2 * padding)
+    left, top, right, bottom = bbox
+    w_high = right - left
+    h_high = bottom - top
+
+    pad_high = padding * scale
+    img_w = w_high + 2 * pad_high
+    img_h = h_high + 2 * pad_high
+
     img = Image.new("L", (img_w, img_h), 0)
     draw = ImageDraw.Draw(img)
-    draw.text((padding - left, padding - top), char, font=font, fill=255)
+    if stroke_w > 0:
+        draw.text(
+            (pad_high - left, pad_high - top),
+            char,
+            font=high_font,
+            fill=255,
+            stroke_width=stroke_w,
+            stroke_fill=255,
+        )
+    else:
+        draw.text((pad_high - left, pad_high - top), char, font=high_font, fill=255)
 
-    bitmap = img.tobytes()
-    try:
-        advance = round(font.getlength(char))
-    except Exception:  # noqa: BLE001
-        advance = int(w + 2)
+    out_w = int(round(w_high / scale))
+    out_h = int(round(h_high / scale))
+    grid_w = out_w + 2 * padding
+    grid_h = out_h + 2 * padding
 
-    # Mapbox glyph proto field serialization
-    # Note: MapLibre GL JS expects unpadded glyph metrics (w, h) in fields 3 & 4.
-    # MapLibre adds 2 * border (6px) to both dimensions to calculate the expected
-    # bitmap size (w + 6) * (h + 6), which matches len(bitmap).
+    arr = np.array(img) > 128
+    if not np.any(arr):
+        return b""
+
+    # Contour boundary pixels
+    up = np.roll(arr, 1, axis=0)
+    down = np.roll(arr, -1, axis=0)
+    left_m = np.roll(arr, 1, axis=1)
+    right_m = np.roll(arr, -1, axis=1)
+    boundary = arr & (~up | ~down | ~left_m | ~right_m)
+
+    by, bx = np.where(boundary)
+    if len(bx) == 0:
+        return b""
+    boundary_pts = np.stack([bx, by], axis=1).astype(np.float32)
+
+    tx = (np.arange(grid_w) * scale + scale / 2.0).astype(np.float32)
+    ty = (np.arange(grid_h) * scale + scale / 2.0).astype(np.float32)
+    t_grid_x, t_grid_y = np.meshgrid(tx, ty)
+    t_pts = np.stack([t_grid_x.ravel(), t_grid_y.ravel()], axis=1)
+
+    diff = t_pts[:, np.newaxis, :] - boundary_pts[np.newaxis, :, :]
+    dists = np.sqrt(np.min(np.sum(diff**2, axis=-1), axis=1)) / scale
+
+    sample_x = np.clip(np.round(t_grid_x.ravel()).astype(int), 0, img_w - 1)
+    sample_y = np.clip(np.round(t_grid_y.ravel()).astype(int), 0, img_h - 1)
+    inside = arr[sample_y, sample_x]
+
+    # Signed distance: positive inside, negative outside (3.0px Mapbox standard buffer)
+    signed_dist = np.where(inside, dists, -dists)
+    sdf = np.clip(128.0 + signed_dist * (128.0 / 3.0), 0, 255).astype(np.uint8)
+    bitmap = sdf.tobytes()
+
+    # Center metrics for line-placed road markers
+    calc_left = -int(out_w / 2)
+    calc_top = -int(out_h / 2)
+    advance = int(out_w + 2)
+
     body = bytearray()
     body.extend(b"\x08" + _encode_varint(char_code))
     body.extend(b"\x12" + _encode_varint(len(bitmap)) + bitmap)
-    body.extend(b"\x18" + _encode_varint(w))
-    body.extend(b"\x20" + _encode_varint(h))
-    body.extend(b"\x28" + _encode_zigzag(left - padding))
-    body.extend(b"\x30" + _encode_zigzag(top + h + padding))
+    body.extend(b"\x18" + _encode_varint(out_w))
+    body.extend(b"\x20" + _encode_varint(out_h))
+    body.extend(b"\x28" + _encode_zigzag(calc_left))
+    body.extend(b"\x30" + _encode_zigzag(calc_top))
     body.extend(b"\x38" + _encode_varint(advance))
     return bytes(body)
 
 
-def _load_best_font(font_name: str) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
+def _load_candidate_fonts(
+    font_name: str,
+) -> list[ImageFont.ImageFont | ImageFont.FreeTypeFont]:
     ttf_dir = STATIC_FONTS_DIR / "ttf"
-    candidates = [
-        str(ttf_dir / "Nirmala.ttc"),
-        str(ttf_dir / "NotoSansDevanagari.ttf"),
-        str(ttf_dir / "OpenSans.ttf"),
-        str(ttf_dir / "segoeui.ttf"),
-        str(ttf_dir / "arial.ttf"),
-        str(ttf_dir / "calibri.ttf"),
-        str(ttf_dir / "DejaVuSans.ttf"),
+    order = [
+        "OpenSans.ttf",
+        "DejaVuSans.ttf",
+        "NotoSansDevanagari.ttf",
+        "Nirmala.ttc",
         "segoeui.ttf",
         "arial.ttf",
         "calibri.ttf",
-        "DejaVuSans.ttf",
     ]
-    for candidate in candidates:
-        try:
-            return ImageFont.truetype(candidate, 24)
-        except Exception:  # noqa: BLE001, S112
-            continue
-    return ImageFont.load_default()
+    fonts: list[ImageFont.ImageFont | ImageFont.FreeTypeFont] = []
+    for candidate in order:
+        p = ttf_dir / candidate
+        if p.is_file():
+            try:
+                fonts.append(ImageFont.truetype(str(p), 24))
+            except Exception:  # noqa: BLE001
+                pass
+    if not fonts:
+        fonts.append(ImageFont.load_default())
+    return fonts
+
+
+def _load_best_font(font_name: str) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
+    candidate_list = _load_candidate_fonts(font_name)
+    return candidate_list[0] if candidate_list else ImageFont.load_default()
 
 
 class FontGlyphService:
@@ -104,7 +174,7 @@ class FontGlyphService:
 
     async def get_font_glyphs(self, fontstack: str, range_str: str) -> bytes | None:
         clean_stack = urllib.parse.unquote(fontstack).replace("%20", " ")
-        cache_key = f"map:font:v3:{clean_stack}:{range_str}"
+        cache_key = f"map:font:v4:{clean_stack}:{range_str}"
 
         # 1. In-memory check
         if cache_key in _IN_MEMORY_FONT_CACHE:
@@ -165,18 +235,20 @@ class FontGlyphService:
         except Exception:  # noqa: BLE001
             start, end = 0, 255
 
-        font = _load_best_font(fontstack)
+        fonts = _load_candidate_fonts(fontstack)
         glyphs_bytes = bytearray()
 
         # Generate glyphs for the requested range (capped at 256 characters per standard Mapbox spec)
         capped_end = min(end, start + 255)
         for code in range(start, capped_end + 1):
-            try:
-                g = _encode_glyph(code, font)
-                if g:
-                    glyphs_bytes.extend(b"\x1a" + _encode_varint(len(g)) + g)
-            except Exception:  # noqa: BLE001, S112
-                continue
+            for font in fonts:
+                try:
+                    g = _encode_glyph(code, font)
+                    if g:
+                        glyphs_bytes.extend(b"\x1a" + _encode_varint(len(g)) + g)
+                        break
+                except Exception:  # noqa: BLE001, S112
+                    continue
 
         range_bytes = f"{start}-{end}".encode()
         name_bytes = fontstack.encode()

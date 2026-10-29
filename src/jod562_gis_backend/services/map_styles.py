@@ -689,6 +689,9 @@ def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
         label_color = "#f1f5f9"
         halo_color = "#0b0f19"
         halo_width = 1.5
+        arrow_color = "#38bdf8"
+        arrow_halo = "#0f172a"
+        arrow_halo_width = 1.0
     elif theme in ("satellite", "satellite-hybrid", "hybrid"):
         local_casing = "#0f172a"
         sec_casing = "#1e293b"
@@ -699,6 +702,9 @@ def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
         label_color = "#ffffff"
         halo_color = "#000000"
         halo_width = 2.0
+        arrow_color = "#ffffff"
+        arrow_halo = "#000000"
+        arrow_halo_width = 1.5
     elif theme == "topo":
         local_casing = "#e2e8f0"
         sec_casing = "#cbd5e1"
@@ -709,6 +715,9 @@ def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
         label_color = "#292524"
         halo_color = "#f5f0e6"
         halo_width = 1.5
+        arrow_color = "#1c1917"
+        arrow_halo = "#ffffff"
+        arrow_halo_width = 1.0
     else:  # light
         local_casing = "#dadce0"
         sec_casing = "#c7cacf"
@@ -719,6 +728,46 @@ def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
         label_color = "#334155"
         halo_color = "#ffffff"
         halo_width = 1.5
+        arrow_color = "#0f172a"
+        arrow_halo = "#ffffff"
+        arrow_halo_width = 1.0
+
+    major_road_classes = [
+        "motorway",
+        "motorway_link",
+        "trunk",
+        "trunk_link",
+        "expressway",
+        "national_highway",
+        "primary",
+        "primary_link",
+        "state_highway",
+        "secondary",
+        "secondary_link",
+        "tertiary",
+        "tertiary_link",
+    ]
+
+    direction_text_expr: list[Any] = [
+        "match",
+        ["downcase", ["to-string", ["coalesce", ["get", "oneway"], ""]]],
+        ["no", "0", "b", "both", "false", "n"],
+        "\u21c4",  # ⇄ side-by-side opposing arrows for bidirectional
+        ["yes", "1", "true", "forward", "f", "y"],
+        ">",  # > bold clean chevron
+        ["-1", "backward", "reverse", "against", "r"],
+        "<",  # < bold clean chevron
+        [
+            "case",
+            [
+                "in",
+                ["coalesce", ["get", "road_class"], ""],
+                ["literal", ["motorway", "motorway_link"]],
+            ],
+            ">",  # Motorway defaults to forward chevron
+            "\u21c4",  # All other standard roads default to bidirectional (⇄)
+        ],
+    ]
 
     return [
         {
@@ -942,6 +991,88 @@ def _build_road_layers(theme: str = "light") -> list[dict[str, Any]]:
             },
         },
         {
+            "id": "roads-direction-major",
+            "type": "symbol",
+            "source": "jod562",
+            "source-layer": "road_networks",
+            "minzoom": 17,
+            "maxzoom": 24,
+            "filter": ["in", "road_class", *major_road_classes],
+            "layout": {
+                "symbol-placement": "line",
+                "symbol-spacing": 100,
+                "text-field": direction_text_expr,
+                "text-font": ["Open Sans Bold"],
+                "text-size": [
+                    "interpolate",
+                    ["linear"],
+                    ["zoom"],
+                    17,
+                    14,
+                    19,
+                    20,
+                    21,
+                    26,
+                    22,
+                    32,
+                    23,
+                    38,
+                ],
+                "text-rotation-alignment": "map",
+                "text-keep-upright": False,
+                "text-allow-overlap": True,
+                "text-ignore-placement": True,
+                "text-anchor": "center",
+                "text-offset": [0, 0],
+            },
+            "paint": {
+                "text-color": arrow_color,
+                "text-halo-color": arrow_halo,
+                "text-halo-width": arrow_halo_width,
+            },
+        },
+        {
+            "id": "roads-direction-local",
+            "type": "symbol",
+            "source": "jod562",
+            "source-layer": "road_networks",
+            "minzoom": 17,
+            "maxzoom": 24,
+            "filter": ["!in", "road_class", *major_road_classes],
+            "layout": {
+                "symbol-placement": "line",
+                "symbol-spacing": 100,
+                "text-field": direction_text_expr,
+                "text-font": ["Open Sans Bold"],
+                "text-size": [
+                    "interpolate",
+                    ["linear"],
+                    ["zoom"],
+                    17,
+                    13,
+                    19,
+                    18,
+                    21,
+                    24,
+                    22,
+                    30,
+                    23,
+                    36,
+                ],
+                "text-rotation-alignment": "map",
+                "text-keep-upright": False,
+                "text-allow-overlap": True,
+                "text-ignore-placement": True,
+                "text-anchor": "center",
+                "text-offset": [0, 0],
+            },
+            "paint": {
+                "text-color": arrow_color,
+                "text-halo-color": arrow_halo,
+                "text-halo-width": arrow_halo_width,
+            },
+        },
+        {
             "id": "roads-label",
             "type": "symbol",
             "source": "jod562",
@@ -978,7 +1109,7 @@ def _build_light_style(
             "description": "Standard Light vector map style for JOD562 GIS Platform",
             "style_id": "light",
         },
-        "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
+        "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=9",
         "sprite": f"{clean_base}/sprite",
         "sources": {
             "jod562": {
@@ -1202,7 +1333,7 @@ def _build_dark_style(
             "description": "High-contrast Dark vector map style for JOD562 GIS Platform",
             "style_id": "dark",
         },
-        "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
+        "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=9",
         "sprite": f"{clean_base}/sprite",
         "sources": {
             "jod562": {
@@ -1390,7 +1521,7 @@ def _build_pure_satellite_style(clean_base: str, tile_url: str = "") -> dict[str
             "description": "Copernicus Sentinel-2 Cloudless Satellite Imagery for JOD562 GIS Platform",
             "style_id": "satellite",
         },
-        "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
+        "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=9",
         "sprite": f"{clean_base}/sprite",
         "sources": {
             "satellite-tiles": {
@@ -1428,7 +1559,7 @@ def _build_satellite_hybrid_style(
             "description": "Sentinel-2 Satellite Imagery with Vector Overlays for JOD562 GIS Platform",
             "style_id": "satellite-hybrid",
         },
-        "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
+        "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=9",
         "sprite": f"{clean_base}/sprite",
         "sources": {
             "satellite-tiles": {
@@ -1498,7 +1629,7 @@ def _build_topo_style(
             "description": "Topographic contour and terrain style for JOD562 GIS Platform",
             "style_id": "topo",
         },
-        "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=4",
+        "glyphs": f"{clean_base}/fonts/{{fontstack}}/{{range}}.pbf?v=9",
         "sprite": f"{clean_base}/sprite",
         "sources": {
             "jod562": {
