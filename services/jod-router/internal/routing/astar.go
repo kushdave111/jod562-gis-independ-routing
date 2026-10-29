@@ -192,46 +192,60 @@ func FindRoute(
 	var meetingNode uint32
 	foundMeeting := false
 
-	for forwardPQ.Len() > 0 && backwardPQ.Len() > 0 {
-		// Forward step
-		fCurr := heap.Pop(&forwardPQ).(*priorityItem)
-		fNode := fCurr.nodeID
-		forwardVisited[fNode] = true
-
-		if backwardVisited[fNode] {
-			d := forwardDist[fNode] + backwardDist[fNode]
-			if d < bestDistance {
-				bestDistance = d
-				meetingNode = fNode
-				foundMeeting = true
+	for forwardPQ.Len() > 0 || backwardPQ.Len() > 0 {
+		if foundMeeting {
+			canStop := true
+			if forwardPQ.Len() > 0 && forwardPQ[0].priority < bestDistance {
+				canStop = false
+			}
+			if backwardPQ.Len() > 0 && backwardPQ[0].priority < bestDistance {
+				canStop = false
+			}
+			if canStop {
 				break
 			}
 		}
 
-		if int(fNode) < len(g.AdjForward) {
-			for _, eIdx := range g.AdjForward[fNode] {
-				edge := &g.Edges[eIdx]
-				cost := ComputeEdgeCost(edge, profile, withTraffic, avoidTolls)
-				if cost >= math.MaxFloat64 {
-					continue
+		// Forward step
+		if forwardPQ.Len() > 0 {
+			fCurr := heap.Pop(&forwardPQ).(*priorityItem)
+			fNode := fCurr.nodeID
+			forwardVisited[fNode] = true
+
+			if backwardVisited[fNode] {
+				d := forwardDist[fNode] + backwardDist[fNode]
+				if d < bestDistance {
+					bestDistance = d
+					meetingNode = fNode
+					foundMeeting = true
 				}
+			}
 
-				neighbor := edge.ToNode
-				newDist := forwardDist[fNode] + cost
-				if curDist, seen := forwardDist[neighbor]; !seen || newDist < curDist {
-					forwardDist[neighbor] = newDist
-					forwardEdge[neighbor] = eIdx
-					forwardParent[neighbor] = fNode
+			if int(fNode) < len(g.AdjForward) {
+				for _, eIdx := range g.AdjForward[fNode] {
+					edge := &g.Edges[eIdx]
+					cost := ComputeEdgeCost(edge, profile, withTraffic, avoidTolls)
+					if cost >= math.MaxFloat64 {
+						continue
+					}
 
-					h := g.Nodes[neighbor].Point.DistanceTo(targetPoint) / maxSpeedMPS
-					heap.Push(&forwardPQ, &priorityItem{nodeID: neighbor, priority: newDist + h})
+					neighbor := edge.ToNode
+					newDist := forwardDist[fNode] + cost
+					if curDist, seen := forwardDist[neighbor]; !seen || newDist < curDist {
+						forwardDist[neighbor] = newDist
+						forwardEdge[neighbor] = eIdx
+						forwardParent[neighbor] = fNode
 
-					if backwardVisited[neighbor] {
-						d := newDist + backwardDist[neighbor]
-						if d < bestDistance {
-							bestDistance = d
-							meetingNode = neighbor
-							foundMeeting = true
+						h := g.Nodes[neighbor].Point.DistanceTo(targetPoint) / maxSpeedMPS
+						heap.Push(&forwardPQ, &priorityItem{nodeID: neighbor, priority: newDist + h})
+
+						if backwardVisited[neighbor] {
+							d := newDist + backwardDist[neighbor]
+							if d < bestDistance {
+								bestDistance = d
+								meetingNode = neighbor
+								foundMeeting = true
+							}
 						}
 					}
 				}
@@ -239,44 +253,45 @@ func FindRoute(
 		}
 
 		// Backward step
-		bCurr := heap.Pop(&backwardPQ).(*priorityItem)
-		bNode := bCurr.nodeID
-		backwardVisited[bNode] = true
+		if backwardPQ.Len() > 0 {
+			bCurr := heap.Pop(&backwardPQ).(*priorityItem)
+			bNode := bCurr.nodeID
+			backwardVisited[bNode] = true
 
-		if forwardVisited[bNode] {
-			d := forwardDist[bNode] + backwardDist[bNode]
-			if d < bestDistance {
-				bestDistance = d
-				meetingNode = bNode
-				foundMeeting = true
-				break
-			}
-		}
-
-		if int(bNode) < len(g.AdjBackward) {
-			for _, eIdx := range g.AdjBackward[bNode] {
-				edge := &g.Edges[eIdx]
-				cost := ComputeEdgeCost(edge, profile, withTraffic, avoidTolls)
-				if cost >= math.MaxFloat64 {
-					continue
+			if forwardVisited[bNode] {
+				d := forwardDist[bNode] + backwardDist[bNode]
+				if d < bestDistance {
+					bestDistance = d
+					meetingNode = bNode
+					foundMeeting = true
 				}
+			}
 
-				neighbor := edge.FromNode
-				newDist := backwardDist[bNode] + cost
-				if curDist, seen := backwardDist[neighbor]; !seen || newDist < curDist {
-					backwardDist[neighbor] = newDist
-					backwardEdge[neighbor] = eIdx
-					backwardParent[neighbor] = bNode
+			if int(bNode) < len(g.AdjBackward) {
+				for _, eIdx := range g.AdjBackward[bNode] {
+					edge := &g.Edges[eIdx]
+					cost := ComputeEdgeCost(edge, profile, withTraffic, avoidTolls)
+					if cost >= math.MaxFloat64 {
+						continue
+					}
 
-					h := g.Nodes[neighbor].Point.DistanceTo(startPoint) / maxSpeedMPS
-					heap.Push(&backwardPQ, &priorityItem{nodeID: neighbor, priority: newDist + h})
+					neighbor := edge.FromNode
+					newDist := backwardDist[bNode] + cost
+					if curDist, seen := backwardDist[neighbor]; !seen || newDist < curDist {
+						backwardDist[neighbor] = newDist
+						backwardEdge[neighbor] = eIdx
+						backwardParent[neighbor] = bNode
 
-					if forwardVisited[neighbor] {
-						d := forwardDist[neighbor] + newDist
-						if d < bestDistance {
-							bestDistance = d
-							meetingNode = neighbor
-							foundMeeting = true
+						h := g.Nodes[neighbor].Point.DistanceTo(startPoint) / maxSpeedMPS
+						heap.Push(&backwardPQ, &priorityItem{nodeID: neighbor, priority: newDist + h})
+
+						if forwardVisited[neighbor] {
+							d := forwardDist[neighbor] + newDist
+							if d < bestDistance {
+								bestDistance = d
+								meetingNode = neighbor
+								foundMeeting = true
+							}
 						}
 					}
 				}

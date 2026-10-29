@@ -22,7 +22,8 @@ type IngestOptions struct {
 	Limit       int
 }
 
-const SnapToleranceMeters = 25.0
+// SnapToleranceMeters defines intersection clustering threshold (15m as agreed)
+const SnapToleranceMeters = 15.0
 
 func cellCoords(lng, lat float64) (int32, int32) {
 	metersPerDegLat := 111320.0
@@ -43,7 +44,37 @@ type nodeEntry struct {
 	isLink bool
 }
 
-// IngestRoadNetworks streams road network records from PostGIS and builds the topological graph
+type rawRoadRecord struct {
+	fid             int64
+	roadID          string
+	roadClass       string
+	roadName        string
+	oneway          int8
+	maxSpeedKMH     int64
+	vLevel          float32
+	surface         string
+	bridge          string
+	tunnel          string
+	toll            bool
+	roadWidthM      float32
+	laneCount       int16
+	access          string
+	ref             string
+	speedCar        float32
+	speedMotorcycle float32
+	speedHGV        float32
+	speedBicycle    float32
+	speedWalk       float32
+	coords          []graph.Point
+	isLink          bool
+}
+
+type roadSplit struct {
+	indices []int
+	nodeIDs []uint32
+}
+
+// IngestRoadNetworks streams road network records from PostGIS and builds the topological graph via Two-Pass Intersection Noding
 func IngestRoadNetworks(ctx context.Context, opts IngestOptions) (*graph.Graph, error) {
 	startTime := time.Now()
 	log.Printf("[DB Ingest] Connecting to database: %s", opts.DatabaseURL)
@@ -104,22 +135,16 @@ func IngestRoadNetworks(ctx context.Context, opts IngestOptions) (*graph.Graph, 
 		query += fmt.Sprintf(" LIMIT %d", opts.Limit)
 	}
 
-	log.Printf("[DB Ingest] Executing streaming query on %s...", tableName)
+	log.Printf("[DB Ingest] Streaming road segments from %s...", tableName)
 	rows, err := pool.Query(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("query execution failed: %w", err)
 	}
 	defer rows.Close()
 
-	g := graph.NewGraph()
-	nodeCache := make(map[uint64][]nodeEntry)
-	var nodeCounter uint32 = 0
-	var edgeCounter uint32 = 0
-
-	totalRows := 0
+	rawRoads := make([]rawRoadRecord, 0, 650000)
 
 	for rows.Next() {
-		totalRows++
 		var (
 			fid             int64
 			roadID          string
@@ -152,7 +177,6 @@ func IngestRoadNetworks(ctx context.Context, opts IngestOptions) (*graph.Graph, 
 			&speedMotorcycle, &speedCar, &speedHGV, &lengthM, &wkt,
 		)
 		if err != nil {
-			log.Printf("[DB Ingest] Row scan warning: %v", err)
 			continue
 		}
 
@@ -164,21 +188,6 @@ func IngestRoadNetworks(ctx context.Context, opts IngestOptions) (*graph.Graph, 
 		isLink := strings.HasSuffix(roadClass, "_link") || strings.Contains(strings.ToLower(roadName), "ramp")
 		vLevelF32 := float32(vLevel)
 
-		// 1. Resolve start node
-		startPt := coords[0]
-		startNodeID := resolveOrCreateNode(g, nodeCache, &nodeCounter, startPt, vLevelF32, isLink)
-
-		// 2. Resolve end node
-		endPt := coords[len(coords)-1]
-		endNodeID := resolveOrCreateNode(g, nodeCache, &nodeCounter, endPt, vLevelF32, isLink)
-
-		// Calculate road distance if not supplied
-		if lengthM <= 0 {
-			for i := 0; i < len(coords)-1; i++ {
-				lengthM += coords[i].DistanceTo(coords[i+1])
-			}
-		}
-
 		oneway := parseOneWay(onewayStr)
 		isToll := strings.EqualFold(tollStr, "yes") || strings.EqualFold(tollStr, "true") || strings.EqualFold(tollStr, "1")
 
@@ -187,15 +196,20 @@ func IngestRoadNetworks(ctx context.Context, opts IngestOptions) (*graph.Graph, 
 			widthVal = 7.0
 		}
 
-		// Ensure positive speeds with defaults
 		if speedCar <= 0 {
 			speedCar = int32(maxSpeedKMH)
+			if speedCar <= 0 {
+				speedCar = 40
+			}
 		}
 		if speedMotorcycle <= 0 {
-			speedMotorcycle = int32(maxSpeedKMH)
+			speedMotorcycle = speedCar
 		}
 		if speedHGV <= 0 {
 			speedHGV = int32(float64(speedCar) * 0.8)
+			if speedHGV <= 0 {
+				speedHGV = 30
+			}
 		}
 		if speedWalk <= 0 {
 			speedWalk = 5
@@ -204,85 +218,185 @@ func IngestRoadNetworks(ctx context.Context, opts IngestOptions) (*graph.Graph, 
 			speedBicycle = 15
 		}
 
-		ensureAdjCapacity(g, startNodeID, endNodeID)
+		rawRoads = append(rawRoads, rawRoadRecord{
+			fid:             fid,
+			roadID:          roadID,
+			roadClass:       roadClass,
+			roadName:        roadName,
+			oneway:          oneway,
+			maxSpeedKMH:     maxSpeedKMH,
+			vLevel:          vLevelF32,
+			surface:         surface,
+			bridge:          bridge,
+			tunnel:          tunnel,
+			toll:            isToll,
+			roadWidthM:      float32(widthVal),
+			laneCount:       int16(laneCount),
+			access:          access,
+			ref:             ref,
+			speedCar:        float32(speedCar),
+			speedMotorcycle: float32(speedMotorcycle),
+			speedHGV:        float32(speedHGV),
+			speedBicycle:    float32(speedBicycle),
+			speedWalk:       float32(speedWalk),
+			coords:          coords,
+			isLink:          isLink,
+		})
 
-		if oneway >= 0 {
-			edgeForward := graph.Edge{
-				ID:              edgeCounter,
-				RoadID:          roadID,
-				FID:             fid,
-				FromNode:        startNodeID,
-				ToNode:          endNodeID,
-				DistanceM:       lengthM,
-				RoadClass:       roadClass,
-				RoadName:        roadName,
-				Ref:             ref,
-				OneWay:          1,
-				Toll:            isToll,
-				Surface:         surface,
-				LaneCount:       int16(laneCount),
-				RoadWidthM:      float32(widthVal),
-				Access:          access,
-				SpeedCar:        float32(speedCar),
-				SpeedMotorcycle: float32(speedMotorcycle),
-				SpeedHGV:        float32(speedHGV),
-				SpeedBicycle:    float32(speedBicycle),
-				SpeedWalk:       float32(speedWalk),
-				LiveSpeedKMH:    0,
-				Geometry:        coords,
-			}
-			g.Edges = append(g.Edges, edgeForward)
-			if roadID != "" {
-				g.RoadIDToEdge[roadID] = edgeCounter
-			}
-			g.AdjForward[startNodeID] = append(g.AdjForward[startNodeID], edgeCounter)
-			g.AdjBackward[endNodeID] = append(g.AdjBackward[endNodeID], edgeCounter)
-			edgeCounter++
-		}
-
-		if oneway <= 0 {
-			revCoords := make([]graph.Point, len(coords))
-			for i, pt := range coords {
-				revCoords[len(coords)-1-i] = pt
-			}
-			edgeReverse := graph.Edge{
-				ID:              edgeCounter,
-				RoadID:          roadID,
-				FID:             fid,
-				FromNode:        endNodeID,
-				ToNode:          startNodeID,
-				DistanceM:       lengthM,
-				RoadClass:       roadClass,
-				RoadName:        roadName,
-				Ref:             ref,
-				OneWay:          1,
-				Toll:            isToll,
-				Surface:         surface,
-				LaneCount:       int16(laneCount),
-				RoadWidthM:      float32(widthVal),
-				Access:          access,
-				SpeedCar:        float32(speedCar),
-				SpeedMotorcycle: float32(speedMotorcycle),
-				SpeedHGV:        float32(speedHGV),
-				SpeedBicycle:    float32(speedBicycle),
-				SpeedWalk:       float32(speedWalk),
-				LiveSpeedKMH:    0,
-				Geometry:        revCoords,
-			}
-			g.Edges = append(g.Edges, edgeReverse)
-			g.AdjForward[endNodeID] = append(g.AdjForward[endNodeID], edgeCounter)
-			g.AdjBackward[startNodeID] = append(g.AdjBackward[startNodeID], edgeCounter)
-			edgeCounter++
-		}
-
-		if totalRows%100000 == 0 {
-			log.Printf("[DB Ingest] Processed %d roads (%d nodes, %d edges) in %s",
-				totalRows, len(g.Nodes), len(g.Edges), time.Since(startTime).Round(time.Second))
+		if len(rawRoads)%100000 == 0 {
+			log.Printf("[DB Ingest] Streamed %d raw road geometries...", len(rawRoads))
 		}
 	}
 
-	log.Printf("[DB Ingest] Ingestion complete: %d road segments -> %d graph nodes, %d directed edges in %s",
-		totalRows, len(g.Nodes), len(g.Edges), time.Since(startTime).Round(time.Millisecond))
+	log.Printf("[DB Ingest] Streamed total %d road records in %s. Starting Two-Pass Intersection Noding...",
+		len(rawRoads), time.Since(startTime).Round(time.Second))
+
+	g := graph.NewGraph()
+	nodeGrid := make(map[uint64][]nodeEntry, 1000000)
+	var nodeCounter uint32 = 0
+
+	// PASS 1.1: Register all road endpoints
+	log.Printf("[DB Ingest] Pass 1.1: Registering road endpoints...")
+	for i := range rawRoads {
+		r := &rawRoads[i]
+		resolveOrCreateNode(g, nodeGrid, &nodeCounter, r.coords[0], r.vLevel, r.isLink)
+		resolveOrCreateNode(g, nodeGrid, &nodeCounter, r.coords[len(r.coords)-1], r.vLevel, r.isLink)
+	}
+	log.Printf("[DB Ingest] Pass 1.1 Complete: %d endpoint nodes established", nodeCounter)
+
+	// PASS 1.2: Match interior vertices against intersection nodes
+	log.Printf("[DB Ingest] Pass 1.2: Matching intermediate intersection vertices...")
+	splits := make([]roadSplit, len(rawRoads))
+
+	for i := range rawRoads {
+		r := &rawRoads[i]
+		firstNodeID := resolveOrCreateNode(g, nodeGrid, &nodeCounter, r.coords[0], r.vLevel, r.isLink)
+		lastNodeID := resolveOrCreateNode(g, nodeGrid, &nodeCounter, r.coords[len(r.coords)-1], r.vLevel, r.isLink)
+
+		sp := roadSplit{
+			indices: []int{0},
+			nodeIDs: []uint32{firstNodeID},
+		}
+
+		for k := 1; k < len(r.coords)-1; k++ {
+			if nid, ok := findExistingNode(nodeGrid, r.coords[k], r.vLevel, r.isLink); ok {
+				sp.indices = append(sp.indices, k)
+				sp.nodeIDs = append(sp.nodeIDs, nid)
+			}
+		}
+
+		sp.indices = append(sp.indices, len(r.coords)-1)
+		sp.nodeIDs = append(sp.nodeIDs, lastNodeID)
+		splits[i] = sp
+	}
+	log.Printf("[DB Ingest] Pass 1.2 Complete: Total topological nodes: %d", nodeCounter)
+
+	// PASS 2: Slicing into topological edges
+	log.Printf("[DB Ingest] Pass 2: Slicing %d roads into topological graph edges...", len(rawRoads))
+	var edgeCounter uint32 = 0
+
+	for i := range rawRoads {
+		r := &rawRoads[i]
+		sp := &splits[i]
+
+		for s := 0; s < len(sp.indices)-1; s++ {
+			idxStart := sp.indices[s]
+			idxEnd := sp.indices[s+1]
+			fromNode := sp.nodeIDs[s]
+			toNode := sp.nodeIDs[s+1]
+
+			if fromNode == toNode {
+				continue
+			}
+
+			subCoords := r.coords[idxStart : idxEnd+1]
+			var distM float64
+			for p := 0; p < len(subCoords)-1; p++ {
+				distM += subCoords[p].DistanceTo(subCoords[p+1])
+			}
+			if distM <= 0 {
+				distM = 1.0
+			}
+
+			ensureAdjCapacity(g, fromNode, toNode)
+
+			if r.oneway >= 0 {
+				edgeForward := graph.Edge{
+					ID:              edgeCounter,
+					RoadID:          r.roadID,
+					FID:             r.fid,
+					FromNode:        fromNode,
+					ToNode:          toNode,
+					DistanceM:       distM,
+					RoadClass:       r.roadClass,
+					RoadName:        r.roadName,
+					Ref:             r.ref,
+					OneWay:          1,
+					Toll:            r.toll,
+					Surface:         r.surface,
+					LaneCount:       r.laneCount,
+					RoadWidthM:      r.roadWidthM,
+					Access:          r.access,
+					SpeedCar:        r.speedCar,
+					SpeedMotorcycle: r.speedMotorcycle,
+					SpeedHGV:        r.speedHGV,
+					SpeedBicycle:    r.speedBicycle,
+					SpeedWalk:       r.speedWalk,
+					LiveSpeedKMH:    0,
+					Geometry:        subCoords,
+				}
+				g.Edges = append(g.Edges, edgeForward)
+				if r.roadID != "" {
+					g.RoadIDToEdge[r.roadID] = edgeCounter
+				}
+				g.AdjForward[fromNode] = append(g.AdjForward[fromNode], edgeCounter)
+				g.AdjBackward[toNode] = append(g.AdjBackward[toNode], edgeCounter)
+				edgeCounter++
+			}
+
+			if r.oneway <= 0 {
+				revCoords := make([]graph.Point, len(subCoords))
+				for p, pt := range subCoords {
+					revCoords[len(subCoords)-1-p] = pt
+				}
+				edgeReverse := graph.Edge{
+					ID:              edgeCounter,
+					RoadID:          r.roadID,
+					FID:             r.fid,
+					FromNode:        toNode,
+					ToNode:          fromNode,
+					DistanceM:       distM,
+					RoadClass:       r.roadClass,
+					RoadName:        r.roadName,
+					Ref:             r.ref,
+					OneWay:          1,
+					Toll:            r.toll,
+					Surface:         r.surface,
+					LaneCount:       r.laneCount,
+					RoadWidthM:      r.roadWidthM,
+					Access:          r.access,
+					SpeedCar:        r.speedCar,
+					SpeedMotorcycle: r.speedMotorcycle,
+					SpeedHGV:        r.speedHGV,
+					SpeedBicycle:    r.speedBicycle,
+					SpeedWalk:       r.speedWalk,
+					LiveSpeedKMH:    0,
+					Geometry:        revCoords,
+				}
+				g.Edges = append(g.Edges, edgeReverse)
+				g.AdjForward[toNode] = append(g.AdjForward[toNode], edgeCounter)
+				g.AdjBackward[fromNode] = append(g.AdjBackward[fromNode], edgeCounter)
+				edgeCounter++
+			}
+		}
+
+		if (i+1)%100000 == 0 {
+			log.Printf("[DB Ingest] Sliced %d roads -> %d edges...", i+1, len(g.Edges))
+		}
+	}
+
+	log.Printf("[DB Ingest] Complete: %d roads -> %d topological nodes, %d directed edges in %s",
+		len(rawRoads), len(g.Nodes), len(g.Edges), time.Since(startTime).Round(time.Millisecond))
 
 	return g, nil
 }
@@ -302,7 +416,7 @@ func resolveOrCreateNode(
 		for dy := int32(-1); dy <= 1; dy++ {
 			k := cellHash(gx+dx, gy+dy)
 			for _, entry := range grid[k] {
-				// Grade separation check: nodes only connect if on identical vertical level or connector ramp
+				// Grade separation check: nodes only connect if on compatible vertical level or connector ramp
 				if math.Abs(float64(entry.level-level)) < 0.1 || entry.isLink || isLink {
 					if pt.DistanceTo(entry.point) <= SnapToleranceMeters {
 						return entry.id
@@ -331,6 +445,29 @@ func resolveOrCreateNode(
 	})
 
 	return nodeID
+}
+
+func findExistingNode(
+	grid map[uint64][]nodeEntry,
+	pt graph.Point,
+	level float32,
+	isLink bool,
+) (uint32, bool) {
+	gx, gy := cellCoords(pt.Lng, pt.Lat)
+
+	for dx := int32(-1); dx <= 1; dx++ {
+		for dy := int32(-1); dy <= 1; dy++ {
+			k := cellHash(gx+dx, gy+dy)
+			for _, entry := range grid[k] {
+				if math.Abs(float64(entry.level-level)) < 0.1 || entry.isLink || isLink {
+					if pt.DistanceTo(entry.point) <= SnapToleranceMeters {
+						return entry.id, true
+					}
+				}
+			}
+		}
+	}
+	return 0, false
 }
 
 func ensureAdjCapacity(g *graph.Graph, n1, n2 uint32) {
@@ -365,7 +502,8 @@ func parseWKTLineString(wkt string) []graph.Point {
 	}
 
 	content := wkt[start+1 : end]
-	content = strings.Trim(content, "()")
+	content = strings.ReplaceAll(content, "(", "")
+	content = strings.ReplaceAll(content, ")", "")
 	coordPairs := strings.Split(content, ",")
 
 	points := make([]graph.Point, 0, len(coordPairs))

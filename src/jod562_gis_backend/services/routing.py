@@ -149,8 +149,9 @@ class RoutingService(BaseGISService):
 
         if selected_engine == "osrm":
             try:
+                engine_label = "jod-router" if getattr(settings, "ROUTER_URL", None) else "osrm"
                 return await self._route_with_osrm(
-                    coordinates, request, leg_type=leg_type
+                    coordinates, request, leg_type=leg_type, engine_label=engine_label
                 )
             except UpstreamServiceError as exc:
                 if not getattr(settings, "VALHALLA_URL", None):
@@ -504,13 +505,20 @@ class RoutingService(BaseGISService):
         """Parse raw OSRM route dictionary into standard routing geometry, legs, and metrics."""
         total_dist_m = float(route_data.get("distance", 0.0))
         total_dur_s = float(route_data.get("duration", 0.0))
-        geojson_geom = route_data.get("geometry", {})
-        coords_list = geojson_geom.get("coordinates", [])
-
-        if not coords_list and coordinates:
-            coords_list = [[c.lng, c.lat] for c in coordinates]
-
-        overview_polyline = encode_polyline6(coords_list)
+        geom_val = route_data.get("geometry", {})
+        if isinstance(geom_val, str):
+            overview_polyline = geom_val
+            coords_list = decode_polyline6(geom_val)
+            geojson_geom = {
+                "type": "LineString",
+                "coordinates": coords_list,
+            }
+        else:
+            geojson_geom = geom_val
+            coords_list = geojson_geom.get("coordinates", [])
+            if not coords_list and coordinates:
+                coords_list = [[c.lng, c.lat] for c in coordinates]
+            overview_polyline = encode_polyline6(coords_list)
         toll_dist_m, toll_booths = CostOverlayEngine.extract_toll_metrics_from_osrm(
             route_data
         )
