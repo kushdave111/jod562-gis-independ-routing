@@ -115,7 +115,7 @@ class Settings(BaseSettings):
 
     # Routing Engine Configurations
     VALHALLA_URL: str | None = None
-    ROUTER_URL: str = "http://localhost:5000"
+    ROUTER_URL: str = "http://127.0.0.1:5005"
     ROUTER_TIMEOUT_SECONDS: float = 5.0
     VALHALLA_TIMEOUT_SECONDS: float = 10.0
     OSRM_URL: str | None = None

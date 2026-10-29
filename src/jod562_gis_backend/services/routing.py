@@ -539,12 +539,13 @@ class RoutingService(BaseGISService):
                 )
                 leg_steps.append(
                     RouteStep(
-                        instruction=f"{man_obj.get('type', 'proceed')} on {s.get('name', 'road')}",
+                        instruction=s.get("instruction") or f"{man_obj.get('type', 'proceed')} on {s.get('name', 'road')}",
                         distance_meters=float(s.get("distance", 0.0)),
                         duration_seconds=float(s.get("duration", 0.0)),
                         maneuver=maneuver,
                         name=s.get("name") or None,
                         ref=s.get("ref") or None,
+                        road_id=s.get("road_id") or None,
                     )
                 )
 
@@ -1133,43 +1134,34 @@ class RoutingService(BaseGISService):
     async def _apply_traffic_to_legs(
         self, legs: list[RouteLeg]
     ) -> tuple[list[RouteLeg], float, bool, datetime | None]:
-        """Fuse live traffic speeds onto route legs and adjust segment durations and ETAs."""
+        """Fuse live traffic speeds onto route legs and adjust segment durations and ETAs via ultra-fast batch Redis MGET."""
         traffic_applied = False
         total_traffic_delay = 0.0
         now = datetime.now(UTC)
+
+        all_road_ids = {s.road_id for leg in legs for s in leg.steps if s.road_id}
+        traffic_map: dict[str, dict[str, Any]] = {}
+
+        if all_road_ids and self.redis:
+            try:
+                rids = list(all_road_ids)
+                keys = [f"traffic:live:{rid}" for rid in rids]
+                cached_vals = await self.redis.mget(keys)
+                for rid, val in zip(rids, cached_vals):
+                    if val:
+                        try:
+                            traffic_map[rid] = json.loads(val)
+                        except Exception:
+                            pass
+            except Exception as exc:
+                logger.debug("Redis batch traffic fetch error: %s", exc)
 
         for leg in legs:
             leg_delay = 0.0
             for step in leg.steps:
                 try:
-                    import inspect
-
-                    res = self.road_repo.find_nearest_road(
-                        lng=step.maneuver.location.lng,
-                        lat=step.maneuver.location.lat,
-                        radius_meters=60.0,
-                    )
-                    nearest = await res if inspect.isawaitable(res) else res
-                    if not nearest or not nearest.road_id:
-                        continue
-
-                    road_id = nearest.road_id
-                    step.road_id = road_id
-
-                    cached_traffic = await self.redis.get(f"traffic:live:{road_id}")
-                    live_data = None
-                    if cached_traffic:
-                        live_data = json.loads(cached_traffic)
-                    else:
-                        traffic_repo = TrafficRepository(self.db)
-                        db_record = await traffic_repo.get_traffic_live_by_road_id(
-                            road_id
-                        )
-                        if db_record:
-                            live_data = {
-                                "live_speed_kmh": db_record.live_speed_kmh,
-                                "congestion_level": db_record.congestion_level,
-                            }
+                    road_id = step.road_id
+                    live_data = traffic_map.get(road_id) if road_id else None
 
                     if live_data and live_data.get("live_speed_kmh") is not None:
                         traffic_speed = float(live_data["live_speed_kmh"])

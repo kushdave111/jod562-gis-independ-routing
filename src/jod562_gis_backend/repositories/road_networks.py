@@ -29,12 +29,10 @@ class RoadNetworkRepository(BaseRepository):
         radius_meters: float = 100.0,
     ) -> NearestRoadResponse | None:
         """Snap a point coordinate to the closest road network edge within radius_meters."""
+        radius_deg = (radius_meters + 10.0) / 111320.0
         point_geom = func.ST_SetSRID(func.ST_MakePoint(lng, lat), 4326)
-        point_3857 = func.ST_Transform(point_geom, 3857)
-        geom_3857 = func.ST_Transform(RoadNetwork.geom, 3857)
-
         closest_pt = func.ST_ClosestPoint(RoadNetwork.geom, point_geom)
-        dist_expr = func.ST_Distance(geom_3857, point_3857)
+        dist_expr = func.ST_DistanceSphere(RoadNetwork.geom, point_geom)
 
         query = (
             select(
@@ -43,7 +41,7 @@ class RoadNetworkRepository(BaseRepository):
                 func.ST_Y(closest_pt).label("snapped_lat"),
                 dist_expr.label("distance_m"),
             )
-            .where(func.ST_DWithin(geom_3857, point_3857, radius_meters))
+            .where(func.ST_DWithin(RoadNetwork.geom, point_geom, radius_deg))
             .order_by(dist_expr.asc())
             .limit(1)
         )

@@ -31,6 +31,7 @@ type StepManeuver struct {
 type RouteLegStep struct {
 	Instruction     string        `json:"instruction"`
 	RoadName        string        `json:"name"`
+	RoadID          string        `json:"road_id,omitempty"`
 	DistanceMeters  float64       `json:"distance"`
 	DurationSeconds float64       `json:"duration"`
 	Weight          float64       `json:"weight"`
@@ -363,6 +364,7 @@ func FindRoute(
 			step := RouteLegStep{
 				Instruction:     generateInstruction(maneuverType, modifier, roadName),
 				RoadName:        roadName,
+				RoadID:          edge.RoadID,
 				DistanceMeters:  math.Round(edge.DistanceM*10) / 10,
 				DurationSeconds: math.Round(cost*10) / 10,
 				Weight:          math.Round(cost*10) / 10,
