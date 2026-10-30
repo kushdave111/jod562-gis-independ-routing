@@ -82,9 +82,9 @@ class RoadNetworkRepository(BaseRepository):
         vehicle_weight_tons: float | None = None,
         current_time_str: str | None = None,
     ) -> list[list[list[float]]]:
-        """Find active restriction polygons along the route corridor to pass to Valhalla exclude_polygons.
+        """Find active restriction polygons along the route corridor along the corridor.
 
-        Returns coordinates in [[[lon, lat], ...]] format expected by Valhalla.
+        Returns coordinates in [[[lon, lat], ...]] format for spatial exclusion.
         """
         if len(corridor_coords) < 2:
             return []

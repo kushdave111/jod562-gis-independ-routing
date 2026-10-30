@@ -245,8 +245,6 @@ class CostOverlayEngine:
         return toll_distance_m, booth_count
 
     # Backwards compatibility aliases
-    extract_toll_metrics_from_osrm = extract_toll_metrics
-    extract_toll_metrics_from_valhalla = extract_toll_metrics
 
 
 __all__ = ["CostOverlayEngine"]

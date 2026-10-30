@@ -75,7 +75,7 @@ async def calculate_distance_matrix(
 ) -> dict:
     """Compute an N x M travel time and distance matrix across multiple locations.
 
-    Dispatches to OSRM Table API for high-speed dispatch or Valhalla for heavy freight.
+    Dispatches to proprietary JOD Router Table API for high-speed dispatch.
     """
     response = await service.calculate_matrix(body)
     request_id = getattr(request.state, "request_id", None)

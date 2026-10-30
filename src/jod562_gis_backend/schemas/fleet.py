@@ -539,7 +539,7 @@ class OptimizerVehicle(BaseModel):
     id: int | str
     profile: str = Field(
         default="car",
-        description="Routing profile: car (OSRM), truck (Valhalla), bicycle, pedestrian",
+        description="Routing profile: car, truck, bicycle, pedestrian",
     )
     start: list[float] = Field(
         ...,

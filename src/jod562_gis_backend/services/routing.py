@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
 from jod562_gis_backend.clients.jod_router import JODRouterClient
-from jod562_gis_backend.clients.osrm import OSRMClient
 from jod562_gis_backend.utils.polyline import decode_polyline6, encode_polyline6
 from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exceptions import UpstreamServiceError
@@ -49,7 +48,7 @@ logger = logging.getLogger(__name__)
 
 
 class RoutingService(BaseGISService):
-    """Domain orchestration service for hybrid routing (Valhalla + OSRM),
+    """Domain orchestration service for proprietary JOD Router routing,
 
     dual-coordinate PUDO, Indian cost overlays, and road network lookups.
     """
@@ -59,14 +58,10 @@ class RoutingService(BaseGISService):
         db: AsyncSession,
         redis: Redis,
         router_client: JODRouterClient | None = None,
-        valhalla_client: Any | None = None,
-        osrm_client: JODRouterClient | None = None,
     ) -> None:
         super().__init__(db=db, redis=redis)
         self.road_repo = RoadNetworkRepository(db)
-        self.router = router_client or osrm_client or JODRouterClient()
-        self.osrm = self.router
-        self.valhalla = None
+        self.router = router_client or JODRouterClient()
 
     def classify_engine(
         self,
@@ -164,7 +159,7 @@ class RoutingService(BaseGISService):
         list[RouteLeg],
         CostOverlaySummary | None,
     ]:
-        """Parse raw OSRM route dictionary into standard routing geometry, legs, and metrics."""
+        """Parse raw JOD Router route dictionary into standard routing geometry, legs, and metrics."""
         total_dist_m = float(route_data.get("distance", 0.0))
         total_dur_s = float(route_data.get("duration", 0.0))
         geom_val = route_data.get("geometry", {})
@@ -263,12 +258,12 @@ class RoutingService(BaseGISService):
         leg_type: str = "public_network",
         engine_label: str = "jod-router",
     ) -> RouteDirectionsResponse:
-        """Route calculation and response formatting via OSRM."""
-        osrm_alternatives = request.max_alternatives if request.alternatives else False
-        data = await self.osrm.route(
+        """Route calculation and response formatting via JOD Router."""
+        router_alternatives = request.max_alternatives if request.alternatives else False
+        data = await self.router.route(
             coordinates=coordinates,
             profile=request.profile,
-            alternatives=osrm_alternatives,
+            alternatives=router_alternatives,
             steps=True,
             geometries="geojson",
             overview="full",
@@ -510,7 +505,7 @@ class RoutingService(BaseGISService):
         self,
         request: DistanceMatrixRequest,
     ) -> DistanceMatrixResponse:
-        """Compute an N x M travel time and distance matrix with OSRM (and Valhalla fallback)."""
+        """Compute an N x M travel time and distance matrix via JOD Router."""
         # Cache check
         cache_payload = request.model_dump(mode="json")
         cache_key = f"matrix:{hashlib.sha256(json.dumps(cache_payload, sort_keys=True).encode()).hexdigest()}"
@@ -542,12 +537,12 @@ class RoutingService(BaseGISService):
         request: DistanceMatrixRequest,
         engine_label: str = "jod-router",
     ) -> DistanceMatrixResponse:
-        """Calculate matrix via OSRM."""
+        """Calculate matrix via JOD Router."""
         all_coords = request.origins + request.destinations
         source_indices = list(range(len(request.origins)))
         dest_indices = list(range(len(request.origins), len(all_coords)))
 
-        data = await self.osrm.table(
+        data = await self.router.table(
             coordinates=all_coords,
             sources=source_indices,
             destinations=dest_indices,
@@ -604,10 +599,10 @@ class RoutingService(BaseGISService):
         request: TraceMatchRequest,
     ) -> TraceMatchResponse:
         """Map-match a sequence of GPS breadcrumb coordinates to the road network."""
-        # Use OSRM for car profile, Valhalla for truck/motorcycle
+        # Attempt road network match via JOD Router
         if request.profile in (VehicleProfileType.CAR, "auto", "car"):
             try:
-                data = await self.osrm.match(
+                data = await self.router.match(
                     coordinates=request.coordinates,
                     timestamps=request.timestamps,
                     profile=request.profile,
@@ -616,7 +611,7 @@ class RoutingService(BaseGISService):
                 tracepoints = data.get("tracepoints", [])
 
                 if not matchings:
-                    raise UpstreamServiceError("OSRM matched 0 route segments.")
+                    raise UpstreamServiceError("JOD Router matched 0 route segments.")
 
                 best_match = matchings[0]
                 total_dist = float(best_match.get("distance", 0.0))
@@ -655,7 +650,7 @@ class RoutingService(BaseGISService):
                 )
             except UpstreamServiceError:
                 logger.warning(
-                    "OSRM match failed, falling back to Valhalla trace_route."
+                    "JOD Router match failed, falling back to direct line trace."
                 )
 
         # Direct fallback for matched trace
@@ -878,7 +873,3 @@ RoutingServiceDep = Annotated[RoutingService, Depends(get_routing_service)]
 
 __all__ = ["RoutingService", "RoutingServiceDep", "get_routing_service"]
 
-# Compatibility aliases
-RoutingService._parse_osrm_route_data = RoutingService._parse_router_route_data
-RoutingService._route_with_osrm = RoutingService._route_with_jod_router
-RoutingService._matrix_with_osrm = RoutingService._matrix_with_jod_router

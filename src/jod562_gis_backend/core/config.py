@@ -116,12 +116,8 @@ class Settings(BaseSettings):
     MAP_TILE_CACHE_TTL_SECONDS: int = 86400  # 1 day
 
     # Routing Engine Configurations
-    VALHALLA_URL: str | None = None
     ROUTER_URL: str = "http://127.0.0.1:5005"
     ROUTER_TIMEOUT_SECONDS: float = 5.0
-    VALHALLA_TIMEOUT_SECONDS: float = 10.0
-    OSRM_URL: str | None = None
-    OSRM_TIMEOUT_SECONDS: float = 5.0
     ROUTING_CACHE_TTL_SECONDS: int = 300  # 5 minutes
     MATRIX_CACHE_TTL_SECONDS: int = 600  # 10 minutes
     VROOM_URL: str | None = None

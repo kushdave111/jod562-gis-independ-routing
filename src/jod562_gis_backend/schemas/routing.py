@@ -58,8 +58,6 @@ class EnginePreference(StrEnum):
 
     AUTO = "auto"
     JOD_ROUTER = "jod-router"
-    VALHALLA = "valhalla"
-    OSRM = "osrm"
 
 
 class TruckAttributes(BaseModel):
@@ -232,7 +230,7 @@ class RouteDirectionsRequest(BaseModel):
     )
     costing: str = Field(
         "auto",
-        description="Valhalla costing string or alias (auto, truck, motorcycle, bicycle, pedestrian, bus)",
+        description="Routing profile costing string (auto, truck, motorcycle, bicycle, pedestrian, bus)",
     )
     objective: OptimizationObjective = Field(
         OptimizationObjective.FASTEST, description="Route optimization objective"
@@ -289,7 +287,7 @@ class RouteAlternative(BaseModel):
     legs: list[RouteLeg] = Field(default_factory=list)
     cost_overlay: CostOverlaySummary | None = None
     engine_used: str = Field(
-        "valhalla", description="Backing engine that computed the route (valhalla/osrm)"
+        "jod-router", description="Backing engine that computed the route (jod-router)"
     )
 
 
@@ -311,7 +309,7 @@ class RouteDirectionsResponse(BaseModel):
     legs: list[RouteLeg] = Field(default_factory=list)
     cost_overlay: CostOverlaySummary | None = None
     engine_used: str = Field(
-        "valhalla", description="Backing engine that computed the route (valhalla/osrm)"
+        "jod-router", description="Backing engine that computed the route (jod-router)"
     )
     pudo_routing_applied: bool = Field(
         False, description="Whether Dual-Coordinate PUDO was applied"
@@ -368,7 +366,7 @@ class DistanceMatrixResponse(BaseModel):
     origins: list[Coordinate]
     destinations: list[Coordinate]
     matrix: list[list[MatrixElement]]
-    engine_used: str = Field("valhalla", description="Engine used for calculation")
+    engine_used: str = Field("jod-router", description="Engine used for calculation")
 
 
 class IsochroneRequest(BaseModel):
@@ -443,7 +441,7 @@ class TraceMatchResponse(BaseModel):
     confidence: float = Field(..., ge=0.0, le=1.0)
     total_distance_meters: float = Field(..., ge=0.0)
     geojson: dict[str, Any]
-    engine_used: str = "valhalla"
+    engine_used: str = "jod-router"
 
 
 class NearestRoadRequest(BaseModel):

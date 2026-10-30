@@ -73,3 +73,4 @@ def encode_polyline6(coordinates: list[list[float]]) -> str:
 
 
 __all__ = ["decode_polyline6", "encode_polyline6"]
+
