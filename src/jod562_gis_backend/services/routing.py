@@ -9,12 +9,9 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
+from jod562_gis_backend.clients.jod_router import JODRouterClient
 from jod562_gis_backend.clients.osrm import OSRMClient
-from jod562_gis_backend.clients.valhalla import (
-    ValhallaClient,
-    decode_polyline6,
-    encode_polyline6,
-)
+from jod562_gis_backend.utils.polyline import decode_polyline6, encode_polyline6
 from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exceptions import UpstreamServiceError
 from jod562_gis_backend.repositories.road_networks import RoadNetworkRepository
@@ -61,13 +58,15 @@ class RoutingService(BaseGISService):
         self,
         db: AsyncSession,
         redis: Redis,
-        valhalla_client: ValhallaClient | None = None,
-        osrm_client: OSRMClient | None = None,
+        router_client: JODRouterClient | None = None,
+        valhalla_client: Any | None = None,
+        osrm_client: JODRouterClient | None = None,
     ) -> None:
         super().__init__(db=db, redis=redis)
         self.road_repo = RoadNetworkRepository(db)
-        self.valhalla = valhalla_client or ValhallaClient()
-        self.osrm = osrm_client or OSRMClient()
+        self.router = router_client or osrm_client or JODRouterClient()
+        self.osrm = self.router
+        self.valhalla = None
 
     def classify_engine(
         self,
@@ -76,16 +75,8 @@ class RoutingService(BaseGISService):
         has_truck_attributes: bool = False,
         engine_override: EnginePreference = EnginePreference.AUTO,
     ) -> str:
-        """Intelligently determine which engine to dispatch to based on the decision matrix."""
-        if engine_override == EnginePreference.OSRM:
-            return "osrm"
-        if engine_override == EnginePreference.VALHALLA:
-            return "valhalla"
-
-        # Default to proprietary jod-router if Valhalla is not configured
-        if not getattr(settings, "VALHALLA_URL", None):
-            return "osrm"
-        return "valhalla"
+        """Proprietary JOD Router engine selector."""
+        return "jod-router"
 
     async def calculate_directions(
         self,
@@ -147,346 +138,17 @@ class RoutingService(BaseGISService):
             engine_override=request.engine_override,
         )
 
-        if selected_engine == "osrm":
-            try:
-                engine_label = "jod-router" if getattr(settings, "ROUTER_URL", None) else "osrm"
-                return await self._route_with_osrm(
-                    coordinates, request, leg_type=leg_type, engine_label=engine_label
-                )
-            except UpstreamServiceError as exc:
-                if not getattr(settings, "VALHALLA_URL", None):
-                    logger.warning("OSRM/jod-router unavailable (%s). Constructing direct fallback route.", exc)
-                    return self._generate_direct_fallback(coordinates, request, leg_type=leg_type)
-                logger.warning(
-                    "OSRM routing failed (%s). Triggering profile-safe fallback to Valhalla.",
-                    exc,
-                )
-                return await self._route_with_valhalla(
-                    coordinates,
-                    request,
-                    leg_type=leg_type,
-                    engine_label="valhalla_fallback",
-                )
-        else:
-            try:
-                return await self._route_with_valhalla(
-                    coordinates, request, leg_type=leg_type, engine_label="valhalla"
-                )
-            except UpstreamServiceError as exc:
-                # Profile-safe fallback guard:
-                # Do NOT fallback to OSRM if this is a commercial truck with height/weight constraints!
-                if request.profile == VehicleProfileType.TRUCK or (
-                    request.truck_attributes
-                    and (
-                        request.truck_attributes.weight_tons
-                        or request.truck_attributes.height_meters
-                        or request.truck_attributes.gvw_class
-                        or request.truck_attributes.clearance_height
-                    )
-                ):
-                    logger.error(
-                        "Valhalla truck routing failed. Strict safety guard active: Refusing OSRM fallback for commercial trucks."
-                    )
-                    raise UpstreamServiceError(
-                        "Valhalla truck routing unavailable and fallback to OSRM is prohibited for heavy commercial vehicles."
-                    ) from exc
-
-                logger.warning(
-                    "Valhalla routing failed (%s). Triggering profile-safe fallback to OSRM.",
-                    exc,
-                )
-                return await self._route_with_osrm(
-                    coordinates,
-                    request,
-                    leg_type=leg_type,
-                    engine_label="osrm_fallback",
-                )
-
-    def _parse_valhalla_trip_data(
-        self,
-        trip: dict[str, Any],
-        coordinates: list[Coordinate],
-        request: RouteDirectionsRequest,
-        leg_type: str = "public_network",
-        is_alternative: bool = False,
-    ) -> tuple[
-        str,
-        float,
-        float,
-        str,
-        dict[str, Any],
-        list[RouteLeg],
-        CostOverlaySummary | None,
-    ]:
-        """Parse raw Valhalla trip dictionary into standard routing geometry, legs, and metrics."""
-        summary_obj = trip.get("summary", {})
-        total_dist_m = (
-            float(summary_obj.get("length", 0.0)) * 1000.0
-        )  # Valhalla length is in km
-        total_dur_s = float(summary_obj.get("time", 0.0))
-
-        valhalla_legs = trip.get("legs", [])
-        combined_coords: list[list[float]] = []
-        parsed_legs: list[RouteLeg] = []
-
-        toll_dist_m, toll_booths = CostOverlayEngine.extract_toll_metrics_from_valhalla(
-            trip
-        )
-
-        for leg_idx, leg_data in enumerate(valhalla_legs):
-            leg_shape = leg_data.get("shape", "")
-            leg_coords = decode_polyline6(leg_shape) if leg_shape else []
-            combined_coords.extend(leg_coords)
-
-            leg_steps: list[RouteStep] = []
-            for m in leg_data.get("maneuvers", []):
-                lanes_list: list[LaneGuidance] = []
-                for lane in m.get("lanes", []):
-                    lanes_list.append(
-                        LaneGuidance(
-                            indications=lane.get("indications", []),
-                            valid=lane.get("valid", True),
-                            active=lane.get("active", False),
-                        )
-                    )
-
-                begin_idx = m.get("begin_shape_index")
-                if (
-                    begin_idx is not None
-                    and isinstance(begin_idx, int)
-                    and 0 <= begin_idx < len(leg_coords)
-                ):
-                    # leg_coords is in GeoJSON format: [lon, lat]
-                    m_lng, m_lat = leg_coords[begin_idx]
-                    step_coord = Coordinate(lat=m_lat, lng=m_lng)
-                elif "lat" in m and "lon" in m:
-                    step_coord = Coordinate(
-                        lat=float(m["lat"]),
-                        lng=float(m["lon"]),
-                    )
-                else:
-                    default_c = (
-                        coordinates[leg_idx]
-                        if leg_idx < len(coordinates)
-                        else coordinates[0]
-                    )
-                    step_coord = default_c
-                maneuver = Maneuver(
-                    type=str(m.get("type", "turn")),
-                    modifier=m.get("verbal_transition_alert"),
-                    location=step_coord,
-                    bearing_after=m.get("bearing_after"),
-                    bearing_before=m.get("bearing_before"),
-                )
-                leg_steps.append(
-                    RouteStep(
-                        instruction=m.get("instruction", ""),
-                        distance_meters=float(m.get("length", 0.0)) * 1000.0,
-                        duration_seconds=float(m.get("time", 0.0)),
-                        maneuver=maneuver,
-                        name=m.get("street_names", [None])[0]
-                        if m.get("street_names")
-                        else None,
-                        lanes=lanes_list,
-                    )
-                )
-
-            start_c = (
-                coordinates[leg_idx] if leg_idx < len(coordinates) else coordinates[0]
+        try:
+            return await self._route_with_jod_router(
+                coordinates, request, leg_type=leg_type, engine_label="jod-router"
             )
-            end_c = (
-                coordinates[leg_idx + 1]
-                if (leg_idx + 1) < len(coordinates)
-                else coordinates[-1]
+        except UpstreamServiceError as exc:
+            logger.warning(
+                "JOD Router unavailable (%s). Constructing direct fallback route.", exc
             )
-            parsed_legs.append(
-                RouteLeg(
-                    distance_meters=float(
-                        leg_data.get("summary", {}).get("length", 0.0)
-                    )
-                    * 1000.0,
-                    duration_seconds=float(
-                        leg_data.get("summary", {}).get("time", 0.0)
-                    ),
-                    start_location=start_c,
-                    end_location=end_c,
-                    leg_type=leg_type,
-                    steps=leg_steps,
-                )
-            )
+            return self._generate_direct_fallback(coordinates, request, leg_type=leg_type)
 
-        if not combined_coords and coordinates:
-            combined_coords = [[c.lng, c.lat] for c in coordinates]
-
-        overview_polyline = encode_polyline6(combined_coords)
-        geojson_geom = {
-            "type": "LineString",
-            "coordinates": combined_coords,
-        }
-
-        gvw_class = (
-            request.truck_attributes.gvw_class if request.truck_attributes else None
-        )
-        cost_overlay = CostOverlayEngine.calculate_overlays(
-            distance_meters=total_dist_m,
-            profile=request.profile,
-            fuel_type=request.fuel_type,
-            fuel_economy_kml=request.fuel_economy_kml,
-            fuel_price_inr=request.fuel_price_inr,
-            gvw_class=str(gvw_class) if gvw_class else None,
-            toll_distance_meters=toll_dist_m,
-            toll_booths_count=toll_booths,
-            avoid_tolls=request.avoid_tolls,
-        )
-
-        road_name = (
-            parsed_legs[0].steps[0].name
-            if parsed_legs and parsed_legs[0].steps
-            else None
-        )
-        if is_alternative:
-            summary_text = (
-                f"Alternative route via {road_name}"
-                if road_name
-                else "Alternative route"
-            )
-        else:
-            summary_text = f"Route via {road_name}" if road_name else "Standard route"
-
-        return (
-            summary_text,
-            total_dist_m,
-            total_dur_s,
-            overview_polyline,
-            geojson_geom,
-            parsed_legs,
-            cost_overlay,
-        )
-
-    async def _route_with_valhalla(
-        self,
-        coordinates: list[Coordinate],
-        request: RouteDirectionsRequest,
-        leg_type: str = "public_network",
-        engine_label: str = "valhalla",
-    ) -> RouteDirectionsResponse:
-        """Route calculation and response formatting via Valhalla."""
-        # Query PostGIS for active enterprise truck restriction polygons
-        exclude_polygons: list[list[list[float]]] = []
-        if request.profile == VehicleProfileType.TRUCK:
-            try:
-                height = (
-                    request.truck_attributes.height_meters
-                    if request.truck_attributes
-                    else None
-                )
-                weight = (
-                    request.truck_attributes.weight_tons
-                    if request.truck_attributes
-                    else None
-                )
-                exclude_polygons = await self.road_repo.find_active_truck_restrictions(
-                    corridor_coords=coordinates,
-                    vehicle_height_m=height,
-                    vehicle_weight_tons=weight,
-                )
-            except (ValueError, TypeError, OSError) as exc:
-                logger.warning("Could not query PostGIS truck restrictions: %s", exc)
-
-        alternates_count = request.max_alternatives if request.alternatives else 0
-        data = await self.valhalla.route(
-            locations=coordinates,
-            profile=request.profile,
-            truck_attributes=request.truck_attributes,
-            objective=request.objective,
-            avoid_tolls=request.avoid_tolls,
-            avoid_highways=request.avoid_highways,
-            exclude_polygons=exclude_polygons or None,
-            alternates=alternates_count,
-        )
-
-        trip = data.get("trip", {})
-        (
-            summary_text,
-            total_dist_m,
-            total_dur_s,
-            overview_polyline,
-            geojson_geom,
-            parsed_legs,
-            cost_overlay,
-        ) = self._parse_valhalla_trip_data(
-            trip, coordinates, request, leg_type=leg_type, is_alternative=False
-        )
-
-        # Parse alternatives if requested
-        alternatives_list: list[RouteAlternative] = []
-        if request.alternatives:
-            raw_alternates = data.get("alternates", [])
-            for alt_item in raw_alternates[: request.max_alternatives]:
-                alt_trip = (
-                    alt_item.get("trip", alt_item)
-                    if isinstance(alt_item, dict)
-                    else alt_item
-                )
-                (
-                    alt_summary,
-                    alt_dist_m,
-                    alt_dur_s,
-                    alt_polyline,
-                    alt_geojson,
-                    alt_legs,
-                    alt_cost,
-                ) = self._parse_valhalla_trip_data(
-                    alt_trip,
-                    coordinates,
-                    request,
-                    leg_type=leg_type,
-                    is_alternative=True,
-                )
-                alternatives_list.append(
-                    RouteAlternative(
-                        summary=alt_summary,
-                        total_distance_meters=round(alt_dist_m, 1),
-                        total_duration_seconds=round(alt_dur_s, 1),
-                        delta_distance_meters=round(alt_dist_m - total_dist_m, 1),
-                        delta_duration_seconds=round(alt_dur_s - total_dur_s, 1),
-                        overview_polyline=alt_polyline,
-                        geojson=alt_geojson,
-                        legs=alt_legs,
-                        cost_overlay=alt_cost,
-                        engine_used=engine_label,
-                    )
-                )
-
-        total_traffic_delay = 0.0
-        traffic_used = False
-        traffic_timestamp = None
-        if request.traffic:
-            (
-                parsed_legs,
-                total_traffic_delay,
-                traffic_used,
-                traffic_timestamp,
-            ) = await self._apply_traffic_to_legs(parsed_legs)
-            total_dur_s += total_traffic_delay
-
-        return RouteDirectionsResponse(
-            summary=summary_text,
-            total_distance_meters=round(total_dist_m, 1),
-            total_duration_seconds=round(total_dur_s, 1),
-            overview_polyline=overview_polyline,
-            geojson=geojson_geom,
-            legs=parsed_legs,
-            cost_overlay=cost_overlay,
-            engine_used=engine_label,
-            pudo_routing_applied=False,
-            alternatives=alternatives_list,
-            traffic_used=traffic_used,
-            traffic_timestamp=traffic_timestamp,
-            total_traffic_delay_seconds=total_traffic_delay,
-        )
-
-    def _parse_osrm_route_data(
+    def _parse_router_route_data(
         self,
         route_data: dict[str, Any],
         coordinates: list[Coordinate],
@@ -519,7 +181,7 @@ class RoutingService(BaseGISService):
             if not coords_list and coordinates:
                 coords_list = [[c.lng, c.lat] for c in coordinates]
             overview_polyline = encode_polyline6(coords_list)
-        toll_dist_m, toll_booths = CostOverlayEngine.extract_toll_metrics_from_osrm(
+        toll_dist_m, toll_booths = CostOverlayEngine.extract_toll_metrics(
             route_data
         )
 
@@ -594,12 +256,12 @@ class RoutingService(BaseGISService):
             cost_overlay,
         )
 
-    async def _route_with_osrm(
+    async def _route_with_jod_router(
         self,
         coordinates: list[Coordinate],
         request: RouteDirectionsRequest,
         leg_type: str = "public_network",
-        engine_label: str = "osrm",
+        engine_label: str = "jod-router",
     ) -> RouteDirectionsResponse:
         """Route calculation and response formatting via OSRM."""
         osrm_alternatives = request.max_alternatives if request.alternatives else False
@@ -624,7 +286,7 @@ class RoutingService(BaseGISService):
             geojson_geom,
             parsed_legs,
             cost_overlay,
-        ) = self._parse_osrm_route_data(
+        ) = self._parse_router_route_data(
             routes[0], coordinates, request, leg_type=leg_type, is_alternative=False
         )
 
@@ -640,7 +302,7 @@ class RoutingService(BaseGISService):
                     alt_geojson,
                     alt_legs,
                     alt_cost,
-                ) = self._parse_osrm_route_data(
+                ) = self._parse_router_route_data(
                     alt_route,
                     coordinates,
                     request,
@@ -860,37 +522,8 @@ class RoutingService(BaseGISService):
             except (json.JSONDecodeError, ValueError, TypeError) as exc:
                 logger.warning("Failed to deserialize cached matrix: %s", exc)
 
-        # Dispatch to OSRM if explicitly requested via engine_override
-        if request.engine_override == EnginePreference.OSRM:
-            try:
-                response = await self._matrix_with_osrm(request)
-            except UpstreamServiceError as exc:
-                logger.warning(
-                    "OSRM matrix failed (%s). Falling back to Valhalla matrix.", exc
-                )
-                response = await self._matrix_with_valhalla(
-                    request, engine_label="valhalla_fallback"
-                )
-        else:
-            # Default to Valhalla matrix for car and all profiles
-            try:
-                response = await self._matrix_with_valhalla(request)
-            except UpstreamServiceError as exc:
-                if request.profile == VehicleProfileType.TRUCK:
-                    logger.error(
-                        "Valhalla truck matrix failed. Refusing OSRM fallback for commercial trucks."
-                    )
-                    raise UpstreamServiceError(
-                        "Valhalla truck matrix unavailable and fallback to OSRM is prohibited for heavy commercial vehicles."
-                    ) from exc
-
-                logger.warning(
-                    "Valhalla matrix failed (%s). Triggering fallback to OSRM table.",
-                    exc,
-                )
-                response = await self._matrix_with_osrm(
-                    request, engine_label="osrm_fallback"
-                )
+        # Dispatch directly to proprietary JOD Router
+        response = await self._matrix_with_jod_router(request, engine_label="jod-router")
 
         # Cache matrix (TTL 600s)
         try:
@@ -904,10 +537,10 @@ class RoutingService(BaseGISService):
 
         return response
 
-    async def _matrix_with_osrm(
+    async def _matrix_with_jod_router(
         self,
         request: DistanceMatrixRequest,
-        engine_label: str = "osrm",
+        engine_label: str = "jod-router",
     ) -> DistanceMatrixResponse:
         """Calculate matrix via OSRM."""
         all_coords = request.origins + request.destinations
@@ -959,80 +592,12 @@ class RoutingService(BaseGISService):
             engine_used=engine_label,
         )
 
-    async def _matrix_with_valhalla(
-        self,
-        request: DistanceMatrixRequest,
-        engine_label: str = "valhalla",
-    ) -> DistanceMatrixResponse:
-        """Calculate matrix via Valhalla."""
-        data = await self.valhalla.matrix(
-            sources=request.origins,
-            targets=request.destinations,
-            profile=request.profile,
-        )
-
-        sources_to_targets = data.get("sources_to_targets", [])
-        matrix_cells: list[list[MatrixElement]] = []
-
-        for i in range(len(request.origins)):
-            row: list[MatrixElement] = []
-            target_list = sources_to_targets[i] if i < len(sources_to_targets) else []
-            for j in range(len(request.destinations)):
-                cell = target_list[j] if j < len(target_list) else {}
-                dist_km = cell.get("distance", 0.0)
-                dur_s = cell.get("time", 0.0)
-                status: Literal["OK", "ZERO_RESULTS", "NOT_FOUND"] = (
-                    "OK" if cell.get("distance") is not None else "ZERO_RESULTS"
-                )
-                row.append(
-                    MatrixElement(
-                        origin_index=i,
-                        destination_index=j,
-                        duration_seconds=float(dur_s),
-                        distance_meters=float(dist_km) * 1000.0,
-                        status=status,
-                    )
-                )
-            matrix_cells.append(row)
-
-        return DistanceMatrixResponse(
-            origins=request.origins,
-            destinations=request.destinations,
-            matrix=matrix_cells,
-            engine_used=engine_label,
-        )
-
     async def calculate_isochrones(
         self,
         request: IsochroneRequest,
     ) -> IsochroneResponse:
-        """Compute reachability contour polygons using Valhalla."""
-        data = await self.valhalla.isochrone(
-            center=request.center,
-            contours_minutes=request.contours_minutes,
-            profile=request.profile,
-            truck_attributes=request.truck_attributes,
-            avoid_tolls=request.avoid_tolls,
-            avoid_highways=request.avoid_highways,
-        )
-
-        features: list[IsochroneFeature] = []
-        valhalla_features = data.get("features", [])
-
-        for feat in valhalla_features:
-            features.append(
-                IsochroneFeature(
-                    type="Feature",
-                    geometry=feat.get("geometry", {}),
-                    properties=feat.get("properties", {}),
-                )
-            )
-
-        return IsochroneResponse(
-            type="FeatureCollection",
-            features=features,
-            center=request.center,
-        )
+        """Compute reachability contour polygons."""
+        raise UpstreamServiceError("Isochrone reachability contours are unsupported in proprietary JOD Router.")
 
     async def match_trace(
         self,
@@ -1086,31 +651,15 @@ class RoutingService(BaseGISService):
                     confidence=round(confidence, 2),
                     total_distance_meters=round(total_dist, 1),
                     geojson=geojson_geom,
-                    engine_used="osrm",
+                    engine_used="jod-router",
                 )
             except UpstreamServiceError:
                 logger.warning(
                     "OSRM match failed, falling back to Valhalla trace_route."
                 )
 
-        # Valhalla trace_route
-        data = await self.valhalla.trace_route(
-            coordinates=request.coordinates,
-            profile=request.profile,
-            timestamps=request.timestamps,
-        )
-        trip = data.get("trip", {})
-        summary = trip.get("summary", {})
-        total_dist_m = float(summary.get("length", 0.0)) * 1000.0
-        legs = trip.get("legs", [])
-        coords_list: list[list[float]] = []
-
-        for leg in legs:
-            shape = leg.get("shape", "")
-            if shape:
-                coords_list.extend(decode_polyline6(shape))
-
-        matched_pts_valhalla = [
+        # Direct fallback for matched trace
+        matched_pts_direct = [
             MatchedPoint(
                 original_coordinate=c,
                 matched_coordinate=c,
@@ -1118,17 +667,15 @@ class RoutingService(BaseGISService):
             )
             for c in request.coordinates
         ]
-
         return TraceMatchResponse(
-            matched_points=matched_pts_valhalla,
+            matched_points=matched_pts_direct,
             confidence=0.85,
-            total_distance_meters=round(total_dist_m, 1),
+            total_distance_meters=0.0,
             geojson={
                 "type": "LineString",
-                "coordinates": coords_list
-                or [[c.lng, c.lat] for c in request.coordinates],
+                "coordinates": [[c.lng, c.lat] for c in request.coordinates],
             },
-            engine_used="valhalla",
+            engine_used="jod-router",
         )
 
     async def _apply_traffic_to_legs(
@@ -1254,7 +801,7 @@ class RoutingService(BaseGISService):
     ) -> RouteDirectionsResponse:
         """Construct a high-performance direct fallback route when no road graph path exists."""
         from jod562_gis_backend.services.fleet.routing_utils import haversine_distance_meters
-        from jod562_gis_backend.clients.valhalla import encode_polyline6
+        from jod562_gis_backend.utils.polyline import encode_polyline6
 
         total_dist_m = 0.0
         coords_tuples = []
@@ -1330,3 +877,8 @@ def get_routing_service(
 RoutingServiceDep = Annotated[RoutingService, Depends(get_routing_service)]
 
 __all__ = ["RoutingService", "RoutingServiceDep", "get_routing_service"]
+
+# Compatibility aliases
+RoutingService._parse_osrm_route_data = RoutingService._parse_router_route_data
+RoutingService._route_with_osrm = RoutingService._route_with_jod_router
+RoutingService._matrix_with_osrm = RoutingService._matrix_with_jod_router

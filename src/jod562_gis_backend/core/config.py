@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = Field(default="local")
     LOG_LEVEL: str = "INFO"
     API_V1_PREFIX: str = "/v1"
+    HOST: str = "0.0.0.0"
+    PORT: int = 8000
 
     DATABASE_URL: str = Field(default="")
     REDIS_URL: str = Field(default="")

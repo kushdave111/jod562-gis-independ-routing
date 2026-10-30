@@ -224,40 +224,15 @@ class CostOverlayEngine:
         )
 
     @classmethod
-    def extract_toll_metrics_from_valhalla(
+    def extract_toll_metrics(
         cls,
-        valhalla_trip: dict[str, Any],
+        route_data: dict[str, Any],
     ) -> tuple[float, int]:
-        """Extract toll road distance and toll booth count from Valhalla trip legs."""
+        """Extract toll road distance and booth count from route legs."""
         toll_distance_m = 0.0
         booth_count = 0
 
-        legs = valhalla_trip.get("legs", [])
-        for leg in legs:
-            maneuvers = leg.get("maneuvers", [])
-            for m in maneuvers:
-                # Check for toll booth or toll flag
-                if (
-                    m.get("type") in (28, 29)
-                    or "toll" in str(m.get("instruction", "")).lower()
-                ):
-                    booth_count += 1
-                if m.get("toll", False):
-                    # Valhalla length is in kilometers
-                    toll_distance_m += float(m.get("length", 0.0)) * 1000.0
-
-        return toll_distance_m, booth_count
-
-    @classmethod
-    def extract_toll_metrics_from_osrm(
-        cls,
-        osrm_route: dict[str, Any],
-    ) -> tuple[float, int]:
-        """Extract toll road distance and booth count from OSRM route legs."""
-        toll_distance_m = 0.0
-        booth_count = 0
-
-        legs = osrm_route.get("legs", [])
+        legs = route_data.get("legs", [])
         for leg in legs:
             steps = leg.get("steps", [])
             for step in steps:
@@ -268,6 +243,10 @@ class CostOverlayEngine:
                     toll_distance_m += float(step.get("distance", 0.0))
 
         return toll_distance_m, booth_count
+
+    # Backwards compatibility aliases
+    extract_toll_metrics_from_osrm = extract_toll_metrics
+    extract_toll_metrics_from_valhalla = extract_toll_metrics
 
 
 __all__ = ["CostOverlayEngine"]

@@ -57,6 +57,7 @@ class EnginePreference(StrEnum):
     """Routing engine selection policy."""
 
     AUTO = "auto"
+    JOD_ROUTER = "jod-router"
     VALHALLA = "valhalla"
     OSRM = "osrm"
 

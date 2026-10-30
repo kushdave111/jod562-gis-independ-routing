@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
-from jod562_gis_backend.clients.valhalla import decode_polyline6
+from jod562_gis_backend.utils.polyline import decode_polyline6
 from jod562_gis_backend.core.config import get_settings
 from jod562_gis_backend.schemas.common import Coordinate
 from jod562_gis_backend.schemas.static_map import (
