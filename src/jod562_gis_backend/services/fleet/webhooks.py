@@ -10,6 +10,7 @@ import httpx
 import orjson
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from jod562_gis_backend.core.exceptions import NotFoundError
 from jod562_gis_backend.db.pagination import paginate_query
@@ -60,6 +61,7 @@ async def create_webhook(
     )
     session.add(sub)
     await session.flush()
+    await session.refresh(sub)
 
     await record_audit_log(
         session,
@@ -108,6 +110,7 @@ async def replace_webhook(
     sub.description = data.description
 
     await session.flush()
+    await session.refresh(sub)
     await record_audit_log(
         session,
         entity_type="webhook",
@@ -152,6 +155,7 @@ async def update_webhook(
         sub.description = data.description
 
     await session.flush()
+    await session.refresh(sub)
     await record_audit_log(
         session,
         entity_type="webhook",
@@ -577,7 +581,11 @@ async def list_webhook_deliveries(
     """Retrieve historical delivery attempts for a webhook or organization with pagination."""
     from jod562_gis_backend.models.fleet import WebhookDeliveryLog
 
-    stmt = select(WebhookDeliveryLog).order_by(WebhookDeliveryLog.created_at.desc())
+    stmt = (
+        select(WebhookDeliveryLog)
+        .options(selectinload(WebhookDeliveryLog.subscription))
+        .order_by(WebhookDeliveryLog.created_at.desc())
+    )
     if webhook_id:
         stmt = stmt.where(WebhookDeliveryLog.webhook_id == webhook_id)
     if is_success is not None:

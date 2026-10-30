@@ -21,6 +21,7 @@ from jod562_gis_backend.models.fleet import (
     Trip,
     TripBreadcrumb,
     TripWaypoint,
+    Vehicle,
 )
 from jod562_gis_backend.schemas.common import PaginationMeta
 from jod562_gis_backend.schemas.fleet import (
@@ -958,33 +959,48 @@ async def get_tracking_info(
     rem_dist_m: float | None = None
 
     trip_stmt = (
-        select(Trip).where(Trip.task_id == task.id).order_by(Trip.created_at.desc())
+        select(Trip)
+        .options(
+            selectinload(Trip.driver).selectinload(Driver.vehicle),
+            selectinload(Trip.vehicle),
+        )
+        .where(Trip.task_id == task.id)
+        .order_by(Trip.created_at.desc())
     )
     trip_res = await session.execute(trip_stmt)
     trip = trip_res.scalars().first()
 
-    driver_id = trip.driver_id if trip else None
-    if driver_id:
+    driver = getattr(trip, "driver", None) if trip else None
+    if not driver and trip and trip.driver_id:
         driver_stmt = (
             select(Driver)
             .options(selectinload(Driver.vehicle))
-            .where(Driver.id == driver_id)
+            .where(Driver.id == trip.driver_id)
         )
         d_res = await session.execute(driver_stmt)
         driver = d_res.scalar_one_or_none()
-        if driver:
-            driver_summary = DriverTrackingSummary(
-                id=driver.id,
-                name=driver.name,
-                phone=driver.phone,
+
+    if driver:
+        driver_summary = DriverTrackingSummary(
+            id=driver.id,
+            name=driver.name,
+            phone=driver.phone,
+        )
+        veh = getattr(driver, "vehicle", None) or (
+            getattr(trip, "vehicle", None) if trip else None
+        )
+        if not veh and trip and trip.vehicle_id:
+            v_stmt = select(Vehicle).where(Vehicle.id == trip.vehicle_id)
+            v_res = await session.execute(v_stmt)
+            veh = v_res.scalar_one_or_none()
+
+        if veh:
+            vehicle_summary = VehicleTrackingSummary(
+                id=veh.id,
+                plate_number=veh.plate_number,
+                vehicle_class=veh.vehicle_class,
+                model=veh.model,
             )
-            if driver.vehicle:
-                vehicle_summary = VehicleTrackingSummary(
-                    id=driver.vehicle.id,
-                    plate_number=driver.vehicle.plate_number,
-                    vehicle_class=driver.vehicle.vehicle_class,
-                    model=driver.vehicle.model,
-                )
 
             pos_key = f"fleet:{org_id}:driver:{driver.id}:pos"
             pos = await redis.hgetall(pos_key)

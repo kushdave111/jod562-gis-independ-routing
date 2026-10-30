@@ -546,7 +546,11 @@ class UserVehicleService:
         if vehicle_id:
             query = (
                 select(UserVehicle)
-                .options(selectinload(UserVehicle.model_spec))
+                .options(
+                    selectinload(UserVehicle.model_spec).selectinload(
+                        VehicleModel.brand
+                    )
+                )
                 .where(UserVehicle.id == vehicle_id, UserVehicle.is_active == True)  # noqa: E712
             )
             if user_id:
@@ -557,7 +561,11 @@ class UserVehicleService:
         if user_id:
             query = (
                 select(UserVehicle)
-                .options(selectinload(UserVehicle.model_spec))
+                .options(
+                    selectinload(UserVehicle.model_spec).selectinload(
+                        VehicleModel.brand
+                    )
+                )
                 .where(
                     UserVehicle.user_id == user_id,
                     UserVehicle.is_default == True,  # noqa: E712

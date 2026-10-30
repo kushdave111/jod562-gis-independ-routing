@@ -213,7 +213,7 @@ async def replicate_key_data(
     if not is_revoked and status == "active" and provision_schema and org_id:
         try:
             fn = ensure_schema_fn or ensure_org_schema
-            schema_name = await fn(db, org_id)
+            schema_name = await fn(db, org_id, force_sync=True)
             schema_provisioned = True
             logger.info(
                 "Proactively provisioned schema '%s' for org %s",

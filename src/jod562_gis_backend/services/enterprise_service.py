@@ -4,6 +4,7 @@ from typing import Any
 from redis.asyncio import Redis
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from jod562_gis_backend.core.exceptions import NotFoundError
 from jod562_gis_backend.db.tenant import ensure_org_schema, sanitize_schema_name
@@ -230,7 +231,7 @@ async def upsert_organization(
     if req.provision_schema and req.status == "active":
         try:
             fn = ensure_schema_fn or ensure_org_schema
-            await fn(db, req.id)
+            await fn(db, req.id, force_sync=True)
             schema_provisioned = True
             logger.info("Provisioned schema '%s' for org %s", schema_name, req.id)
         except Exception as e:  # noqa: BLE001
@@ -241,7 +242,11 @@ async def upsert_organization(
 
 async def get_organization(db: AsyncSession, org_id: str) -> dict[str, Any] | None:
     """Retrieve Organization details and key count."""
-    stmt = select(Organization).where(Organization.id == org_id)
+    stmt = (
+        select(Organization)
+        .options(selectinload(Organization.enterprise))
+        .where(Organization.id == org_id)
+    )
     result = await db.execute(stmt)
     org = result.scalar_one_or_none()
     if org is None:
@@ -285,7 +290,10 @@ async def list_organizations(
     total = total_res.scalar() or 0
 
     stmt = (
-        base_query.order_by(Organization.created_at.desc()).limit(limit).offset(offset)
+        base_query.options(selectinload(Organization.enterprise))
+        .order_by(Organization.created_at.desc())
+        .limit(limit)
+        .offset(offset)
     )
     res = await db.execute(stmt)
     orgs = res.scalars().all()

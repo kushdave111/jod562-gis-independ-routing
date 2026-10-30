@@ -28,7 +28,11 @@ from sqlalchemy import delete, or_, select, text
 
 from jod562_gis_backend.db.redis import close_redis, get_redis_client
 from jod562_gis_backend.db.session import AsyncSessionLocal, engine
-from jod562_gis_backend.db.tenant import list_org_schemas, sanitize_schema_name
+from jod562_gis_backend.db.tenant import (
+    invalidate_provisioned_schema,
+    list_org_schemas,
+    sanitize_schema_name,
+)
 from jod562_gis_backend.models.api_key import ApiKey
 from jod562_gis_backend.models.enterprise import Enterprise
 from jod562_gis_backend.models.organization import Organization
@@ -275,6 +279,7 @@ async def drop_data(
             logger.info("Dropping schema '%s' (CASCADE)...", schema)
             await session.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE;'))
             dropped_schemas_count += 1
+            invalidate_provisioned_schema(schema)
 
         # 2. Delete API keys (child records)
         if target_all:

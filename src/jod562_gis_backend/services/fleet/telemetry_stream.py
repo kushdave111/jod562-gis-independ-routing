@@ -10,6 +10,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from jod562_gis_backend.db.tenant import sanitize_schema_name, set_tenant_search_path
 from jod562_gis_backend.models.fleet import Trip, TripBreadcrumb
 from jod562_gis_backend.schemas.fleet import TelemetryPoint
 from jod562_gis_backend.services.fleet.telemetry import (
@@ -174,6 +175,9 @@ async def flush_telemetry_batch(
         if not pts:
             continue
         try:
+            schema_name = sanitize_schema_name(org_id)
+            await set_tenant_search_path(session, schema_name)
+
             trip_stmt = (
                 select(Trip)
                 .where(Trip.driver_id == driver_id, Trip.status == "in_progress")

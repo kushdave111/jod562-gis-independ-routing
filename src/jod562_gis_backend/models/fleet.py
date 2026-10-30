@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import enum
 import uuid
 from datetime import datetime
@@ -183,6 +185,12 @@ class Vehicle(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     model_spec: Mapped[VehicleModel | None] = relationship(
         "VehicleModel", foreign_keys=[model_id]
     )
+    trips: Mapped[list[Trip]] = relationship(
+        "Trip", foreign_keys="Trip.vehicle_id", back_populates="vehicle"
+    )
+    assigned_tasks: Mapped[list[Task]] = relationship(
+        "Task", foreign_keys="Task.assigned_vehicle_id", back_populates="vehicle"
+    )
 
 
 class Driver(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -203,6 +211,7 @@ class Driver(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         UUID(as_uuid=True),
         ForeignKey("vehicles.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
     metadata_json: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB, nullable=True, default=dict
@@ -219,6 +228,10 @@ class Task(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """Dispatch and lifecycle task within an organization schema."""
 
     __tablename__ = "tasks"
+    __table_args__ = (
+        Index("ix_tasks_status_created", "status", "created_at"),
+        Index("ix_tasks_service_status", "service_type", "status"),
+    )
 
     service_type: Mapped[str | None] = mapped_column(
         String(32), nullable=True, index=True
@@ -252,11 +265,13 @@ class Task(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         UUID(as_uuid=True),
         ForeignKey("drivers.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
     assigned_vehicle_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("vehicles.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
     idempotency_key: Mapped[str | None] = mapped_column(
         String(128), nullable=True, index=True
@@ -270,7 +285,7 @@ class Task(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         "Driver", foreign_keys=[assigned_driver_id]
     )
     vehicle: Mapped[Vehicle | None] = relationship(
-        "Vehicle", foreign_keys=[assigned_vehicle_id]
+        "Vehicle", foreign_keys=[assigned_vehicle_id], back_populates="assigned_tasks"
     )
     trips: Mapped[list[Trip]] = relationship("Trip", back_populates="task")
 
@@ -279,6 +294,10 @@ class Trip(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     """Executed trip tied to task and assigned vehicle/driver."""
 
     __tablename__ = "trips"
+    __table_args__ = (
+        Index("ix_trips_vehicle_created", "vehicle_id", "created_at"),
+        Index("ix_trips_status_created", "status", "created_at"),
+    )
 
     task_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -296,6 +315,7 @@ class Trip(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         UUID(as_uuid=True),
         ForeignKey("vehicles.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="initiated", index=True
@@ -314,7 +334,9 @@ class Trip(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # Relationships
     task: Mapped[Task | None] = relationship("Task", back_populates="trips")
     driver: Mapped[Driver] = relationship("Driver", back_populates="trips")
-    vehicle: Mapped[Vehicle | None] = relationship("Vehicle", foreign_keys=[vehicle_id])
+    vehicle: Mapped[Vehicle | None] = relationship(
+        "Vehicle", foreign_keys=[vehicle_id], back_populates="trips"
+    )
     waypoints: Mapped[list[TripWaypoint]] = relationship(
         "TripWaypoint", back_populates="trip", cascade="all, delete-orphan"
     )
@@ -327,6 +349,7 @@ class TripWaypoint(Base, BigIntPrimaryKeyMixin, TimestampMixin):
     """Waypoints / stops for multi-stop order execution."""
 
     __tablename__ = "trip_waypoints"
+    __table_args__ = (Index("ix_trip_waypoints_trip_seq", "trip_id", "sequence_order"),)
 
     trip_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -338,6 +361,7 @@ class TripWaypoint(Base, BigIntPrimaryKeyMixin, TimestampMixin):
         UUID(as_uuid=True),
         ForeignKey("tasks.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
     sequence_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     waypoint_type: Mapped[str] = mapped_column(

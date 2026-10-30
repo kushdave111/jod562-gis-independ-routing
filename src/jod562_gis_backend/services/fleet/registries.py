@@ -1109,6 +1109,10 @@ async def get_vehicle_history(
     # 2. Paginated trip slice
     stmt = (
         select(Trip)
+        .options(
+            selectinload(Trip.waypoints),
+            selectinload(Trip.driver),
+        )
         .where(Trip.vehicle_id == vehicle_id)
         .order_by(Trip.created_at.desc())
     )
@@ -1142,11 +1146,22 @@ async def assign_vehicle_tasks(
     if not vehicle.is_active:
         raise ConflictError(f"Vehicle {vehicle.plate_number} is inactive")
 
-    stmt = select(Driver).where(Driver.current_vehicle_id == vehicle_id)
+    stmt = (
+        select(Driver)
+        .options(selectinload(Driver.vehicle))
+        .where(Driver.current_vehicle_id == vehicle_id)
+    )
     res = await session.execute(stmt)
     paired_driver = res.scalar_one_or_none()
 
-    task_stmt = select(Task).where(Task.id.in_(task_ids))
+    task_stmt = (
+        select(Task)
+        .options(
+            selectinload(Task.driver),
+            selectinload(Task.vehicle),
+        )
+        .where(Task.id.in_(task_ids))
+    )
     t_res = await session.execute(task_stmt)
     tasks = list(t_res.scalars().all())
     if not tasks:
@@ -1172,6 +1187,8 @@ async def assign_vehicle_tasks(
             },
         )
     await session.flush()
+    for task in tasks:
+        await session.refresh(task)
     return tasks
 
 
@@ -1207,6 +1224,8 @@ async def unassign_vehicle_tasks(
             details={"vehicle_id": str(vehicle_id)},
         )
     await session.flush()
+    for task in tasks:
+        await session.refresh(task)
     return tasks
 
 

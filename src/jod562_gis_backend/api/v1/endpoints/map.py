@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -296,6 +297,7 @@ async def get_layer_geojson(
 @router.get("/{z}/{x}/{y}.pbf", response_class=Response)
 @router.get("/{z}/{x}/{y}.mvt", response_class=Response)
 async def get_vector_mvt_tile(
+    request: Request,
     z: int,
     x: int,
     y: int,
@@ -315,12 +317,14 @@ async def get_vector_mvt_tile(
         target_layer, z, x, y, watermarked=is_watermarked
     )
 
+    etag = f'"{hashlib.md5(tile_bytes).hexdigest()}"' if tile_bytes else '""'
     cache_control = (
         "no-cache, must-revalidate" if is_watermarked else "public, max-age=86400"
     )
     headers = {
         "Content-Type": "application/x-protobuf",
         "Cache-Control": cache_control,
+        "ETag": etag,
         "X-Tile-Engine": engine,
         "X-Tile-Hit": "true" if is_hit else "false",
         "X-Tile-Watermarked": "true" if is_watermarked else "false",
@@ -328,6 +332,10 @@ async def get_vector_mvt_tile(
 
     if not tile_bytes:
         return Response(content=b"", status_code=204, headers=headers)
+
+    if_none_match = request.headers.get("if-none-match")
+    if if_none_match and if_none_match == etag:
+        return Response(status_code=304, headers=headers)
 
     return Response(content=tile_bytes, status_code=200, headers=headers)
 
