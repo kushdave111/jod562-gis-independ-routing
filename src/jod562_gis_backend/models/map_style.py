@@ -14,6 +14,7 @@ class MapStyle(TimestampMixin, Base):
     """
 
     __tablename__ = "map_styles"
+    __table_args__ = {"schema": "common"}
 
     style_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)

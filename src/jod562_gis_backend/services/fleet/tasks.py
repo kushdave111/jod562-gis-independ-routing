@@ -227,6 +227,37 @@ async def get_task(session: AsyncSession, task_id: uuid.UUID) -> Task:
     task = result.scalar_one_or_none()
     if not task:
         raise NotFoundError(f"Task with ID {task_id} not found in this organization")
+
+    # If completed/cancelled and reason not populated, fallback to latest audit log
+    if (
+        task.status in ("completed", "cancelled")
+        and not (task.metadata_json and task.metadata_json.get("reason"))
+        and not getattr(task, "_transient_reason", None)
+    ):
+        try:
+            audit_stmt = (
+                select(AuditLog)
+                .where(
+                    AuditLog.entity_type == "task",
+                    AuditLog.entity_id == str(task.id),
+                    AuditLog.action == "status_transition",
+                )
+                .order_by(desc(AuditLog.created_at))
+                .limit(1)
+            )
+            audit_res = await session.execute(audit_stmt)
+            latest_audit = audit_res.scalar_one_or_none()
+            if (
+                latest_audit
+                and latest_audit.details
+                and isinstance(latest_audit.details, dict)
+            ):
+                r = latest_audit.details.get("reason")
+                if r:
+                    task.reason = str(r)
+        except Exception:
+            pass
+
     return task
 
 
@@ -549,6 +580,15 @@ async def transition_task_status(
         raise BadRequestError(
             f"Illegal state transition from '{old_status}' to '{target_status}'"
         )
+
+    if req.reason:
+        meta = dict(task.metadata_json or {})
+        meta["reason"] = req.reason
+        task.metadata_json = meta
+        try:
+            task.reason = req.reason
+        except Exception:
+            pass
 
     await session.flush()
     await session.refresh(task)

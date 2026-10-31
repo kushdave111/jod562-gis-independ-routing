@@ -31,10 +31,22 @@ def make_mock_session() -> AsyncMock:
         ):
             entity.updated_at = datetime.now(UTC)
 
+    def mock_refresh(entity: Any) -> None:
+        if (
+            hasattr(entity, "created_at")
+            and getattr(entity, "created_at", None) is None
+        ):
+            entity.created_at = datetime.now(UTC)
+        if (
+            hasattr(entity, "updated_at")
+            and getattr(entity, "updated_at", None) is None
+        ):
+            entity.updated_at = datetime.now(UTC)
+
     s.add = MagicMock(side_effect=mock_add)
     s.add_all = MagicMock()
     s.flush = AsyncMock()
-    s.refresh = AsyncMock()
+    s.refresh = AsyncMock(side_effect=mock_refresh)
     return s
 
 
@@ -468,3 +480,136 @@ async def test_admin_force_complete_logged():
     assert completed_task.status == "completed"
     assert mock_trip.status == "completed"
     assert mock_driver.status == "available"
+
+
+@pytest.mark.asyncio
+async def test_task_reason_persisted_on_completion():
+    """Verify that reason is persisted onto task and returned in TaskResponse on completion."""
+    from jod562_gis_backend.schemas.fleet import TaskResponse
+
+    mock_session = make_mock_session()
+    task_id = uuid.uuid4()
+    mock_task = Task(
+        id=task_id,
+        status="en_route",
+        service_type="delivery",
+        pickup_latitude=28.6000,
+        pickup_longitude=77.2000,
+        dropoff_latitude=28.6139,
+        dropoff_longitude=77.2090,
+    )
+    task_res = MagicMock()
+    task_res.scalar_one_or_none.return_value = mock_task
+
+    mock_trip = Trip(id=uuid.uuid4(), task_id=task_id, status="in_progress")
+    trip_res = MagicMock()
+    trip_res.scalar_one_or_none.return_value = mock_trip
+
+    mock_session.execute.side_effect = [task_res, trip_res]
+
+    completion_note = "Delivered directly to customer at front desk"
+    completed_task = await transition_task_status(
+        mock_session,
+        task_id,
+        TaskTransitionRequest(
+            status="completed",
+            latitude=28.6140,
+            longitude=77.2090,
+            reason=completion_note,
+        ),
+        actor_role="operator",
+    )
+
+    assert completed_task.reason == completion_note
+    resp = TaskResponse.model_validate(completed_task)
+    assert resp.reason == completion_note
+    assert resp.status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_task_reason_persisted_on_cancellation():
+    """Verify that reason is persisted onto task and returned in TaskResponse on cancellation."""
+    from jod562_gis_backend.schemas.fleet import TaskResponse
+
+    mock_session = make_mock_session()
+    task_id = uuid.uuid4()
+    mock_task = Task(
+        id=task_id,
+        status="assigned",
+        service_type="delivery",
+        pickup_latitude=28.6000,
+        pickup_longitude=77.2000,
+        dropoff_latitude=28.6139,
+        dropoff_longitude=77.2090,
+    )
+    task_res = MagicMock()
+    task_res.scalar_one_or_none.return_value = mock_task
+
+    mock_trip = Trip(id=uuid.uuid4(), task_id=task_id, status="initiated")
+    trip_res = MagicMock()
+    trip_res.scalar_one_or_none.return_value = mock_trip
+
+    mock_session.execute.side_effect = [task_res, trip_res]
+
+    cancel_note = "Customer cancelled order before pickup"
+    cancelled_task = await transition_task_status(
+        mock_session,
+        task_id,
+        TaskTransitionRequest(
+            status="cancelled",
+            reason=cancel_note,
+        ),
+        actor_role="operator",
+    )
+
+    assert cancelled_task.reason == cancel_note
+    resp = TaskResponse.model_validate(cancelled_task)
+    assert resp.reason == cancel_note
+    assert resp.status == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_get_task_populates_reason_from_audit_log_fallback():
+    """Verify that get_task retrieves reason from audit log if not in metadata_json (for existing tasks)."""
+    from jod562_gis_backend.models.fleet import AuditLog
+    from jod562_gis_backend.schemas.fleet import TaskResponse
+    from jod562_gis_backend.services.fleet.tasks import get_task
+
+    mock_session = make_mock_session()
+    task_id = uuid.uuid4()
+    # Task in DB has status='completed' but empty metadata_json
+    mock_task = Task(
+        id=task_id,
+        status="completed",
+        service_type="delivery",
+        pickup_latitude=28.6000,
+        pickup_longitude=77.2000,
+        dropoff_latitude=28.6139,
+        dropoff_longitude=77.2090,
+        metadata_json={},
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    task_res = MagicMock()
+    task_res.scalar_one_or_none.return_value = mock_task
+
+    # Audit log contains the transition reason
+    past_reason = "Completed by dispatcher: customer confirmed receipt by phone"
+    mock_audit = AuditLog(
+        id=uuid.uuid4(),
+        entity_type="task",
+        entity_id=str(task_id),
+        action="status_transition",
+        details={"reason": past_reason, "is_force_completed": True},
+    )
+    audit_res = MagicMock()
+    audit_res.scalar_one_or_none.return_value = mock_audit
+
+    mock_session.execute.side_effect = [task_res, audit_res]
+
+    fetched_task = await get_task(mock_session, task_id)
+    assert fetched_task.reason == past_reason
+
+    resp = TaskResponse.model_validate(fetched_task)
+    assert resp.reason == past_reason
+    assert resp.status == "completed"

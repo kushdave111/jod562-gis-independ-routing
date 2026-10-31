@@ -280,6 +280,20 @@ class Task(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         JSONB, nullable=True, default=dict
     )
 
+    @property
+    def reason(self) -> str | None:
+        if getattr(self, "_transient_reason", None) is not None:
+            return self._transient_reason
+        if self.metadata_json and isinstance(self.metadata_json, dict):
+            return self.metadata_json.get("reason") or self.metadata_json.get(
+                "status_reason"
+            )
+        return None
+
+    @reason.setter
+    def reason(self, value: str | None) -> None:
+        self._transient_reason = value
+
     # Relationships
     driver: Mapped[Driver | None] = relationship(
         "Driver", foreign_keys=[assigned_driver_id]
