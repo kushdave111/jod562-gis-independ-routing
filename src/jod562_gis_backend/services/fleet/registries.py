@@ -39,6 +39,7 @@ from jod562_gis_backend.schemas.fleet import (
 )
 from jod562_gis_backend.services.fleet.audit import record_audit_log
 from jod562_gis_backend.services.fleet.dispatch import haversine_distance_meters
+from jod562_gis_backend.services.fleet.telemetry import sync_driver_redis_state
 from jod562_gis_backend.services.fleet.webhooks import dispatch_webhook_event
 
 logger = logging.getLogger(__name__)
@@ -207,6 +208,7 @@ async def update_driver(
     actor_id: str | None = None,
     actor_role: str | None = None,
     org_id: str | None = None,
+    redis: Redis | None = None,
 ) -> Driver:
     """Update driver details or operational status."""
     driver = await get_driver(session, driver_id)
@@ -225,6 +227,15 @@ async def update_driver(
 
     await session.flush()
     await session.refresh(driver)
+    if redis and org_id and data.status is not None:
+        await sync_driver_redis_state(
+            redis=redis,
+            org_id=org_id,
+            driver_id=driver.id,
+            status=driver.status,
+            vehicle_id=driver.current_vehicle_id,
+            driver_name=driver.name,
+        )
     await record_audit_log(
         session,
         entity_type="driver",
@@ -259,6 +270,7 @@ async def replace_driver(
     actor_id: str | None = None,
     actor_role: str | None = None,
     org_id: str | None = None,
+    redis: Redis | None = None,
 ) -> Driver:
     """Full replacement update of driver specifications."""
     driver = await get_driver(session, driver_id)
@@ -272,6 +284,15 @@ async def replace_driver(
 
     await session.flush()
     await session.refresh(driver)
+    if redis and org_id:
+        await sync_driver_redis_state(
+            redis=redis,
+            org_id=org_id,
+            driver_id=driver.id,
+            status=driver.status,
+            vehicle_id=driver.current_vehicle_id,
+            driver_name=driver.name,
+        )
     await record_audit_log(
         session,
         entity_type="driver",
@@ -305,6 +326,7 @@ async def delete_driver(
     actor_id: str | None = None,
     actor_role: str | None = None,
     org_id: str | None = None,
+    redis: Redis | None = None,
 ) -> Driver:
     """Deactivate/delete driver and unpair from current vehicle."""
     driver = await get_driver(session, driver_id)
@@ -314,6 +336,16 @@ async def delete_driver(
     driver.current_vehicle_id = None
     await session.flush()
     await session.refresh(driver)
+    if redis and org_id:
+        await sync_driver_redis_state(
+            redis=redis,
+            org_id=org_id,
+            driver_id=driver.id,
+            status="inactive",
+            clear_vehicle=True,
+            clear_trip=True,
+            driver_name=driver.name,
+        )
 
     await record_audit_log(
         session,
@@ -343,6 +375,7 @@ async def pair_driver_vehicle(
     actor_id: str | None = None,
     actor_role: str | None = None,
     org_id: str | None = None,
+    redis: Redis | None = None,
 ) -> Driver:
     """Assign an active fleet vehicle to a driver for a shift, unpairing previous assignments."""
     driver = await get_driver(session, driver_id)
@@ -379,6 +412,14 @@ async def pair_driver_vehicle(
                 "previous_vehicle_id": str(vehicle_id),
             },
         )
+        if redis and org_id:
+            await sync_driver_redis_state(
+                redis=redis,
+                org_id=org_id,
+                driver_id=other_driver.id,
+                clear_vehicle=True,
+                driver_name=other_driver.name,
+            )
 
     old_vehicle_id = (
         str(driver.current_vehicle_id) if driver.current_vehicle_id else None
@@ -386,6 +427,15 @@ async def pair_driver_vehicle(
     driver.current_vehicle_id = vehicle.id
     await session.flush()
     await session.refresh(driver)
+    if redis and org_id:
+        await sync_driver_redis_state(
+            redis=redis,
+            org_id=org_id,
+            driver_id=driver.id,
+            vehicle_id=vehicle.id,
+            status=driver.status,
+            driver_name=driver.name,
+        )
 
     await record_audit_log(
         session,

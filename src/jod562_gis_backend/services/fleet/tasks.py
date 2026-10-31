@@ -2,6 +2,7 @@ import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from redis.asyncio import Redis
 from sqlalchemy import desc, select
@@ -46,9 +47,12 @@ from jod562_gis_backend.services.fleet.dispatch import (
     match_dispatch_drivers,
 )
 from jod562_gis_backend.services.fleet.registries import get_driver
+from jod562_gis_backend.services.fleet.telemetry import sync_driver_redis_state
 from jod562_gis_backend.services.fleet.webhooks import dispatch_webhook_event
 
 logger = logging.getLogger(__name__)
+
+TASK_COMPLETION_MAX_DISTANCE_METERS: float = 200.0
 
 
 def _dispatch_task_webhook(
@@ -90,6 +94,7 @@ async def create_task(
     actor_id: str | None = None,
     actor_role: str | None = None,
     org_id: str | None = None,
+    redis: Redis | None = None,
 ) -> Task:
     """Create a task with idempotency validation."""
     if data.idempotency_key:
@@ -256,6 +261,7 @@ async def transition_task_status(
     actor_id: str | None = None,
     actor_role: str | None = None,
     org_id: str | None = None,
+    redis: Redis | None = None,
 ) -> Task:
     """Enforce server-side authoritative state machine transitions."""
     task = await get_task(session, task_id)
@@ -292,6 +298,16 @@ async def transition_task_status(
                 prev_driver = await get_driver(session, task.assigned_driver_id)
                 if prev_driver.status == "active_on_trip":
                     prev_driver.status = "available"
+                    if redis and org_id:
+                        await sync_driver_redis_state(
+                            redis=redis,
+                            org_id=org_id,
+                            driver_id=prev_driver.id,
+                            status="available",
+                            vehicle_id=prev_driver.current_vehicle_id,
+                            clear_trip=True,
+                            driver_name=prev_driver.name,
+                        )
             except Exception:  # noqa: BLE001
                 pass
 
@@ -337,6 +353,16 @@ async def transition_task_status(
 
         # Update driver status
         driver.status = "active_on_trip"
+        if redis and org_id:
+            await sync_driver_redis_state(
+                redis=redis,
+                org_id=org_id,
+                driver_id=driver.id,
+                status="active_on_trip",
+                vehicle_id=assigned_vehicle_id,
+                active_trip_id=trip.id,
+                driver_name=driver.name,
+            )
 
     # -------------------------------------------------------------
     # 2. assigned -> en_route
@@ -357,26 +383,128 @@ async def transition_task_status(
                 active_trip.start_time = datetime.now(UTC)
 
     # -------------------------------------------------------------
-    # 3. en_route -> completed
+    # 3. en_route / assigned -> completed
     # -------------------------------------------------------------
-    elif old_status == "en_route" and target_status == "completed":
+    elif old_status in ("en_route", "assigned") and target_status == "completed":
+        # Destination proximity verification (within 200m)
+        curr_lat: float | None = None
+        curr_lng: float | None = None
+        loc_source: str | None = None
+
+        if req.latitude is not None and req.longitude is not None:
+            curr_lat = float(req.latitude)
+            curr_lng = float(req.longitude)
+            loc_source = "request"
+        elif redis and org_id and task.assigned_driver_id:
+            try:
+                pos_key = f"fleet:{org_id}:driver:{task.assigned_driver_id}:pos"
+                cached_pos = await redis.hgetall(pos_key)
+                if cached_pos:
+                    raw_lat = cached_pos.get(b"latitude") or cached_pos.get("latitude")
+                    raw_lng = cached_pos.get(b"longitude") or cached_pos.get(
+                        "longitude"
+                    )
+                    if raw_lat and raw_lng:
+                        curr_lat = float(raw_lat)
+                        curr_lng = float(raw_lng)
+                        loc_source = "redis"
+            except Exception as e:
+                logger.debug("Failed reading driver position from redis: %s", e)
+
+        # Fallback to DB breadcrumbs if caller is driver and location unresolved
+        if curr_lat is None and task.assigned_driver_id and actor_role == "driver":
+            try:
+                trip_stmt = (
+                    select(Trip)
+                    .where(
+                        Trip.task_id == task.id,
+                        Trip.status.in_(["initiated", "in_progress"]),
+                    )
+                    .order_by(desc(Trip.created_at))
+                )
+                trip_res = await session.execute(trip_stmt)
+                active_trip_bc = trip_res.scalar_one_or_none()
+                if active_trip_bc:
+                    bc_stmt = (
+                        select(TripBreadcrumb)
+                        .where(TripBreadcrumb.trip_id == active_trip_bc.id)
+                        .order_by(desc(TripBreadcrumb.recorded_at))
+                        .limit(1)
+                    )
+                    bc_res = await session.execute(bc_stmt)
+                    latest_bc = bc_res.scalar_one_or_none()
+                    if latest_bc:
+                        curr_lat = float(latest_bc.latitude)
+                        curr_lng = float(latest_bc.longitude)
+                        loc_source = "breadcrumb"
+            except Exception as e:
+                logger.debug("Failed reading driver position from breadcrumbs: %s", e)
+
+        # Calculate distance if coordinates available
+        dist_m: float | None = None
+        if (
+            curr_lat is not None
+            and curr_lng is not None
+            and task.dropoff_latitude is not None
+            and task.dropoff_longitude is not None
+        ):
+            dist_m = haversine_distance_meters(
+                curr_lat, curr_lng, task.dropoff_latitude, task.dropoff_longitude
+            )
+
+        is_driver = actor_role == "driver"
+        is_force_completed = False
+        force_reason: str | None = None
+
+        if is_driver:
+            if curr_lat is None or curr_lng is None:
+                raise BadRequestError(
+                    "Cannot verify driver proximity to destination: no GPS location available"
+                )
+            if dist_m is not None and dist_m > TASK_COMPLETION_MAX_DISTANCE_METERS:
+                raise BadRequestError(
+                    f"Driver is {dist_m:.1f}m away from destination; task can only be completed within {int(TASK_COMPLETION_MAX_DISTANCE_METERS)}m"
+                )
+        else:
+            if curr_lat is None or curr_lng is None:
+                is_force_completed = True
+                force_reason = "Completed without driver GPS location"
+            elif dist_m is not None and dist_m > TASK_COMPLETION_MAX_DISTANCE_METERS:
+                is_force_completed = True
+                force_reason = f"Driver was {dist_m:.1f}m away from destination (exceeded {int(TASK_COMPLETION_MAX_DISTANCE_METERS)}m)"
+
         task.status = "completed"
         # Complete trip
         stmt = (
             select(Trip)
-            .where(Trip.task_id == task.id, Trip.status == "in_progress")
+            .where(
+                Trip.task_id == task.id,
+                Trip.status.in_(["initiated", "in_progress"]),
+            )
             .order_by(desc(Trip.created_at))
         )
         trip_res = await session.execute(stmt)
         active_trip = trip_res.scalar_one_or_none()
         if active_trip:
             active_trip.status = "completed"
+            if not active_trip.start_time:
+                active_trip.start_time = datetime.now(UTC)
             active_trip.end_time = datetime.now(UTC)
 
         # Set driver available
         if task.assigned_driver_id:
             driver = await get_driver(session, task.assigned_driver_id)
             driver.status = "available"
+            if redis and org_id:
+                await sync_driver_redis_state(
+                    redis=redis,
+                    org_id=org_id,
+                    driver_id=driver.id,
+                    status="available",
+                    vehicle_id=driver.current_vehicle_id,
+                    clear_trip=True,
+                    driver_name=driver.name,
+                )
 
     # -------------------------------------------------------------
     # 4. * -> cancelled (allowed from created, assigned, en_route)
@@ -406,6 +534,16 @@ async def transition_task_status(
             driver = await get_driver(session, task.assigned_driver_id)
             if driver.status == "active_on_trip":
                 driver.status = "available"
+                if redis and org_id:
+                    await sync_driver_redis_state(
+                        redis=redis,
+                        org_id=org_id,
+                        driver_id=driver.id,
+                        status="available",
+                        vehicle_id=driver.current_vehicle_id,
+                        clear_trip=True,
+                        driver_name=driver.name,
+                    )
 
     else:
         raise BadRequestError(
@@ -414,6 +552,18 @@ async def transition_task_status(
 
     await session.flush()
     await session.refresh(task)
+    audit_details: dict[str, Any] = {"reason": req.reason}
+    if target_status == "completed":
+        audit_details["is_force_completed"] = locals().get("is_force_completed", False)
+        if audit_details["is_force_completed"] and locals().get("force_reason"):
+            audit_details["force_reason"] = locals().get("force_reason")
+        if locals().get("dist_m") is not None:
+            audit_details["distance_to_destination_meters"] = round(
+                locals()["dist_m"], 1
+            )
+        if locals().get("loc_source"):
+            audit_details["location_source"] = locals().get("loc_source")
+
     await record_audit_log(
         session,
         entity_type="task",
@@ -428,7 +578,7 @@ async def transition_task_status(
             if task.assigned_driver_id
             else None,
         },
-        details={"reason": req.reason},
+        details=audit_details,
     )
 
     event_map = {
@@ -605,6 +755,7 @@ async def delete_task(
     actor_id: str | None = None,
     actor_role: str | None = None,
     org_id: str | None = None,
+    redis: Redis | None = None,
 ) -> Task:
     """Cancel / soft-delete a task and unassign resources."""
     task = await get_task(session, task_id)
@@ -613,7 +764,13 @@ async def delete_task(
 
     req = TaskTransitionRequest(status="cancelled", reason="Deleted by operator")
     return await transition_task_status(
-        session, task_id, req, actor_id=actor_id, actor_role=actor_role, org_id=org_id
+        session,
+        task_id,
+        req,
+        actor_id=actor_id,
+        actor_role=actor_role,
+        org_id=org_id,
+        redis=redis,
     )
 
 
@@ -623,6 +780,7 @@ async def mark_task_arrived(
     actor_id: str | None = None,
     actor_role: str | None = None,
     org_id: str | None = None,
+    redis: Redis | None = None,
 ) -> Task:
     """Mark task as arrived at destination or pickup."""
     task = await get_task(session, task_id)
@@ -664,8 +822,12 @@ async def mark_task_completed(
     actor_id: str | None = None,
     actor_role: str | None = None,
     org_id: str | None = None,
+    redis: Redis | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    reason: str | None = None,
 ) -> Task:
-    """Complete a task and its associated trip."""
+    """Complete a task and its associated trip with proximity validation."""
     task = await get_task(session, task_id)
     if task.status == "completed":
         return task
@@ -673,10 +835,19 @@ async def mark_task_completed(
         raise BadRequestError("Cannot complete a cancelled task")
 
     req = TaskTransitionRequest(
-        status="completed", reason="Marked completed via action endpoint"
+        status="completed",
+        reason=reason or "Marked completed via action endpoint",
+        latitude=latitude,
+        longitude=longitude,
     )
     return await transition_task_status(
-        session, task_id, req, actor_id=actor_id, actor_role=actor_role, org_id=org_id
+        session,
+        task_id,
+        req,
+        actor_id=actor_id,
+        actor_role=actor_role,
+        org_id=org_id,
+        redis=redis,
     )
 
 
@@ -720,6 +891,7 @@ async def auto_assign_task(
         actor_id=actor_id,
         actor_role=actor_role,
         org_id=org_id,
+        redis=redis,
     )
 
 

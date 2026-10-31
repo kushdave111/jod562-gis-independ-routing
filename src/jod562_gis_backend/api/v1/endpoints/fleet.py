@@ -50,6 +50,7 @@ from jod562_gis_backend.schemas.fleet import (
     RouteOptimizeRequest,
     SOSAlertRequest,
     TaskBatchCreate,
+    TaskCompleteRequest,
     TaskCreate,
     TaskResponse,
     TaskSuggestVehiclesResponse,
@@ -357,6 +358,7 @@ async def api_replace_driver(
     id: uuid.UUID,
     data: DriverCreate,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Full update of driver specifications."""
@@ -367,6 +369,7 @@ async def api_replace_driver(
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -380,6 +383,7 @@ async def api_update_driver(
     id: uuid.UUID,
     data: DriverUpdate,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Update driver attributes or operational status."""
@@ -407,6 +411,7 @@ async def api_update_driver(
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -419,6 +424,7 @@ async def api_delete_driver(
     request: Request,
     id: uuid.UUID,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Deactivate / delete a driver from the organization fleet."""
@@ -428,6 +434,7 @@ async def api_delete_driver(
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -442,6 +449,7 @@ async def api_pair_driver_vehicle(
     id: uuid.UUID,
     data: DriverPairVehicleRequest,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Assign a vehicle to a driver for a shift."""
@@ -452,6 +460,7 @@ async def api_pair_driver_vehicle(
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -940,6 +949,7 @@ async def api_delete_task(
     request: Request,
     id: uuid.UUID,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Cancel / soft-delete a task."""
@@ -949,6 +959,7 @@ async def api_delete_task(
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -993,7 +1004,9 @@ async def api_task_complete(
     request: Request,
     id: uuid.UUID,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
+    data: TaskCompleteRequest | None = None,
 ) -> dict:
     """Mark task as completed."""
     if is_driver_principal(principal):
@@ -1006,12 +1019,20 @@ async def api_task_complete(
                 "Driver tokens may only complete their own assigned tasks"
             )
 
+    req_lat = data.latitude if data else None
+    req_lng = data.longitude if data else None
+    req_reason = data.reason if data else None
+
     task = await mark_task_completed(
         session=session,
         task_id=id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
+        latitude=req_lat,
+        longitude=req_lng,
+        reason=req_reason,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -1113,6 +1134,7 @@ async def api_transition_task(
     task_id: uuid.UUID,
     data: TaskTransitionRequest,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Transition task lifecycle (created -> assigned -> en_route -> completed / cancelled)."""
@@ -1125,9 +1147,9 @@ async def api_transition_task(
             raise InsufficientPermissionsError(
                 "Driver tokens may only transition their own assigned tasks"
             )
-        if data.status != "en_route":
+        if data.status not in ("en_route", "completed"):
             raise InsufficientPermissionsError(
-                "Driver tokens may only transition task status to 'en_route'"
+                "Driver tokens may only transition task status to 'en_route' or 'completed'"
             )
 
     task = await transition_task_status(
@@ -1137,6 +1159,7 @@ async def api_transition_task(
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(

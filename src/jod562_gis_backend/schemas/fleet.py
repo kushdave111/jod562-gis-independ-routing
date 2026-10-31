@@ -313,6 +313,26 @@ class TaskTransitionRequest(BaseModel):
         None, description="Optional vehicle override if assigned"
     )
     reason: str | None = Field(None, description="Cancellation or transition note")
+    latitude: float | None = Field(
+        None,
+        description="Optional current latitude of driver for proximity verification",
+    )
+    longitude: float | None = Field(
+        None,
+        description="Optional current longitude of driver for proximity verification",
+    )
+
+
+class TaskCompleteRequest(BaseModel):
+    latitude: float | None = Field(
+        None,
+        description="Optional current latitude of driver for proximity verification",
+    )
+    longitude: float | None = Field(
+        None,
+        description="Optional current longitude of driver for proximity verification",
+    )
+    reason: str | None = Field(None, description="Completion note or reason")
 
 
 class TaskResponse(TaskBase):
