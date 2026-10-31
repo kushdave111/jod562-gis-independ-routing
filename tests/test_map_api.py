@@ -113,24 +113,28 @@ async def test_tilejson_endpoint():
 @pytest.mark.asyncio
 async def test_style_endpoint():
     mock_service = MagicMock()
-    mock_service.get_style_json.return_value = {
-        "version": 8,
-        "name": "JOD562 Basemap",
-        "sources": {
-            "jod562": {
-                "type": "vector",
-                "tiles": ["http://test/v1/tiles/{z}/{x}/{y}.pbf?api_key=secret_123"],
-            }
-        },
-        "layers": [
-            {
-                "id": "states-fill",
-                "type": "fill",
-                "source": "jod562",
-                "source-layer": "states",
-            }
-        ],
-    }
+    mock_service.get_style_json = AsyncMock(
+        return_value={
+            "version": 8,
+            "name": "JOD562 Basemap",
+            "sources": {
+                "jod562": {
+                    "type": "vector",
+                    "tiles": [
+                        "http://test/v1/tiles/{z}/{x}/{y}.pbf?api_key=secret_123"
+                    ],
+                }
+            },
+            "layers": [
+                {
+                    "id": "states-fill",
+                    "type": "fill",
+                    "source": "jod562",
+                    "source-layer": "states",
+                }
+            ],
+        }
+    )
 
     app.dependency_overrides[get_map_tile_service] = lambda: mock_service
 
@@ -216,9 +220,15 @@ async def test_geojson_layer_invalid_bbox():
         assert res.status_code == 400
 
 
-def test_map_tile_service_tilejson_logic():
+@pytest.mark.asyncio
+async def test_map_tile_service_tilejson_logic():
+    from pathlib import Path
+
     dummy_db = AsyncMock()
     dummy_redis = AsyncMock()
+    dummy_redis.get.return_value = Path(
+        "src/jod562_gis_backend/static/default_styles/light.json"
+    ).read_text(encoding="utf-8")
     service = MapTileService(db=dummy_db, redis=dummy_redis)
 
     tj_all = service.get_tilejson("http://localhost:8000/v1/tiles")
@@ -236,7 +246,7 @@ def test_map_tile_service_tilejson_logic():
         == "http://localhost:8000/v1/tiles/{z}/{x}/{y}.pbf?layer=states"
     )
 
-    style = service.get_style_json(
+    style = await service.get_style_json(
         "http://localhost:8000/v1/tiles", api_key="secret_key"
     )
     assert (
@@ -829,7 +839,10 @@ async def test_single_flight_tile_deduplication():
 
 def test_road_direction_layers_in_styles():
     """Verify road direction arrows are present, theme-adaptive, and properly formatted."""
-    from jod562_gis_backend.services.map_styles import get_mapbox_style
+    import json
+    from pathlib import Path
+
+    defaults_dir = Path("src/jod562_gis_backend/static/default_styles")
 
     expected_colors = {
         "light": "#0f172a",
@@ -839,9 +852,7 @@ def test_road_direction_layers_in_styles():
     }
 
     for theme in ["light", "dark", "satellite-hybrid", "topo"]:
-        style = get_mapbox_style(
-            style_id=theme, clean_base="http://localhost:8000/v1/tiles"
-        )
+        style = json.loads((defaults_dir / f"{theme}.json").read_text(encoding="utf-8"))
         major_dir = next(
             (ly for ly in style["layers"] if ly["id"] == "roads-direction-major"), None
         )

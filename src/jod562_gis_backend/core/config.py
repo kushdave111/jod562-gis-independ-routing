@@ -154,7 +154,8 @@ class Settings(BaseSettings):
     MARTIN_CIRCUIT_BREAKER_FAILURES: int = 3
     MARTIN_CIRCUIT_BREAKER_COOLDOWN_SECONDS: float = 15.0
     MARTIN_MAX_CONCURRENT_REQUESTS: int = 20
-    MAP_TILE_CACHE_TTL_SECONDS: int = 86400  # 1 day
+    MAP_TILE_CACHE_TTL_SECONDS: int
+    MAP_STYLE_CACHE_TTL_SECONDS: int = 86400  # 24 hours; styles change rarely, invalidated explicitly on write = 86400  # 1 day
 
     # Self-Hosted Sentinel-2 Satellite Tile Configuration
     SENTINEL2_MBTILES_PATH: str | None = "data/tiles/sentinel2_india.mbtiles"

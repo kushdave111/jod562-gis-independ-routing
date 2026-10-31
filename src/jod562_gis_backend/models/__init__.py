@@ -28,6 +28,7 @@ from jod562_gis_backend.models.fleet import (
     WebhookDeliveryLog,
     WebhookSubscription,
 )
+from jod562_gis_backend.models.map_style import MapStyle
 from jod562_gis_backend.models.organization import Organization
 from jod562_gis_backend.models.places import (
     PlaceName,
@@ -58,6 +59,7 @@ __all__ = [
     "Enterprise",
     "Geofence",
     "Lulc",
+    "MapStyle",
     "Organization",
     "Pincode",
     "PlaceName",

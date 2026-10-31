@@ -1,5 +1,7 @@
+import json
 import logging
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -13,6 +15,7 @@ from jod562_gis_backend.core.exceptions import (
 )
 from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.db.tenant import ensure_org_schema
+from jod562_gis_backend.repositories.map_styles import MapStyleRepository
 from jod562_gis_backend.schemas.internal import (
     EnterpriseCreateRequest,
     EnterpriseUpdateRequest,
@@ -489,6 +492,265 @@ async def purge_places_cache(
             "purged_keys_count": purged_count,
             "purge_all": payload.purge_all,
             "prefix": payload.prefix,
+        },
+        request_id=request_id,
+    ).model_dump()
+
+
+# ---------------------------------------------------------------------------
+# Map Style Admin Operations
+# ---------------------------------------------------------------------------
+
+DEFAULT_STYLES_DIR = (
+    Path(__file__).resolve().parent.parent.parent.parent / "static" / "default_styles"
+)
+
+
+class MapStyleUpsertRequest(BaseModel):
+    style_json: dict[str, Any] = Field(
+        ..., description="Mapbox GL style specification v8 JSON payload"
+    )
+    name: str | None = Field(default=None, max_length=255)
+    description: str | None = None
+
+
+class MapStylePatchRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=255)
+    description: str | None = None
+    style_json: dict[str, Any] | None = None
+    is_active: bool | None = None
+
+
+@router.get(
+    "/styles",
+    summary="List all DB-backed map styles",
+    dependencies=[Depends(verify_internal_secret)],
+)
+async def list_map_styles(
+    request: Request,
+    db: DbSessionDep,
+) -> dict[str, Any]:
+    """Retrieve catalog of all map styles stored in PostgreSQL."""
+    repo = MapStyleRepository(db)
+    items = await repo.get_all()
+    data = [
+        {
+            "style_id": item.style_id,
+            "name": item.name,
+            "description": item.description,
+            "is_active": item.is_active,
+            "created_at": item.created_at,
+            "updated_at": item.updated_at,
+        }
+        for item in items
+    ]
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(data, request_id=request_id).model_dump()
+
+
+@router.get(
+    "/styles/{style_id}",
+    summary="Get single map style specification by style_id",
+    dependencies=[Depends(verify_internal_secret)],
+)
+async def get_map_style_detail(
+    request: Request,
+    style_id: str,
+    db: DbSessionDep,
+) -> dict[str, Any]:
+    """Retrieve full Mapbox GL style JSON stored in the database."""
+    clean_id = style_id.lower().strip()
+    repo = MapStyleRepository(db)
+    item = await repo.get_by_id(clean_id)
+    if item is None:
+        raise NotFoundError(f"Map style '{clean_id}' not found")
+    data = {
+        "style_id": item.style_id,
+        "name": item.name,
+        "description": item.description,
+        "is_active": item.is_active,
+        "style_json": item.style_json,
+        "created_at": item.created_at,
+        "updated_at": item.updated_at,
+    }
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(data, request_id=request_id).model_dump()
+
+
+@router.put(
+    "/styles/{style_id}",
+    summary="Upsert map style specification in database and invalidate cache",
+    dependencies=[Depends(verify_internal_secret)],
+)
+async def update_map_style(
+    request: Request,
+    style_id: str,
+    payload: MapStyleUpsertRequest,
+    db: DbSessionDep,
+    redis: RedisDep,
+) -> dict[str, Any]:
+    """Replace or create map style in database and immediately evict Redis cache."""
+    clean_id = style_id.lower().strip()
+    repo = MapStyleRepository(db)
+    record = await repo.upsert(
+        style_id=clean_id,
+        style_json=payload.style_json,
+        name=payload.name,
+        description=payload.description,
+    )
+    await db.commit()
+    await db.refresh(record)
+
+    if redis:
+        try:
+            await redis.delete(f"map:style:{clean_id}")
+        except Exception as e:
+            logger.warning("Failed to invalidate style cache for %s: %s", clean_id, e)
+
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        {
+            "style_id": record.style_id,
+            "name": record.name,
+            "description": record.description,
+            "is_active": record.is_active,
+            "cache_invalidated": True,
+            "updated_at": record.updated_at,
+        },
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.patch(
+    "/styles/{style_id}",
+    summary="Partially update map style metadata or style JSON",
+    dependencies=[Depends(verify_internal_secret)],
+)
+async def patch_map_style(
+    request: Request,
+    style_id: str,
+    payload: MapStylePatchRequest,
+    db: DbSessionDep,
+    redis: RedisDep,
+) -> dict[str, Any]:
+    """Partially update name, description, active status, or style JSON and evict cache."""
+    clean_id = style_id.lower().strip()
+    repo = MapStyleRepository(db)
+    record = await repo.get_by_id(clean_id)
+    if record is None:
+        raise NotFoundError(f"Map style '{clean_id}' not found")
+
+    if payload.name is not None:
+        record.name = payload.name
+    if payload.description is not None:
+        record.description = payload.description
+    if payload.style_json is not None:
+        record.style_json = payload.style_json
+    if payload.is_active is not None:
+        record.is_active = payload.is_active
+
+    await db.commit()
+    await db.refresh(record)
+
+    if redis:
+        try:
+            await redis.delete(f"map:style:{clean_id}")
+        except Exception as e:
+            logger.warning("Failed to invalidate style cache for %s: %s", clean_id, e)
+
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        {
+            "style_id": record.style_id,
+            "name": record.name,
+            "description": record.description,
+            "is_active": record.is_active,
+            "cache_invalidated": True,
+            "updated_at": record.updated_at,
+        },
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.post(
+    "/styles/{style_id}/reset",
+    summary="Reset map style to seeded default specification",
+    dependencies=[Depends(verify_internal_secret)],
+)
+async def reset_map_style(
+    request: Request,
+    style_id: str,
+    db: DbSessionDep,
+    redis: RedisDep,
+) -> dict[str, Any]:
+    """Restore a map style to its default pristine template and evict cache."""
+    clean_id = style_id.lower().strip()
+    default_file = DEFAULT_STYLES_DIR / f"{clean_id}.json"
+    if not default_file.is_file():
+        raise NotFoundError(f"Default style specification for '{clean_id}' not found")
+
+    try:
+        default_json = json.loads(default_file.read_text(encoding="utf-8"))
+    except Exception as e:
+        raise BadRequestError(f"Failed to read default style file: {e}")
+
+    name = default_json.get("name", clean_id)
+    description = default_json.get("metadata", {}).get("description")
+
+    repo = MapStyleRepository(db)
+    record = await repo.upsert(
+        style_id=clean_id,
+        style_json=default_json,
+        name=name,
+        description=description,
+    )
+    await db.commit()
+    await db.refresh(record)
+
+    if redis:
+        try:
+            await redis.delete(f"map:style:{clean_id}")
+        except Exception as e:
+            logger.warning("Failed to invalidate style cache for %s: %s", clean_id, e)
+
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        {
+            "style_id": record.style_id,
+            "name": record.name,
+            "description": record.description,
+            "is_active": record.is_active,
+            "reset_to_default": True,
+            "cache_invalidated": True,
+            "updated_at": record.updated_at,
+        },
+        request_id=request_id,
+    ).model_dump()
+
+
+@router.post(
+    "/styles/{style_id}/cache/purge",
+    summary="Purge Redis cache for specific style_id",
+    dependencies=[Depends(verify_internal_secret)],
+)
+async def purge_style_cache(
+    request: Request,
+    style_id: str,
+    redis: RedisDep,
+) -> dict[str, Any]:
+    """Explicitly purge the Redis cached JSON for a map style."""
+    clean_id = style_id.lower().strip()
+    purged = False
+    if redis:
+        deleted = await redis.delete(f"map:style:{clean_id}")
+        purged = bool(deleted > 0)
+
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(
+        {
+            "style_id": clean_id,
+            "cache_key": f"map:style:{clean_id}",
+            "purged": purged,
         },
         request_id=request_id,
     ).model_dump()

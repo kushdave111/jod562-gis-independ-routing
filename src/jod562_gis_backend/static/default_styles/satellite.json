@@ -1,0 +1,30 @@
+{
+  "version": 8,
+  "name": "JOD562 Basemap (Copernicus Sentinel-2 Satellite)",
+  "metadata": {
+    "description": "Copernicus Sentinel-2 Cloudless Satellite Imagery for JOD562 GIS Platform",
+    "style_id": "satellite"
+  },
+  "glyphs": "__BASE__/fonts/{fontstack}/{range}.pbf?v=9",
+  "sprite": "__BASE__/sprite",
+  "sources": {
+    "satellite-tiles": {
+      "type": "raster",
+      "tiles": [
+        "__BASE__/satellite/{z}/{x}/{y}.jpg"
+      ],
+      "tileSize": 256,
+      "maxzoom": 14,
+      "attribution": "&copy; <a href=\"https://s2maps.eu\" target=\"_blank\">Sentinel-2 cloudless - s2maps.eu</a> by <a href=\"https://eox.at\" target=\"_blank\">EOX IT Services GmbH</a> (Contains modified Copernicus Sentinel data)"
+    }
+  },
+  "layers": [
+    {
+      "id": "satellite-base",
+      "type": "raster",
+      "source": "satellite-tiles",
+      "minzoom": 0,
+      "maxzoom": 24
+    }
+  ]
+}

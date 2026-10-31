@@ -1,17 +1,20 @@
 import asyncio
 import base64
 import enum
+import json
 import logging
 import time
+from pathlib import Path
 from typing import Annotated, Any
 
 import httpx
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
 from jod562_gis_backend.core.config import get_settings
+from jod562_gis_backend.repositories.map_styles import MapStyleRepository
 from jod562_gis_backend.repositories.map_tiles import LAYER_MAPPINGS, MapTileRepository
 from jod562_gis_backend.schemas.map_tiles import (
     LayerMetadata,
@@ -19,7 +22,6 @@ from jod562_gis_backend.schemas.map_tiles import (
     VectorLayerSchema,
 )
 from jod562_gis_backend.services.base import BaseGISService
-from jod562_gis_backend.services.map_styles import get_mapbox_style
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +161,28 @@ async def close_martin_http_client() -> None:
         await _martin_http_client.aclose()
         _martin_http_client = None
     _in_flight_tasks.clear()
+
+
+_DEFAULT_STYLES_DIR = (
+    Path(__file__).resolve().parent.parent / "static" / "default_styles"
+)
+
+
+def _substitute_base_url(obj: Any, clean_base: str, api_key: str | None = None) -> Any:
+    """Recursively replace __BASE__ placeholder with clean_base and inject api_key into tile URLs."""
+    if isinstance(obj, str):
+        if "__BASE__" in obj:
+            res = obj.replace("__BASE__", clean_base)
+            if api_key and ("{z}" in res and "{x}" in res and "{y}" in res):
+                delim = "&" if "?" in res else "?"
+                res = f"{res}{delim}api_key={api_key}"
+            return res
+        return obj
+    elif isinstance(obj, dict):
+        return {k: _substitute_base_url(v, clean_base, api_key) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [_substitute_base_url(item, clean_base, api_key) for item in obj]
+    return obj
 
 
 class MapTileService(BaseGISService):
@@ -499,7 +523,7 @@ class MapTileService(BaseGISService):
             vector_layers=vlayer,
         )
 
-    def get_style_json(
+    async def get_style_json(
         self,
         base_url: str,
         api_key: str | None = None,
@@ -507,18 +531,74 @@ class MapTileService(BaseGISService):
         buildings_3d: bool = False,
         terrain_3d: bool = False,
     ) -> dict[str, Any]:
-        clean_base = base_url.rstrip("/")
-        tile_url = f"{clean_base}/{{z}}/{{x}}/{{y}}.pbf"
-        if api_key:
-            tile_url = f"{tile_url}?api_key={api_key}"
+        """Return Mapbox GL Style Specification v8 from DB with Redis caching.
 
-        return get_mapbox_style(
-            style_id=style_id,
-            clean_base=clean_base,
-            tile_url=tile_url,
-            buildings_3d=buildings_3d,
-            terrain_3d=terrain_3d,
+        Cache key: map:style:<style_id>  TTL: MAP_STYLE_CACHE_TTL_SECONDS (24h default).
+        Cache is invalidated explicitly on write via the internal admin endpoint.
+        URL placeholder __BASE__ in stored JSON is substituted at serve time.
+        """
+        clean_base = base_url.rstrip("/")
+        normalized_style_id = (
+            (style_id or "light").lower().removesuffix(".json").strip()
         )
+        cache_key = f"map:style:{normalized_style_id}"
+        raw: dict[str, Any] | None = None
+
+        # 1. Try Redis (hot path - avoids DB entirely after initial load / cache reset)
+        if self.redis:
+            try:
+                cached = await self.redis.get(cache_key)
+                if cached:
+                    raw = json.loads(cached)
+            except Exception:  # noqa: BLE001
+                pass
+
+        # 2. Fall back to PostgreSQL
+        if raw is None:
+            repo = MapStyleRepository(self.db)
+            record = await repo.get_by_id(normalized_style_id)
+            if record is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=(
+                        f"Map style '{normalized_style_id}' not found. "
+                        "Available styles: light, dark, satellite-hybrid, satellite, topo"
+                    ),
+                )
+            raw = record.style_json
+            if self.redis:
+                try:
+                    await self.redis.set(
+                        cache_key,
+                        json.dumps(raw),
+                        ex=self.settings.MAP_STYLE_CACHE_TTL_SECONDS,
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+
+        # 3. Substitute runtime base_url for __BASE__ placeholder
+        style = _substitute_base_url(raw, clean_base, api_key)
+
+        # 4. Dynamic overlays (buildings_3d, terrain_3d) applied at serve time
+        if terrain_3d:
+            if "sources" not in style:
+                style["sources"] = {}
+            if "terrain-rgb" not in style["sources"]:
+                style["sources"]["terrain-rgb"] = {
+                    "type": "raster-dem",
+                    "url": f"{clean_base}/terrain/tilejson.json",
+                    "tileSize": 256,
+                    "encoding": "mapbox",
+                }
+            style["terrain"] = {"source": "terrain-rgb", "exaggeration": 1.5}
+
+        if buildings_3d:
+            for layer in style.get("layers", []):
+                if layer.get("id") == "building-footprints-3d":
+                    layer.setdefault("layout", {})["visibility"] = "visible"
+                    break
+
+        return style
 
     async def purge_tile_cache(
         self,

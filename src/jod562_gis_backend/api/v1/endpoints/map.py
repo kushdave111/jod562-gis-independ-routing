@@ -189,7 +189,7 @@ async def get_style_metadata(
     if resolved_api_key:
         resolved_api_key = resolved_api_key.strip()
     chosen_style = (style_id or style or "light").removesuffix(".json").strip()
-    return service.get_style_json(
+    return await service.get_style_json(
         base_url=base_url,
         api_key=resolved_api_key,
         style_id=chosen_style,
