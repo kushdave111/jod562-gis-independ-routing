@@ -3,6 +3,7 @@ package routing
 import (
 	"container/heap"
 	"math"
+	"strings"
 
 	"jod-router/internal/graph"
 )
@@ -47,7 +48,17 @@ type RouteResult struct {
 	Geometry             []graph.Point  `json:"geometry"`
 	Steps                []RouteLegStep `json:"steps"`
 	RoadIDs              []string       `json:"road_ids"`
+	EdgeIndices          []uint32       `json:"edge_indices,omitempty"`
+	Summary              string         `json:"summary,omitempty"`
 }
+
+// RoutingObjective defines optimization target for A*
+type RoutingObjective int
+
+const (
+	ObjectiveFastest RoutingObjective = iota
+	ObjectiveShortest
+)
 
 type priorityItem struct {
 	nodeID   uint32
@@ -135,12 +146,84 @@ func ComputeEdgeCost(edge *graph.Edge, profile VehicleProfile, withTraffic, avoi
 	return durationSec
 }
 
-// FindRoute calculates the fastest route between two nodes using Bidirectional A*
-func FindRoute(
+// ComputeEdgeWeight determines the edge search cost taking into account distance, speed, and penalties
+func ComputeEdgeWeight(
+	edge *graph.Edge,
+	profile VehicleProfile,
+	withTraffic, avoidTolls bool,
+	objective RoutingObjective,
+	penalties map[uint32]float64,
+) float64 {
+	if avoidTolls && edge.Toll {
+		return math.MaxFloat64
+	}
+
+	var speedKMH float64
+	switch profile {
+	case ProfileCar:
+		speedKMH = float64(edge.SpeedCar)
+	case ProfileMotorcycle:
+		speedKMH = float64(edge.SpeedMotorcycle)
+		if edge.RoadClass == "expressway" || edge.RoadClass == "motorway" {
+			return math.MaxFloat64
+		}
+	case ProfileTruck:
+		speedKMH = float64(edge.SpeedHGV)
+		if speedKMH == 0 {
+			speedKMH = float64(edge.SpeedCar) * 0.75
+		}
+	case ProfileBicycle:
+		speedKMH = float64(edge.SpeedBicycle)
+		if edge.RoadClass == "motorway" || edge.RoadClass == "expressway" {
+			return math.MaxFloat64
+		}
+	case ProfileWalk:
+		speedKMH = float64(edge.SpeedWalk)
+		if edge.SpeedWalk == 0 || edge.RoadClass == "motorway" || edge.RoadClass == "expressway" {
+			return math.MaxFloat64
+		}
+	}
+
+	if speedKMH <= 0 {
+		return math.MaxFloat64
+	}
+
+	var weight float64
+	if objective == ObjectiveShortest {
+		weight = edge.DistanceM
+	} else {
+		// ObjectiveFastest
+		if withTraffic && edge.LiveSpeedKMH > 0 && profile != ProfileWalk && profile != ProfileBicycle {
+			speedKMH = float64(edge.LiveSpeedKMH)
+		}
+		speedMPS := speedKMH * (1000.0 / 3600.0)
+		weight = edge.DistanceM / speedMPS
+
+		switch edge.RoadClass {
+		case "motorway", "trunk", "expressway":
+			weight *= 0.95
+		case "residential", "living_street":
+			weight *= 1.15
+		}
+	}
+
+	if penalties != nil {
+		if penalty, exists := penalties[edge.ID]; exists && penalty > 1.0 {
+			weight *= penalty
+		}
+	}
+
+	return weight
+}
+
+// FindRouteWithObjective calculates a route between two nodes targeting Shortest or Fastest with optional edge penalties
+func FindRouteWithObjective(
 	g *graph.Graph,
 	startNodeID, endNodeID uint32,
 	profile VehicleProfile,
 	withTraffic, avoidTolls bool,
+	objective RoutingObjective,
+	penalties map[uint32]float64,
 ) (*RouteResult, bool) {
 	if startNodeID == endNodeID {
 		pt := g.Nodes[startNodeID].Point
@@ -148,6 +231,7 @@ func FindRoute(
 			TotalDistanceMeters:  0,
 			TotalDurationSeconds: 0,
 			Geometry:             []graph.Point{pt},
+			Summary:              "At destination",
 			Steps: []RouteLegStep{
 				{
 					Instruction: "Arrive at destination",
@@ -162,6 +246,13 @@ func FindRoute(
 	}
 
 	const maxSpeedMPS = 130.0 * (1000.0 / 3600.0)
+
+	calcH := func(p1, p2 graph.Point) float64 {
+		if objective == ObjectiveShortest {
+			return p1.DistanceTo(p2)
+		}
+		return p1.DistanceTo(p2) / maxSpeedMPS
+	}
 
 	forwardDist := make(map[uint32]float64)
 	forwardEdge := make(map[uint32]uint32)
@@ -179,11 +270,11 @@ func FindRoute(
 	startPoint := g.Nodes[startNodeID].Point
 
 	forwardDist[startNodeID] = 0
-	forwardH := startPoint.DistanceTo(targetPoint) / maxSpeedMPS
+	forwardH := calcH(startPoint, targetPoint)
 	heap.Push(&forwardPQ, &priorityItem{nodeID: startNodeID, priority: forwardH})
 
 	backwardDist[endNodeID] = 0
-	backwardH := targetPoint.DistanceTo(startPoint) / maxSpeedMPS
+	backwardH := calcH(targetPoint, startPoint)
 	heap.Push(&backwardPQ, &priorityItem{nodeID: endNodeID, priority: backwardH})
 
 	forwardVisited := make(map[uint32]bool)
@@ -225,7 +316,7 @@ func FindRoute(
 			if int(fNode) < len(g.AdjForward) {
 				for _, eIdx := range g.AdjForward[fNode] {
 					edge := &g.Edges[eIdx]
-					cost := ComputeEdgeCost(edge, profile, withTraffic, avoidTolls)
+					cost := ComputeEdgeWeight(edge, profile, withTraffic, avoidTolls, objective, penalties)
 					if cost >= math.MaxFloat64 {
 						continue
 					}
@@ -237,7 +328,7 @@ func FindRoute(
 						forwardEdge[neighbor] = eIdx
 						forwardParent[neighbor] = fNode
 
-						h := g.Nodes[neighbor].Point.DistanceTo(targetPoint) / maxSpeedMPS
+						h := calcH(g.Nodes[neighbor].Point, targetPoint)
 						heap.Push(&forwardPQ, &priorityItem{nodeID: neighbor, priority: newDist + h})
 
 						if backwardVisited[neighbor] {
@@ -271,7 +362,7 @@ func FindRoute(
 			if int(bNode) < len(g.AdjBackward) {
 				for _, eIdx := range g.AdjBackward[bNode] {
 					edge := &g.Edges[eIdx]
-					cost := ComputeEdgeCost(edge, profile, withTraffic, avoidTolls)
+					cost := ComputeEdgeWeight(edge, profile, withTraffic, avoidTolls, objective, penalties)
 					if cost >= math.MaxFloat64 {
 						continue
 					}
@@ -283,7 +374,7 @@ func FindRoute(
 						backwardEdge[neighbor] = eIdx
 						backwardParent[neighbor] = bNode
 
-						h := g.Nodes[neighbor].Point.DistanceTo(startPoint) / maxSpeedMPS
+						h := calcH(g.Nodes[neighbor].Point, startPoint)
 						heap.Push(&backwardPQ, &priorityItem{nodeID: neighbor, priority: newDist + h})
 
 						if forwardVisited[neighbor] {
@@ -329,6 +420,7 @@ func FindRoute(
 		Geometry:             make([]graph.Point, 0),
 		Steps:                make([]RouteLegStep, 0),
 		RoadIDs:              make([]string, 0),
+		EdgeIndices:          allEdges,
 	}
 
 	var prevBearing float64
@@ -396,8 +488,161 @@ func FindRoute(
 
 	result.TotalDistanceMeters = math.Round(result.TotalDistanceMeters*10) / 10
 	result.TotalDurationSeconds = math.Round(result.TotalDurationSeconds*10) / 10
+	result.Summary = computeRouteSummary(allEdges, g)
 
 	return result, true
+}
+
+// FindRoute calculates the default shortest route between two nodes using Bidirectional A*
+func FindRoute(
+	g *graph.Graph,
+	startNodeID, endNodeID uint32,
+	profile VehicleProfile,
+	withTraffic, avoidTolls bool,
+) (*RouteResult, bool) {
+	return FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveShortest, nil)
+}
+
+// RouteSimilarity calculates the fraction of shared distance between two routes
+func RouteSimilarity(r1, r2 *RouteResult, g *graph.Graph) float64 {
+	if r1 == nil || r2 == nil || len(r1.EdgeIndices) == 0 || len(r2.EdgeIndices) == 0 {
+		return 0.0
+	}
+	edgeSet := make(map[uint32]bool, len(r1.EdgeIndices))
+	for _, eIdx := range r1.EdgeIndices {
+		edgeSet[eIdx] = true
+	}
+	var sharedDist float64
+	for _, eIdx := range r2.EdgeIndices {
+		if edgeSet[eIdx] {
+			sharedDist += g.Edges[eIdx].DistanceM
+		}
+	}
+	minDist := r1.TotalDistanceMeters
+	if r2.TotalDistanceMeters < minDist {
+		minDist = r2.TotalDistanceMeters
+	}
+	if minDist <= 0 {
+		return 1.0
+	}
+	return sharedDist / minDist
+}
+
+// computeRouteSummary identifies the most prominent named road on the route
+func computeRouteSummary(allEdges []uint32, g *graph.Graph) string {
+	roadLengths := make(map[string]float64)
+	for _, eIdx := range allEdges {
+		edge := &g.Edges[eIdx]
+		name := strings.TrimSpace(edge.RoadName)
+		if name != "" && name != "Unnamed Road" {
+			roadLengths[name] += edge.DistanceM
+		}
+	}
+	var bestName string
+	var maxLen float64
+	for name, length := range roadLengths {
+		if length > maxLen {
+			maxLen = length
+			bestName = name
+		}
+	}
+	if bestName != "" {
+		return "via " + bestName
+	}
+	return "via Road Network"
+}
+
+// FindAlternativeRoutes computes up to maxRoutes distinct options:
+// Route 1 (Primary): Shortest physical distance
+// Route 2 (Alt 1): Fastest ETA (with corridor penalization if identical to Route 1)
+// Route 3 (Alt 2): Alternative corridor (penalizing Route 1 and 2 segments)
+func FindAlternativeRoutes(
+	g *graph.Graph,
+	startNodeID, endNodeID uint32,
+	profile VehicleProfile,
+	withTraffic, avoidTolls bool,
+	maxRoutes int,
+) []*RouteResult {
+	if maxRoutes < 1 {
+		maxRoutes = 1
+	}
+	routes := make([]*RouteResult, 0, maxRoutes)
+
+	// 1. Route 1: Shortest Route (Primary)
+	r1, ok1 := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveShortest, nil)
+	if !ok1 {
+		return routes
+	}
+	routes = append(routes, r1)
+	if maxRoutes == 1 {
+		return routes
+	}
+
+	// 2. Route 2: Fastest Route (Travel Time)
+	r2, ok2 := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveFastest, nil)
+	// If r2 is too similar to r1 (>= 80% overlap), penalize r1 edges to force a distinct fast corridor
+	if ok2 && RouteSimilarity(r1, r2, g) >= 0.80 {
+		penalties := make(map[uint32]float64, len(r1.EdgeIndices))
+		for _, eIdx := range r1.EdgeIndices {
+			penalties[g.Edges[eIdx].ID] = 1.8
+		}
+		r2Penalized, ok2P := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveFastest, penalties)
+		if ok2P && RouteSimilarity(r1, r2Penalized, g) < 0.85 {
+			r2 = r2Penalized
+		}
+	}
+	if ok2 && RouteSimilarity(r1, r2, g) < 0.95 {
+		routes = append(routes, r2)
+	}
+
+	if maxRoutes <= len(routes) {
+		return routes
+	}
+
+	// 3. Route 3: Alternative Corridor (Penalize edges from all existing routes)
+	penalties3 := make(map[uint32]float64)
+	for _, r := range routes {
+		for _, eIdx := range r.EdgeIndices {
+			penalties3[g.Edges[eIdx].ID] = 2.4
+		}
+	}
+	r3, ok3 := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveFastest, penalties3)
+	if !ok3 {
+		r3, ok3 = FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveShortest, penalties3)
+	}
+
+	if ok3 {
+		distinct := true
+		for _, existing := range routes {
+			if RouteSimilarity(existing, r3, g) >= 0.85 {
+				distinct = false
+				break
+			}
+		}
+		if distinct {
+			routes = append(routes, r3)
+		} else {
+			// Try with higher penalty (3.5x)
+			for k := range penalties3 {
+				penalties3[k] = 3.5
+			}
+			r3Higher, ok3H := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveFastest, penalties3)
+			if ok3H {
+				distinctH := true
+				for _, existing := range routes {
+					if RouteSimilarity(existing, r3Higher, g) >= 0.85 {
+						distinctH = false
+						break
+					}
+				}
+				if distinctH {
+					routes = append(routes, r3Higher)
+				}
+			}
+		}
+	}
+
+	return routes
 }
 
 // CalculateBearing calculates the compass bearing from p1 to p2 in degrees (0-360)

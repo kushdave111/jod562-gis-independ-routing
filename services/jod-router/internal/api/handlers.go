@@ -100,6 +100,20 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 
 	withTraffic := r.URL.Query().Get("traffic") != "false"
 	avoidTolls := r.URL.Query().Get("avoid_tolls") == "true"
+	alternativesParam := r.URL.Query().Get("alternatives")
+
+	// Determine how many route options to generate (default 3 like Google Maps)
+	maxRoutes := 3
+	if alternativesParam == "false" {
+		maxRoutes = 1
+	} else if alternativesParam != "" && alternativesParam != "true" {
+		if n, err := strconv.Atoi(alternativesParam); err == nil && n > 0 {
+			maxRoutes = n + 1
+			if maxRoutes > 3 {
+				maxRoutes = 3
+			}
+		}
+	}
 
 	// Snap origin and destination candidates
 	startCandidates := s.spatial.SnapCandidates(coords[0], 2000.0, 5)
@@ -110,7 +124,7 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var routeRes *routing.RouteResult
+	var calculatedRoutes []*routing.RouteResult
 	var startSnap, endSnap index.SnapResult
 	found := false
 
@@ -119,16 +133,17 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 			if sc.NearestNodeID == ec.NearestNodeID {
 				continue
 			}
-			res, ok := routing.FindRoute(
+			routes := routing.FindAlternativeRoutes(
 				s.graph,
 				sc.NearestNodeID,
 				ec.NearestNodeID,
 				profile,
 				withTraffic,
 				avoidTolls,
+				maxRoutes,
 			)
-			if ok {
-				routeRes = res
+			if len(routes) > 0 {
+				calculatedRoutes = routes
 				startSnap = sc
 				endSnap = ec
 				found = true
@@ -144,41 +159,47 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		if startCandidates[0].NearestNodeID == endCandidates[0].NearestNodeID {
 			startSnap = startCandidates[0]
 			endSnap = endCandidates[0]
-			routeRes = &routing.RouteResult{
-				TotalDistanceMeters:  0,
-				TotalDurationSeconds: 0,
-				Geometry:             []graph.Point{startSnap.SnappedPoint},
+			calculatedRoutes = []*routing.RouteResult{
+				{
+					TotalDistanceMeters:  0,
+					TotalDurationSeconds: 0,
+					Geometry:             []graph.Point{startSnap.SnappedPoint},
+					Summary:              "At destination",
+				},
 			}
 			found = true
 		}
 	}
 
-	if !found {
+	if !found || len(calculatedRoutes) == 0 {
 		http.Error(w, `{"code":"NoRoute","message":"No routable path between coordinates"}`, http.StatusOK)
 		return
 	}
 
-	polyline := EncodePolyline6(routeRes.Geometry)
-
-	response := map[string]any{
-		"code": "Ok",
-		"routes": []map[string]any{
-			{
-				"distance": routeRes.TotalDistanceMeters,
-				"duration": routeRes.TotalDurationSeconds,
-				"geometry": polyline,
-				"weight_name": "routability",
-				"weight":      routeRes.TotalDurationSeconds,
-				"legs": []map[string]any{
-					{
-						"distance": routeRes.TotalDistanceMeters,
-						"duration": routeRes.TotalDurationSeconds,
-						"summary":  "",
-						"steps":    routeRes.Steps,
-					},
+	routesOutput := make([]map[string]any, 0, len(calculatedRoutes))
+	for _, rRes := range calculatedRoutes {
+		polyline := EncodePolyline6(rRes.Geometry)
+		routesOutput = append(routesOutput, map[string]any{
+			"distance":    rRes.TotalDistanceMeters,
+			"duration":    rRes.TotalDurationSeconds,
+			"geometry":    polyline,
+			"summary":     rRes.Summary,
+			"weight_name": "routability",
+			"weight":      rRes.TotalDurationSeconds,
+			"legs": []map[string]any{
+				{
+					"distance": rRes.TotalDistanceMeters,
+					"duration": rRes.TotalDurationSeconds,
+					"summary":  rRes.Summary,
+					"steps":    rRes.Steps,
 				},
 			},
-		},
+		})
+	}
+
+	response := map[string]any{
+		"code":   "Ok",
+		"routes": routesOutput,
 		"waypoints": []map[string]any{
 			{
 				"hint":     "",

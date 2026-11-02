@@ -605,16 +605,24 @@
   function renderRoute(data) {
     if (!data) return;
 
+    const primarySummary = data.summary || 'Shortest route';
     calculatedRoutes = [
-      { ...data, isPrimary: true, routeLabel: 'Route 1 (Fastest)' }
+      {
+        ...data,
+        isPrimary: true,
+        routeLabel: primarySummary,
+        badgeLabel: 'Shortest'
+      }
     ];
 
     if (Array.isArray(data.alternatives)) {
       data.alternatives.forEach((alt, idx) => {
+        const altSummary = alt.summary || `Alternative ${idx + 1}`;
         calculatedRoutes.push({
           ...alt,
           isPrimary: false,
-          routeLabel: `Route ${idx + 2} (Alternative)`
+          routeLabel: altSummary,
+          badgeLabel: 'Alt'
         });
       });
     }
@@ -647,20 +655,28 @@
       if (!r.isPrimary && r.delta_duration_seconds !== undefined) {
         const deltaMin = Math.round(r.delta_duration_seconds / 60);
         const deltaKm = (r.delta_distance_meters / 1000).toFixed(1);
-        const signMin = deltaMin >= 0 ? `+${deltaMin}` : `${deltaMin}`;
-        const signKm = Number(deltaKm) >= 0 ? `+${deltaKm}` : `${deltaKm}`;
-        deltaText = `${signMin} min, ${signKm} km`;
+        const signMin = deltaMin > 0 ? `+${deltaMin}` : `${deltaMin}`;
+        const signKm = Number(deltaKm) > 0 ? `+${deltaKm}` : `${deltaKm}`;
+        if (deltaMin === 0 && Number(deltaKm) === 0) {
+          deltaText = 'Similar ETA';
+        } else if (deltaMin === 0) {
+          deltaText = `${signKm} km`;
+        } else if (Number(deltaKm) === 0) {
+          deltaText = `${signMin} min`;
+        } else {
+          deltaText = `${signMin} min, ${signKm} km`;
+        }
       } else {
-        deltaText = 'Fastest route';
+        deltaText = 'Shortest route';
       }
 
       card.innerHTML = `
         <div class="alt-route-info">
           <div class="alt-route-title">
-            <span>${r.routeLabel}</span>
-            <span class="alt-route-badge ${r.isPrimary ? 'primary' : 'alt'}">${r.isPrimary ? 'Primary' : 'Alt'}</span>
+            <span style="font-weight: 600;">${r.routeLabel}</span>
+            <span class="alt-route-badge ${r.isPrimary ? 'primary' : 'alt'}">${r.badgeLabel || (r.isPrimary ? 'Shortest' : 'Alt')}</span>
           </div>
-          <div class="alt-route-desc">${r.summary || 'Standard road network'}</div>
+          <div class="alt-route-desc">${r.isPrimary ? 'Shortest physical distance' : 'Alternative corridor option'}</div>
         </div>
         <div class="alt-route-metrics">
           <div class="alt-route-time mono">${durMin} min • ${distKm} km</div>

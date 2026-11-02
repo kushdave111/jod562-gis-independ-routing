@@ -82,5 +82,17 @@ func TestBidirectionalAStar(t *testing.T) {
 	if foundReverse {
 		t.Errorf("Reverse route should not be found due to oneway restrictions")
 	}
+
+	// 4. Test Alternative Routes generation (Up to 3 routes)
+	routes := FindAlternativeRoutes(g, 0, 2, ProfileCar, false, false, 3)
+	if len(routes) < 2 {
+		t.Fatalf("Expected at least 2 distinct routes (direct highway + via node 1), got %d", len(routes))
+	}
+	if routes[0].Summary == "" {
+		t.Errorf("Expected route 0 to have a non-empty summary, got empty")
+	}
+	if len(routes[0].EdgeIndices) == 0 {
+		t.Errorf("Expected route 0 to have EdgeIndices recorded")
+	}
 }
 

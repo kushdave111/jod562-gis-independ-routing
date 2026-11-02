@@ -236,10 +236,11 @@ class RoutingService(BaseGISService):
             avoid_tolls=request.avoid_tolls,
         )
 
-        summary_name = route_data.get("legs", [{}])[0].get("summary", "road network")
-        prefix = "Alternative route via" if is_alternative else "Fastest route via"
-        default_summary = "Alternative route" if is_alternative else "Fastest route"
-        summary_text = f"{prefix} {summary_name}" if summary_name else default_summary
+        summary_name = route_data.get("summary") or route_data.get("legs", [{}])[0].get("summary", "")
+        if summary_name:
+            summary_text = summary_name if (summary_name.startswith("via ") or summary_name.startswith("At ")) else f"via {summary_name}"
+        else:
+            summary_text = "Alternative route" if is_alternative else "Shortest route" 
 
         return (
             summary_text,

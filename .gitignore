@@ -189,3 +189,7 @@ docker/routing/data/
 *.osm.pbf
 *.osrm*
 valhalla_tiles/
+
+services/jod-router/jod-router-serve
+services/jod-router/jod-router-build
+
