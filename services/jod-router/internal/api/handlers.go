@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -115,9 +116,9 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Snap origin and destination candidates
-	startCandidates := s.spatial.SnapCandidates(coords[0], 2000.0, 5)
-	endCandidates := s.spatial.SnapCandidates(coords[1], 2000.0, 5)
+	// Snap origin and destination candidates with direction & road hierarchy awareness
+	startCandidates := s.spatial.SnapCandidates(coords[0], 2000.0, 5, true)
+	endCandidates := s.spatial.SnapCandidates(coords[1], 2000.0, 5, false)
 
 	if len(startCandidates) == 0 || len(endCandidates) == 0 {
 		http.Error(w, `{"code":"NoSegment","message":"Could not snap coordinates to road network within search radius"}`, http.StatusNotFound)
@@ -178,6 +179,9 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 
 	routesOutput := make([]map[string]any, 0, len(calculatedRoutes))
 	for _, rRes := range calculatedRoutes {
+		// Stitch geometry from Origin pin, through the road network, up to Destination pin
+		stitchCompleteRouteGeometry(coords[0], coords[1], startSnap, endSnap, s.graph, rRes)
+
 		polyline := EncodePolyline6(rRes.Geometry)
 		routesOutput = append(routesOutput, map[string]any{
 			"distance":    rRes.TotalDistanceMeters,
@@ -402,4 +406,75 @@ func encodeInt(val int64, b *strings.Builder) {
 		sVal >>= 5
 	}
 	b.WriteByte(byte(sVal + 63))
+}
+
+// stitchCompleteRouteGeometry connects the route seamlessly from the Origin pin,
+// along the road network up to the snapped destination point, and straight into the Destination pin.
+func stitchCompleteRouteGeometry(
+	origPt, destPt graph.Point,
+	startSnap, endSnap index.SnapResult,
+	g *graph.Graph,
+	rRes *routing.RouteResult,
+) {
+	if len(rRes.Geometry) == 0 {
+		rRes.Geometry = []graph.Point{origPt, startSnap.SnappedPoint, endSnap.SnappedPoint, destPt}
+		return
+	}
+
+	completeGeom := make([]graph.Point, 0, len(rRes.Geometry)+8)
+
+	// 1. Origin Pin -> Snapped Start Point
+	completeGeom = append(completeGeom, origPt)
+	if origPt.DistanceTo(startSnap.SnappedPoint) > 1.0 {
+		completeGeom = append(completeGeom, startSnap.SnappedPoint)
+	}
+
+	// 2. Road Network Core Geometry
+	completeGeom = append(completeGeom, rRes.Geometry...)
+
+	// 3. Destination Snapped Point Connection
+	lastPt := completeGeom[len(completeGeom)-1]
+	if lastPt.DistanceTo(endSnap.SnappedPoint) > 2.0 {
+		endEdge := &g.Edges[endSnap.EdgeID]
+		if len(endEdge.Geometry) >= 2 {
+			if lastPt.DistanceTo(endEdge.Geometry[0]) < 35.0 {
+				for _, pt := range endEdge.Geometry {
+					if pt.DistanceTo(endSnap.SnappedPoint) < 5.0 {
+						break
+					}
+					completeGeom = append(completeGeom, pt)
+				}
+			} else if lastPt.DistanceTo(endEdge.Geometry[len(endEdge.Geometry)-1]) < 35.0 {
+				for j := len(endEdge.Geometry) - 1; j >= 0; j-- {
+					pt := endEdge.Geometry[j]
+					if pt.DistanceTo(endSnap.SnappedPoint) < 5.0 {
+						break
+					}
+					completeGeom = append(completeGeom, pt)
+				}
+			}
+		}
+		completeGeom = append(completeGeom, endSnap.SnappedPoint)
+	}
+
+	// 4. Snapped End Point -> Exact Destination Pin (Pink Marker)
+	if endSnap.SnappedPoint.DistanceTo(destPt) > 1.0 {
+		completeGeom = append(completeGeom, destPt)
+	}
+
+	// Recalculate full distance including access to pins
+	pinDistStart := origPt.DistanceTo(startSnap.SnappedPoint)
+	pinDistEnd := endSnap.SnappedPoint.DistanceTo(destPt)
+	rRes.TotalDistanceMeters = math.Round((rRes.TotalDistanceMeters+pinDistStart+pinDistEnd)*10) / 10
+
+	// Add access time (assuming ~15 km/h for the last meters to doorstep)
+	accessSec := (pinDistStart + pinDistEnd) / 4.16
+	rRes.TotalDurationSeconds = math.Round((rRes.TotalDurationSeconds+accessSec)*10) / 10
+
+	rRes.Geometry = completeGeom
+
+	// Update the final arrival step location so it points directly to the destination pin
+	if len(rRes.Steps) > 0 {
+		rRes.Steps[len(rRes.Steps)-1].Maneuver.Location = [2]float64{destPt.Lng, destPt.Lat}
+	}
 }

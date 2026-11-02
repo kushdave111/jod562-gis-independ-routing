@@ -14,7 +14,33 @@ type SnapResult struct {
 	NearestNodeID  uint32
 	SnappedPoint   graph.Point
 	DistanceMeters float64
+	Score          float64
 	FractionAlong  float64
+}
+
+// RoadClassWeight provides street hierarchy preference (major corridors preferred over service/alleys)
+func RoadClassWeight(roadClass, roadName string) float64 {
+	switch roadClass {
+	case "motorway", "trunk", "expressway":
+		return 0.95
+	case "primary":
+		return 1.00
+	case "secondary":
+		return 1.02
+	case "tertiary":
+		return 1.05
+	case "residential", "unclassified":
+		if roadName != "" && roadName != "Unnamed Road" {
+			return 1.20
+		}
+		return 1.45
+	case "service", "living_street", "alley":
+		return 1.70
+	case "track", "footway", "pedestrian", "path":
+		return 3.00
+	default:
+		return 1.30
+	}
 }
 
 // SpatialIndex provides ultra-fast sub-millisecond road snapping via R-Tree
@@ -115,8 +141,9 @@ func (s *SpatialIndex) SnapToNearestEdge(pt graph.Point, radiusMeters float64) (
 	return &bestResult, true
 }
 
-// SnapCandidates returns the top N nearest candidate road segments within search radius
-func (s *SpatialIndex) SnapCandidates(pt graph.Point, radiusMeters float64, maxCandidates int) []SnapResult {
+// SnapCandidates returns the top N nearest candidate road segments within search radius,
+// weighted by street hierarchy and directed according to travel orientation.
+func (s *SpatialIndex) SnapCandidates(pt graph.Point, radiusMeters float64, maxCandidates int, isOrigin bool) []SnapResult {
 	if radiusMeters <= 0 {
 		radiusMeters = 1000.0
 	}
@@ -146,29 +173,75 @@ func (s *SpatialIndex) SnapCandidates(pt graph.Point, radiusMeters float64, maxC
 			dist := pt.DistanceTo(proj)
 
 			if dist <= radiusMeters {
-				var nearestNode uint32
-				if frac <= 0.5 {
-					nearestNode = edge.FromNode
+				w := RoadClassWeight(edge.RoadClass, edge.RoadName)
+				score := dist * w
+
+				// Determine candidate routing nodes
+				var primaryNode, secondaryNode uint32
+				hasSecondary := false
+
+				if isOrigin {
+					// Departing from edge
+					if edge.OneWay == 1 {
+						primaryNode = edge.ToNode
+					} else if edge.OneWay == 2 {
+						primaryNode = edge.FromNode
+					} else {
+						if frac <= 0.5 {
+							primaryNode = edge.FromNode
+							secondaryNode = edge.ToNode
+						} else {
+							primaryNode = edge.ToNode
+							secondaryNode = edge.FromNode
+						}
+						hasSecondary = true
+					}
 				} else {
-					nearestNode = edge.ToNode
+					// Arriving at edge
+					if edge.OneWay == 1 {
+						primaryNode = edge.FromNode
+					} else if edge.OneWay == 2 {
+						primaryNode = edge.ToNode
+					} else {
+						if frac <= 0.5 {
+							primaryNode = edge.FromNode
+							secondaryNode = edge.ToNode
+						} else {
+							primaryNode = edge.ToNode
+							secondaryNode = edge.FromNode
+						}
+						hasSecondary = true
+					}
 				}
 
 				candidates = append(candidates, SnapResult{
 					EdgeID:         edgeID,
-					NearestNodeID:  nearestNode,
+					NearestNodeID:  primaryNode,
 					SnappedPoint:   proj,
 					DistanceMeters: dist,
+					Score:          score,
 					FractionAlong:  frac,
 				})
+
+				if hasSecondary {
+					candidates = append(candidates, SnapResult{
+						EdgeID:         edgeID,
+						NearestNodeID:  secondaryNode,
+						SnappedPoint:   proj,
+						DistanceMeters: dist + 10.0,
+						Score:          score + 10.0,
+						FractionAlong:  frac,
+					})
+				}
 			}
 		}
 		return true
 	})
 
-	// Sort candidates by ascending distance
+	// Sort candidates by ascending Score (prioritizing major roads)
 	for i := 0; i < len(candidates)-1; i++ {
 		for j := i + 1; j < len(candidates); j++ {
-			if candidates[j].DistanceMeters < candidates[i].DistanceMeters {
+			if candidates[j].Score < candidates[i].Score {
 				candidates[i], candidates[j] = candidates[j], candidates[i]
 			}
 		}
