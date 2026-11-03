@@ -416,8 +416,10 @@ func resolveOrCreateNode(
 		for dy := int32(-1); dy <= 1; dy++ {
 			k := cellHash(gx+dx, gy+dy)
 			for _, entry := range grid[k] {
-				// Grade separation check: nodes only connect if on compatible vertical level or connector ramp
-				if math.Abs(float64(entry.level-level)) < 0.1 || entry.isLink || isLink {
+				// Road endpoints (abutments) connect between level 0 and level 1 (or -1 and 0 for underpasses),
+				// allowing flyovers, bridges and ramps to touch ground road networks seamlessly.
+				levelDiff := math.Abs(float64(entry.level - level))
+				if levelDiff <= 1.05 || entry.isLink || isLink {
 					if pt.DistanceTo(entry.point) <= SnapToleranceMeters {
 						return entry.id
 					}

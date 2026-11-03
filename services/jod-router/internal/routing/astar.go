@@ -143,6 +143,12 @@ func ComputeEdgeCost(edge *graph.Edge, profile VehicleProfile, withTraffic, avoi
 		durationSec *= 1.15
 	}
 
+	// Flyover & bridge prioritization: grade-separated uninterrupted flow (avoids signals & cross-traffic)
+	isFlyover := strings.Contains(strings.ToLower(edge.RoadName), "flyover") || strings.Contains(strings.ToLower(edge.RoadName), "bridge")
+	if isFlyover && profile != ProfileWalk && profile != ProfileBicycle {
+		durationSec *= 0.85
+	}
+
 	return durationSec
 }
 
@@ -189,8 +195,14 @@ func ComputeEdgeWeight(
 	}
 
 	var weight float64
+	isFlyover := strings.Contains(strings.ToLower(edge.RoadName), "flyover") || strings.Contains(strings.ToLower(edge.RoadName), "bridge")
+
 	if objective == ObjectiveShortest {
 		weight = edge.DistanceM
+		if isFlyover && profile != ProfileWalk && profile != ProfileBicycle {
+			// Flyover bonus: prefer elevated unobstructed straight corridor over surface detours
+			weight *= 0.90
+		}
 	} else {
 		// ObjectiveFastest
 		if withTraffic && edge.LiveSpeedKMH > 0 && profile != ProfileWalk && profile != ProfileBicycle {
@@ -204,6 +216,10 @@ func ComputeEdgeWeight(
 			weight *= 0.95
 		case "residential", "living_street":
 			weight *= 1.15
+		}
+
+		if isFlyover && profile != ProfileWalk && profile != ProfileBicycle {
+			weight *= 0.85
 		}
 	}
 
