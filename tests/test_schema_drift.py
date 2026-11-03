@@ -21,8 +21,8 @@ def test_alembic_single_head_unbroken_chain() -> None:
     assert len(heads) == 1, (
         f"Expected exactly 1 Alembic head revision, found {len(heads)}: {heads}"
     )
-    assert heads[0] == "01a2b3c4d5e6", (
-        f"Expected head revision '01a2b3c4d5e6', got {heads[0]}"
+    assert heads[0] == "j0k1l2m3n4o5", (
+        f"Expected head revision 'j0k1l2m3n4o5', got {heads[0]}"
     )
 
     # Verify linear revision walk from base to head without cycles or orphan nodes
@@ -75,3 +75,88 @@ def test_model_column_types_match_widened_migration() -> None:
         ), (
             f"{poi_table}.website must be Text (unbounded) to prevent truncation errors, got {col.type}"
         )
+
+
+def test_points_of_interest_32_columns_and_partitioning() -> None:
+    """Ensure points_of_interest has all 32 required columns, proper text/JSONB types, and statewise partitioning."""
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from jod562_gis_backend.models.places import PointOfInterest
+
+    expected_columns = {
+        "id",
+        "state_code",
+        "place_id",
+        "name",
+        "category",
+        "subcategories",
+        "type",
+        "priority",
+        "min_zoom",
+        "display_on_map",
+        "is_custom",
+        "price_rate",
+        "rating_value",
+        "review_count",
+        "address",
+        "phone",
+        "website",
+        "hours",
+        "latitude",
+        "longitude",
+        "emails",
+        "socials",
+        "check_in_time",
+        "check_out_time",
+        "transit_info",
+        "geom",
+        "status",
+        "created_by",
+        "updated_by",
+        "created_at",
+        "updated_at",
+        "qc_status",
+    }
+    actual_columns = set(PointOfInterest.__table__.columns.keys())
+    assert expected_columns == actual_columns, (
+        f"Missing: {expected_columns - actual_columns}, Unexpected: {actual_columns - expected_columns}"
+    )
+
+    # Check partition setup and composite PK
+    pk_cols = [col.name for col in PointOfInterest.__table__.primary_key.columns]
+    assert pk_cols == ["id", "state_code"]
+    partition_by = PointOfInterest.__table__.dialect_options["postgresql"][
+        "partition_by"
+    ]
+    assert partition_by == "LIST (state_code)"
+
+    # Verify column types requested
+    cols = PointOfInterest.__table__.columns
+    assert cols["subcategories"].type.python_type is str
+    assert cols["hours"].type.python_type is str
+    assert cols["emails"].type.python_type is str
+    assert isinstance(cols["socials"].type, JSONB)
+
+    # Verify backward compatibility synonyms work on the model
+    poi = PointOfInterest(
+        name="Test Cafe",
+        category="Dining",
+        type="Cafe",
+        address="123 Main St",
+        phone="+91-1234567890",
+        state_code="GJ",
+        hours="Monday: Open 24 hours | Tuesday: Open 24 hours",
+        subcategories="Cafe, Bakery",
+        emails="cafe@example.com,info@example.com",
+        socials={"instagram": "@testcafe"},
+    )
+    assert poi.place_name == "Test Cafe"
+    assert poi.place_type == "Cafe"
+    assert poi.category_group == "Dining"
+    assert poi.full_address == "123 Main St"
+    assert poi.contact_number == "+91-1234567890"
+    assert poi.state_code == "GJ"
+    assert poi.hours == "Monday: Open 24 hours | Tuesday: Open 24 hours"
+    assert poi.subcategories == "Cafe, Bakery"
+    assert poi.emails == "cafe@example.com,info@example.com"
+    assert poi.socials == {"instagram": "@testcafe"}

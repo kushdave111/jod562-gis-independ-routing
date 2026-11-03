@@ -46,7 +46,12 @@ TABLES_TO_INGEST = [
         "partition_table": "places_name_gj",
         "state_code": "GJ",
     },
-    {"table": "points_of_interest", "has_partition": False},
+    {
+        "table": "points_of_interest",
+        "has_partition": True,
+        "partition_table": "points_of_interest_gj",
+        "state_code": "GJ",
+    },
     {"table": "pois_buildings", "has_partition": False},
     {"table": "rail_networks", "has_partition": False},
     {"table": "bus_stops_upbound", "has_partition": False},
@@ -151,6 +156,18 @@ async def ensure_partitions(conn: asyncpg.Connection) -> None:
     """
     )
     logger.info("Partition 'places_name_gj' created/verified.")
+
+    # 4. points_of_interest_gj
+    await conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS public.points_of_interest_gj
+            PARTITION OF public.points_of_interest
+            FOR VALUES IN ('GJ');
+        CREATE INDEX IF NOT EXISTS idx_points_of_interest_gj_geom
+            ON public.points_of_interest_gj USING gist (geom);
+    """
+    )
+    logger.info("Partition 'points_of_interest_gj' created/verified.")
 
 
 async def main() -> None:

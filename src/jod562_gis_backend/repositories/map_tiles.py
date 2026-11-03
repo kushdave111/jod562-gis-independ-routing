@@ -162,9 +162,15 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
         "geom_type": "POINT",
         "fields": {
             "id": "Number",
+            "name": "String",
+            "type": "String",
+            "category": "String",
             "place_name": "String",
             "place_type": "String",
             "category_group": "String",
+            "min_zoom": "Number",
+            "display_on_map": "Boolean",
+            "priority": "Number",
         },
     },
     "places": {
@@ -289,9 +295,9 @@ def _build_filter_clause(layer_key: str, z: int) -> str:
         if z < 11:
             return "AND 1=0"
         if z < 13:
-            return "AND (t.category_group IN ('transport', 'healthcare') OR t.place_type IN ('Airport', 'Hospital', 'hospital', 'Railway Station'))"
+            return "AND (t.category IN ('transport', 'healthcare') OR t.type IN ('Airport', 'Hospital', 'hospital', 'Railway Station'))"
         if z < 15:
-            return "AND (t.category_group IN ('transport', 'healthcare', 'finance', 'leisure', 'education') OR t.place_type IN ('Bank', 'Hotel', 'Shopping mall', 'College', 'University'))"
+            return "AND (t.category IN ('transport', 'healthcare', 'finance', 'leisure', 'education') OR t.type IN ('Bank', 'Hotel', 'Shopping mall', 'College', 'University'))"
         return ""
 
     if layer_key in ("places", "places_name"):
@@ -309,6 +315,17 @@ def _build_filter_clause(layer_key: str, z: int) -> str:
         return ""
 
     return ""
+
+
+def _build_props_sql(layer_key: str, cfg: dict[str, Any]) -> str:
+    """Build column projection SQL, supporting aliases for backward compatibility."""
+    if layer_key in ("pois", "points_of_interest"):
+        return (
+            't."id", t."name", t."type", t."category", '
+            't."name" AS place_name, t."type" AS place_type, t."category" AS category_group, '
+            't."min_zoom", t."display_on_map", t."priority"'
+        )
+    return ", ".join(f't."{p}"' for p in cfg["properties"])
 
 
 def _build_mvt_geom_sql(
@@ -337,7 +354,7 @@ class MapTileRepository:
             return b""
 
         table = cfg["table"]
-        props_str = ", ".join(f't."{p}"' for p in cfg["properties"])
+        props_str = _build_props_sql(layer_key, cfg)
         tol = get_simplification_tolerance(z)
         geom_expr = _build_geom_expression(layer_key, tol)
         filter_clause = _build_filter_clause(layer_key, z)
@@ -383,7 +400,7 @@ class MapTileRepository:
         for k in active_layers:
             cfg = LAYER_MAPPINGS[k]
             table = cfg["table"]
-            props_str = ", ".join(f't."{p}"' for p in cfg["properties"])
+            props_str = _build_props_sql(k, cfg)
             geom_expr = _build_geom_expression(k, tol)
             filter_clause = _build_filter_clause(k, z)
 

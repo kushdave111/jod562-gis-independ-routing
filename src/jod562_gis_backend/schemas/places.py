@@ -1,4 +1,7 @@
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from decimal import Decimal
+from typing import Any, Self
+
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from jod562_gis_backend.schemas.common import Coordinate
 
@@ -6,13 +9,33 @@ from jod562_gis_backend.schemas.common import Coordinate
 class POISearchRequest(BaseModel):
     """Query parameters for searching points of interest."""
 
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     query: str | None = Field(None, description="Text search term")
-    category_group: str | None = Field(
-        None, description="Category filter (e.g. food, tourism)"
+    category: str | None = Field(
+        None,
+        validation_alias=AliasChoices("category", "category_group"),
+        description="Category filter (e.g. food, tourism)",
     )
-    place_type: str | None = Field(None, description="Specific place type")
+    category_group: str | None = Field(
+        None,
+        validation_alias=AliasChoices("category_group", "category"),
+        description="Backward-compatible category filter",
+    )
+    type: str | None = Field(
+        None,
+        validation_alias=AliasChoices("type", "place_type"),
+        description="Specific place type",
+    )
+    place_type: str | None = Field(
+        None,
+        validation_alias=AliasChoices("place_type", "type"),
+        description="Backward-compatible place type filter",
+    )
+    state_code: str | None = Field(
+        None,
+        description="Optional state code filter (e.g. GJ, MH) for partition pruning",
+    )
     location: Coordinate | None = Field(
         None, description="Center coordinate for radial search"
     )
@@ -22,26 +45,133 @@ class POISearchRequest(BaseModel):
     limit: int = Field(default=20, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
 
+    @model_validator(mode="after")
+    def sync_filter_aliases(self) -> Self:
+        if not self.category and self.category_group:
+            self.category = self.category_group
+        elif not self.category_group and self.category:
+            self.category_group = self.category
+
+        if not self.type and self.place_type:
+            self.type = self.place_type
+        elif not self.place_type and self.type:
+            self.place_type = self.type
+        return self
+
 
 class POIResponse(BaseModel):
-    """API contract for Point of Interest records."""
+    """API contract for Point of Interest records (32 attributes with aliases and state partitioning)."""
 
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     id: int
-    place_id: int | None = None
-    place_name: str
-    place_type: str | None = None
-    category_group: str | None = None
-    full_address: str | None = None
-    contact_number: str | None = None
+    state_code: str = "IN"
+    place_id: str | int | None = None
+    name: str = Field(
+        ...,
+        validation_alias=AliasChoices("name", "place_name"),
+        description="Name of the place of interest",
+    )
+    place_name: str | None = Field(
+        None,
+        validation_alias=AliasChoices("place_name", "name"),
+        description="Backward-compatible alias for name",
+    )
+    category: str | None = Field(
+        None,
+        validation_alias=AliasChoices("category", "category_group"),
+        description="Category of the POI",
+    )
+    category_group: str | None = Field(
+        None,
+        validation_alias=AliasChoices("category_group", "category"),
+        description="Backward-compatible alias for category",
+    )
+    subcategories: str | None = None
+    type: str | None = Field(
+        None,
+        validation_alias=AliasChoices("type", "place_type"),
+        description="Specific place type",
+    )
+    place_type: str | None = Field(
+        None,
+        validation_alias=AliasChoices("place_type", "type"),
+        description="Backward-compatible alias for type",
+    )
+    priority: int | None = 0
+    min_zoom: int | None = 11
+    display_on_map: bool | None = True
+    is_custom: bool | None = False
+    price_rate: str | None = None
+    rating_value: float | Decimal | None = None
+    review_count: int | None = 0
+    address: str | None = Field(
+        None,
+        validation_alias=AliasChoices("address", "full_address"),
+        description="Full formatted address",
+    )
+    full_address: str | None = Field(
+        None,
+        validation_alias=AliasChoices("full_address", "address"),
+        description="Backward-compatible alias for address",
+    )
+    phone: str | None = Field(
+        None,
+        validation_alias=AliasChoices("phone", "contact_number"),
+        description="Contact phone number",
+    )
+    contact_number: str | None = Field(
+        None,
+        validation_alias=AliasChoices("contact_number", "phone"),
+        description="Backward-compatible alias for phone",
+    )
     website: str | None = None
+    hours: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    emails: str | None = None
+    socials: dict[str, Any] | None = None
+    check_in_time: str | None = None
+    check_out_time: str | None = None
+    transit_info: dict[str, Any] | None = None
     location: Coordinate = Field(
         ...,
         validation_alias=AliasChoices("location", "geom"),
         description="Coordinates of the POI (lat, lng)",
     )
     status: str = "active"
+    created_by: str | None = None
+    updated_by: str | None = None
+    qc_status: str | None = "passed"
+
+    @model_validator(mode="after")
+    def sync_aliases(self) -> Self:
+        if not self.place_name and self.name:
+            self.place_name = self.name
+        elif not self.name and self.place_name:
+            self.name = self.place_name
+
+        if not self.category_group and self.category:
+            self.category_group = self.category
+        elif not self.category and self.category_group:
+            self.category = self.category_group
+
+        if not self.place_type and self.type:
+            self.place_type = self.type
+        elif not self.type and self.place_type:
+            self.type = self.place_type
+
+        if not self.full_address and self.address:
+            self.full_address = self.address
+        elif not self.address and self.full_address:
+            self.address = self.full_address
+
+        if not self.contact_number and self.phone:
+            self.contact_number = self.phone
+        elif not self.phone and self.contact_number:
+            self.phone = self.contact_number
+
+        return self
 
 
 class MultilingualNameResponse(BaseModel):

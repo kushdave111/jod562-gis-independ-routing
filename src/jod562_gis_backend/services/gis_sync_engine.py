@@ -53,6 +53,7 @@ PARTITION_PARENT_PREFIXES: tuple[str, ...] = (
     "road_networks_",
     "building_footprints_",
     "places_name_",
+    "points_of_interest_",
 )
 
 # Tables strictly protected from any modification/truncation
