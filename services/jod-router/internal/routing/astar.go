@@ -45,6 +45,7 @@ type RouteLegStep struct {
 type RouteResult struct {
 	TotalDistanceMeters  float64        `json:"total_distance_meters"`
 	TotalDurationSeconds float64        `json:"total_duration_seconds"`
+	TrafficDelaySeconds  float64        `json:"traffic_delay_seconds"`
 	Geometry             []graph.Point  `json:"geometry"`
 	Steps                []RouteLegStep `json:"steps"`
 	RoadIDs              []string       `json:"road_ids"`
@@ -108,6 +109,10 @@ func ComputeEdgeCost(edge *graph.Edge, profile VehicleProfile, withTraffic, avoi
 			return math.MaxFloat64
 		}
 	case ProfileTruck:
+		// Hard access restrictions for commercial heavy goods vehicles
+		if edge.Access == "no" || edge.Access == "private" || edge.Access == "agricultural" {
+			return math.MaxFloat64
+		}
 		speedKMH = float64(edge.SpeedHGV)
 		if speedKMH == 0 {
 			speedKMH = float64(edge.SpeedCar) * 0.75
@@ -143,6 +148,16 @@ func ComputeEdgeCost(edge *graph.Edge, profile VehicleProfile, withTraffic, avoi
 		durationSec *= 1.15
 	}
 
+	// Commercial truck penalties for narrow and residential streets
+	if profile == ProfileTruck {
+		if edge.RoadWidthM > 0 && edge.RoadWidthM < 4.0 {
+			durationSec *= 4.0 // 4x penalty for narrow streets (< 4m)
+		}
+		if edge.RoadClass == "residential" || edge.RoadClass == "living_street" {
+			durationSec *= 3.5 // Divert trucks away from residential neighborhoods
+		}
+	}
+
 	// Flyover & bridge prioritization: grade-separated uninterrupted flow (avoids signals & cross-traffic)
 	isFlyover := strings.Contains(strings.ToLower(edge.RoadName), "flyover") || strings.Contains(strings.ToLower(edge.RoadName), "bridge")
 	if isFlyover && profile != ProfileWalk && profile != ProfileBicycle {
@@ -174,6 +189,9 @@ func ComputeEdgeWeight(
 			return math.MaxFloat64
 		}
 	case ProfileTruck:
+		if edge.Access == "no" || edge.Access == "private" || edge.Access == "agricultural" {
+			return math.MaxFloat64
+		}
 		speedKMH = float64(edge.SpeedHGV)
 		if speedKMH == 0 {
 			speedKMH = float64(edge.SpeedCar) * 0.75
@@ -220,6 +238,16 @@ func ComputeEdgeWeight(
 
 		if isFlyover && profile != ProfileWalk && profile != ProfileBicycle {
 			weight *= 0.85
+		}
+	}
+
+	// Truck routing preferences: strictly penalize narrow streets and residential areas
+	if profile == ProfileTruck {
+		if edge.RoadWidthM > 0 && edge.RoadWidthM < 4.0 {
+			weight *= 4.0
+		}
+		if edge.RoadClass == "residential" || edge.RoadClass == "living_street" {
+			weight *= 3.5
 		}
 	}
 
@@ -433,19 +461,25 @@ func FindRouteWithObjective(
 	result := &RouteResult{
 		TotalDistanceMeters:  0,
 		TotalDurationSeconds: 0,
+		TrafficDelaySeconds:  0,
 		Geometry:             make([]graph.Point, 0),
 		Steps:                make([]RouteLegStep, 0),
 		RoadIDs:              make([]string, 0),
 		EdgeIndices:          allEdges,
 	}
 
+	var freeFlowDuration float64
 	var prevBearing float64
+	rawSteps := make([]RouteLegStep, 0)
 	for i, eIdx := range allEdges {
 		edge := &g.Edges[eIdx]
 		cost := ComputeEdgeCost(edge, profile, withTraffic, avoidTolls)
+		freeFlowCost := ComputeEdgeCost(edge, profile, false, avoidTolls)
 
 		result.TotalDistanceMeters += edge.DistanceM
 		result.TotalDurationSeconds += cost
+		freeFlowDuration += freeFlowCost
+
 		if edge.RoadID != "" {
 			result.RoadIDs = append(result.RoadIDs, edge.RoadID)
 		}
@@ -473,9 +507,9 @@ func FindRouteWithObjective(
 				Instruction:     generateInstruction(maneuverType, modifier, roadName),
 				RoadName:        roadName,
 				RoadID:          edge.RoadID,
-				DistanceMeters:  math.Round(edge.DistanceM*10) / 10,
-				DurationSeconds: math.Round(cost*10) / 10,
-				Weight:          math.Round(cost*10) / 10,
+				DistanceMeters:  edge.DistanceM,
+				DurationSeconds: cost,
+				Weight:          cost,
 				Maneuver: StepManeuver{
 					Type:          maneuverType,
 					Modifier:      modifier,
@@ -484,10 +518,13 @@ func FindRouteWithObjective(
 					Location:      [2]float64{startPt.Lng, startPt.Lat},
 				},
 			}
-			result.Steps = append(result.Steps, step)
+			rawSteps = append(rawSteps, step)
 			prevBearing = bearing
 		}
 	}
+
+	// Merge micro-segments into clean, human-readable turn-by-turn guidance steps
+	result.Steps = aggregateRouteSteps(rawSteps)
 
 	if len(result.Geometry) > 0 {
 		lastPt := result.Geometry[len(result.Geometry)-1]
@@ -500,6 +537,12 @@ func FindRouteWithObjective(
 				Location:      [2]float64{lastPt.Lng, lastPt.Lat},
 			},
 		})
+	}
+
+	if result.TotalDurationSeconds > freeFlowDuration {
+		result.TrafficDelaySeconds = math.Round((result.TotalDurationSeconds-freeFlowDuration)*10) / 10
+	} else {
+		result.TrafficDelaySeconds = 0
 	}
 
 	result.TotalDistanceMeters = math.Round(result.TotalDistanceMeters*10) / 10
@@ -707,11 +750,60 @@ func calculateModifier(bearing1, bearing2 float64) string {
 }
 
 func generateInstruction(mType, modifier, roadName string) string {
+	isFlyover := strings.Contains(strings.ToLower(roadName), "flyover") || strings.Contains(strings.ToLower(roadName), "bridge")
 	if mType == "depart" {
+		if isFlyover {
+			return "Depart via " + roadName
+		}
 		return "Depart on " + roadName
 	}
-	if modifier == "straight" {
+	if isFlyover {
+		if modifier != "" && modifier != "straight" {
+			return "Turn " + modifier + " onto " + roadName
+		}
+		return "Take " + roadName
+	}
+	if modifier == "straight" || modifier == "" {
 		return "Continue straight on " + roadName
 	}
 	return "Turn " + modifier + " onto " + roadName
+}
+
+// aggregateRouteSteps merges consecutive micro-segments along the same street/flyover into clean turn-by-turn guidance
+func aggregateRouteSteps(rawSteps []RouteLegStep) []RouteLegStep {
+	if len(rawSteps) == 0 {
+		return rawSteps
+	}
+
+	aggregated := make([]RouteLegStep, 0, len(rawSteps))
+	current := rawSteps[0]
+
+	for i := 1; i < len(rawSteps); i++ {
+		next := rawSteps[i]
+
+		sameRoad := strings.EqualFold(strings.TrimSpace(current.RoadName), strings.TrimSpace(next.RoadName))
+		isStraight := next.Maneuver.Modifier == "straight" || next.Maneuver.Modifier == ""
+
+		if sameRoad && isStraight {
+			// Merge straight continuous segments on the same road
+			current.DistanceMeters += next.DistanceMeters
+			current.DurationSeconds += next.DurationSeconds
+			current.Weight += next.Weight
+			current.Maneuver.BearingAfter = next.Maneuver.BearingAfter
+		} else {
+			// Finalize current step and advance
+			current.DistanceMeters = math.Round(current.DistanceMeters*10) / 10
+			current.DurationSeconds = math.Round(current.DurationSeconds*10) / 10
+			current.Weight = math.Round(current.Weight*10) / 10
+			aggregated = append(aggregated, current)
+			current = next
+		}
+	}
+
+	current.DistanceMeters = math.Round(current.DistanceMeters*10) / 10
+	current.DurationSeconds = math.Round(current.DurationSeconds*10) / 10
+	current.Weight = math.Round(current.Weight*10) / 10
+	aggregated = append(aggregated, current)
+
+	return aggregated
 }

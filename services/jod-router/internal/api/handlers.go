@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -178,24 +179,39 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	routesOutput := make([]map[string]any, 0, len(calculatedRoutes))
-	for _, rRes := range calculatedRoutes {
+	for idx, rRes := range calculatedRoutes {
 		// Stitch geometry from Origin pin, through the road network, up to Destination pin
 		stitchCompleteRouteGeometry(coords[0], coords[1], startSnap, endSnap, s.graph, rRes)
 
+		summary := rRes.Summary
+		// If an alternative route saves time vs primary route due to traffic delays
+		if idx > 0 && len(calculatedRoutes) > 0 {
+			primaryDur := calculatedRoutes[0].TotalDurationSeconds
+			if rRes.TotalDurationSeconds < primaryDur {
+				savedSec := primaryDur - rRes.TotalDurationSeconds
+				savedMin := int(math.Round(savedSec / 60.0))
+				if savedMin >= 1 {
+					summary = fmt.Sprintf("%s (%d min faster)", summary, savedMin)
+				}
+			}
+		}
+
 		polyline := EncodePolyline6(rRes.Geometry)
 		routesOutput = append(routesOutput, map[string]any{
-			"distance":    rRes.TotalDistanceMeters,
-			"duration":    rRes.TotalDurationSeconds,
-			"geometry":    polyline,
-			"summary":     rRes.Summary,
-			"weight_name": "routability",
-			"weight":      rRes.TotalDurationSeconds,
+			"distance":              rRes.TotalDistanceMeters,
+			"duration":              rRes.TotalDurationSeconds,
+			"traffic_delay_seconds": rRes.TrafficDelaySeconds,
+			"geometry":              polyline,
+			"summary":               summary,
+			"weight_name":           "routability",
+			"weight":                rRes.TotalDurationSeconds,
 			"legs": []map[string]any{
 				{
-					"distance": rRes.TotalDistanceMeters,
-					"duration": rRes.TotalDurationSeconds,
-					"summary":  rRes.Summary,
-					"steps":    rRes.Steps,
+					"distance":              rRes.TotalDistanceMeters,
+					"duration":              rRes.TotalDurationSeconds,
+					"traffic_delay_seconds": rRes.TrafficDelaySeconds,
+					"summary":               summary,
+					"steps":                 rRes.Steps,
 				},
 			},
 		})

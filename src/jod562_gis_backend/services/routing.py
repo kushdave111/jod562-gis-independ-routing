@@ -199,6 +199,7 @@ class RoutingService(BaseGISService):
                         instruction=s.get("instruction") or f"{man_obj.get('type', 'proceed')} on {s.get('name', 'road')}",
                         distance_meters=float(s.get("distance", 0.0)),
                         duration_seconds=float(s.get("duration", 0.0)),
+                        traffic_delay_seconds=float(s.get("traffic_delay_seconds", 0.0)),
                         maneuver=maneuver,
                         name=s.get("name") or None,
                         ref=s.get("ref") or None,
