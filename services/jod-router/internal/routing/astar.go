@@ -637,6 +637,16 @@ func FindAlternativeRoutes(
 		return routes
 	}
 
+	// Maximum allowable alternative detour:
+	// For short trips (<= 2.5 km), limit detour to min(1.35x, +500m) to discard long winding detours (e.g. Option 3)
+	// For longer trips (> 2.5 km), allow up to 1.50x
+	var maxAllowedDist float64
+	if r1.TotalDistanceMeters <= 2500.0 {
+		maxAllowedDist = math.Min(r1.TotalDistanceMeters*1.35, r1.TotalDistanceMeters+500.0)
+	} else {
+		maxAllowedDist = r1.TotalDistanceMeters * 1.50
+	}
+
 	// 2. Route 2: Fastest Route (Travel Time)
 	r2, ok2 := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveFastest, nil)
 	// If r2 is too similar to r1 (>= 80% overlap), penalize r1 edges to force a distinct fast corridor
@@ -650,7 +660,7 @@ func FindAlternativeRoutes(
 			r2 = r2Penalized
 		}
 	}
-	if ok2 && RouteSimilarity(r1, r2, g) < 0.95 {
+	if ok2 && RouteSimilarity(r1, r2, g) < 0.95 && r2.TotalDistanceMeters <= maxAllowedDist {
 		routes = append(routes, r2)
 	}
 
@@ -670,7 +680,7 @@ func FindAlternativeRoutes(
 		r3, ok3 = FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveShortest, penalties3)
 	}
 
-	if ok3 {
+	if ok3 && r3.TotalDistanceMeters <= maxAllowedDist {
 		distinct := true
 		for _, existing := range routes {
 			if RouteSimilarity(existing, r3, g) >= 0.85 {
@@ -686,7 +696,7 @@ func FindAlternativeRoutes(
 				penalties3[k] = 3.5
 			}
 			r3Higher, ok3H := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveFastest, penalties3)
-			if ok3H {
+			if ok3H && r3Higher.TotalDistanceMeters <= maxAllowedDist {
 				distinctH := true
 				for _, existing := range routes {
 					if RouteSimilarity(existing, r3Higher, g) >= 0.85 {

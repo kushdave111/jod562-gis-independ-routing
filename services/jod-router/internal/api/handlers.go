@@ -178,11 +178,36 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 1. Stitch geometry from Origin pin through the road network to Destination pin
+	for _, rRes := range calculatedRoutes {
+		stitchCompleteRouteGeometry(coords[0], coords[1], startSnap, endSnap, s.graph, rRes)
+	}
+
+	// 2. Filter out alternative routes that are excessively long
+	// For short trips (<= 2.5 km), limit detour to min(1.35x, +500m) to discard long winding detours (e.g. Option 3)
+	// For longer trips (> 2.5 km), allow up to 1.50x
+	if len(calculatedRoutes) > 1 {
+		filtered := make([]*routing.RouteResult, 0, len(calculatedRoutes))
+		primaryDist := calculatedRoutes[0].TotalDistanceMeters
+		filtered = append(filtered, calculatedRoutes[0])
+
+		var maxAllowed float64
+		if primaryDist <= 2500.0 {
+			maxAllowed = math.Min(primaryDist*1.35, primaryDist+500.0)
+		} else {
+			maxAllowed = primaryDist * 1.50
+		}
+
+		for i := 1; i < len(calculatedRoutes); i++ {
+			if calculatedRoutes[i].TotalDistanceMeters <= maxAllowed {
+				filtered = append(filtered, calculatedRoutes[i])
+			}
+		}
+		calculatedRoutes = filtered
+	}
+
 	routesOutput := make([]map[string]any, 0, len(calculatedRoutes))
 	for idx, rRes := range calculatedRoutes {
-		// Stitch geometry from Origin pin, through the road network, up to Destination pin
-		stitchCompleteRouteGeometry(coords[0], coords[1], startSnap, endSnap, s.graph, rRes)
-
 		summary := rRes.Summary
 		// If an alternative route saves time vs primary route due to traffic delays
 		if idx > 0 && len(calculatedRoutes) > 0 {
@@ -424,6 +449,35 @@ func encodeInt(val int64, b *strings.Builder) {
 	b.WriteByte(byte(sVal + 63))
 }
 
+// findNearestSegmentIdx finds the index of the segment in geom closest to pt
+func findNearestSegmentIdx(pt graph.Point, geom []graph.Point) int {
+	bestIdx := 0
+	bestDist := math.MaxFloat64
+	for i := 0; i < len(geom)-1; i++ {
+		p1 := geom[i]
+		p2 := geom[i+1]
+		dx := p2.Lng - p1.Lng
+		dy := p2.Lat - p1.Lat
+		lengthSq := dx*dx + dy*dy
+		proj := p1
+		if lengthSq > 0 {
+			t := ((pt.Lng-p1.Lng)*dx + (pt.Lat-p1.Lat)*dy) / lengthSq
+			if t > 1.0 {
+				t = 1.0
+			} else if t < 0.0 {
+				t = 0.0
+			}
+			proj = graph.Point{Lng: p1.Lng + t*dx, Lat: p1.Lat + t*dy}
+		}
+		d := pt.DistanceTo(proj)
+		if d < bestDist {
+			bestDist = d
+			bestIdx = i
+		}
+	}
+	return bestIdx
+}
+
 // stitchCompleteRouteGeometry connects the route seamlessly from the Origin pin,
 // along the road network up to the snapped destination point, and straight into the Destination pin.
 func stitchCompleteRouteGeometry(
@@ -437,36 +491,115 @@ func stitchCompleteRouteGeometry(
 		return
 	}
 
-	completeGeom := make([]graph.Point, 0, len(rRes.Geometry)+8)
+	completeGeom := make([]graph.Point, 0, len(rRes.Geometry)+16)
 
-	// 1. Origin Pin -> Snapped Start Point
+	// 1. Origin Pin -> Snapped Start Point (Perpendicular to street)
 	completeGeom = append(completeGeom, origPt)
 	if origPt.DistanceTo(startSnap.SnappedPoint) > 1.0 {
 		completeGeom = append(completeGeom, startSnap.SnappedPoint)
 	}
 
-	// 2. Road Network Core Geometry
-	completeGeom = append(completeGeom, rRes.Geometry...)
+	// 2. Trace Start Road Centerline Curve: from startSnap.SnappedPoint to rRes.Geometry[0]
+	firstJunctionPt := rRes.Geometry[0]
+	var startEdgeDist float64
+	var startEdgeIntermediates []graph.Point
+
+	if startSnap.SnappedPoint.DistanceTo(firstJunctionPt) > 2.0 {
+		startEdge := &g.Edges[startSnap.EdgeID]
+		if len(startEdge.Geometry) >= 2 {
+			segIdx := findNearestSegmentIdx(startSnap.SnappedPoint, startEdge.Geometry)
+			toNodePt := startEdge.Geometry[len(startEdge.Geometry)-1]
+			fromNodePt := startEdge.Geometry[0]
+
+			if firstJunctionPt.DistanceTo(toNodePt) <= firstJunctionPt.DistanceTo(fromNodePt) {
+				// Moving forward along edge towards ToNode
+				prevPt := startSnap.SnappedPoint
+				for i := segIdx + 1; i < len(startEdge.Geometry); i++ {
+					pt := startEdge.Geometry[i]
+					startEdgeDist += prevPt.DistanceTo(pt)
+					prevPt = pt
+					startEdgeIntermediates = append(startEdgeIntermediates, pt)
+				}
+			} else {
+				// Moving backward along edge towards FromNode
+				prevPt := startSnap.SnappedPoint
+				for i := segIdx; i >= 0; i-- {
+					pt := startEdge.Geometry[i]
+					startEdgeDist += prevPt.DistanceTo(pt)
+					prevPt = pt
+					startEdgeIntermediates = append(startEdgeIntermediates, pt)
+				}
+			}
+		}
+	}
+
+	if len(startEdgeIntermediates) > 0 {
+		completeGeom = append(completeGeom, startEdgeIntermediates...)
+		// Skip first junction point from rRes.Geometry if already included
+		if len(rRes.Geometry) > 1 {
+			completeGeom = append(completeGeom, rRes.Geometry[1:]...)
+		}
+	} else {
+		completeGeom = append(completeGeom, rRes.Geometry...)
+	}
+
+	// Prepend departure step for the start road if distance is meaningful
+	startEdge := &g.Edges[startSnap.EdgeID]
+	if startEdgeDist > 5.0 && startEdge.RoadName != "" && startEdge.RoadName != "Unnamed Road" {
+		bearingPt := firstJunctionPt
+		if len(startEdgeIntermediates) > 0 {
+			bearingPt = startEdgeIntermediates[0]
+		}
+		bearing := routing.CalculateBearing(startSnap.SnappedPoint, bearingPt)
+
+		// If existing first step was a depart on the next road, turn it into a turn maneuver
+		if len(rRes.Steps) > 0 && rRes.Steps[0].Maneuver.Type == "depart" {
+			rRes.Steps[0].Maneuver.Type = "turn"
+			if rRes.Steps[0].Maneuver.Modifier == "" {
+				rRes.Steps[0].Maneuver.Modifier = "right"
+			}
+			rRes.Steps[0].Instruction = fmt.Sprintf("Turn %s onto %s", rRes.Steps[0].Maneuver.Modifier, rRes.Steps[0].RoadName)
+		}
+
+		departStep := routing.RouteLegStep{
+			Instruction:     "Depart on " + startEdge.RoadName,
+			RoadName:        startEdge.RoadName,
+			RoadID:          startEdge.RoadID,
+			DistanceMeters:  math.Round(startEdgeDist*10) / 10,
+			DurationSeconds: math.Round((startEdgeDist / 4.16)*10) / 10,
+			Weight:          math.Round((startEdgeDist / 4.16)*10) / 10,
+			Maneuver: routing.StepManeuver{
+				Type:          "depart",
+				BearingBefore: 0,
+				BearingAfter:  math.Round(bearing),
+				Location:      [2]float64{startSnap.SnappedPoint.Lng, startSnap.SnappedPoint.Lat},
+			},
+		}
+		rRes.Steps = append([]routing.RouteLegStep{departStep}, rRes.Steps...)
+	}
 
 	// 3. Destination Snapped Point Connection
 	lastPt := completeGeom[len(completeGeom)-1]
 	if lastPt.DistanceTo(endSnap.SnappedPoint) > 2.0 {
 		endEdge := &g.Edges[endSnap.EdgeID]
 		if len(endEdge.Geometry) >= 2 {
-			if lastPt.DistanceTo(endEdge.Geometry[0]) < 35.0 {
-				for _, pt := range endEdge.Geometry {
-					if pt.DistanceTo(endSnap.SnappedPoint) < 5.0 {
-						break
+			segIdx := findNearestSegmentIdx(endSnap.SnappedPoint, endEdge.Geometry)
+			toNodePt := endEdge.Geometry[len(endEdge.Geometry)-1]
+			fromNodePt := endEdge.Geometry[0]
+
+			if lastPt.DistanceTo(fromNodePt) <= lastPt.DistanceTo(toNodePt) {
+				// Moving forward from FromNode towards SnappedPoint
+				for i := 0; i <= segIdx; i++ {
+					if lastPt.DistanceTo(endEdge.Geometry[i]) > 1.0 {
+						completeGeom = append(completeGeom, endEdge.Geometry[i])
 					}
-					completeGeom = append(completeGeom, pt)
 				}
-			} else if lastPt.DistanceTo(endEdge.Geometry[len(endEdge.Geometry)-1]) < 35.0 {
-				for j := len(endEdge.Geometry) - 1; j >= 0; j-- {
-					pt := endEdge.Geometry[j]
-					if pt.DistanceTo(endSnap.SnappedPoint) < 5.0 {
-						break
+			} else {
+				// Moving backward from ToNode towards SnappedPoint
+				for i := len(endEdge.Geometry) - 1; i > segIdx; i-- {
+					if lastPt.DistanceTo(endEdge.Geometry[i]) > 1.0 {
+						completeGeom = append(completeGeom, endEdge.Geometry[i])
 					}
-					completeGeom = append(completeGeom, pt)
 				}
 			}
 		}
@@ -478,13 +611,13 @@ func stitchCompleteRouteGeometry(
 		completeGeom = append(completeGeom, destPt)
 	}
 
-	// Recalculate full distance including access to pins
+	// Recalculate full distance including access to pins and start edge partial
 	pinDistStart := origPt.DistanceTo(startSnap.SnappedPoint)
 	pinDistEnd := endSnap.SnappedPoint.DistanceTo(destPt)
-	rRes.TotalDistanceMeters = math.Round((rRes.TotalDistanceMeters+pinDistStart+pinDistEnd)*10) / 10
+	rRes.TotalDistanceMeters = math.Round((rRes.TotalDistanceMeters+pinDistStart+pinDistEnd+startEdgeDist)*10) / 10
 
 	// Add access time (assuming ~15 km/h for the last meters to doorstep)
-	accessSec := (pinDistStart + pinDistEnd) / 4.16
+	accessSec := (pinDistStart + pinDistEnd + startEdgeDist) / 4.16
 	rRes.TotalDurationSeconds = math.Round((rRes.TotalDurationSeconds+accessSec)*10) / 10
 
 	rRes.Geometry = completeGeom
