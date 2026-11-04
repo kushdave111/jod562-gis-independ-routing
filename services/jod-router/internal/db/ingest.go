@@ -22,8 +22,8 @@ type IngestOptions struct {
 	Limit       int
 }
 
-// SnapToleranceMeters defines intersection clustering threshold (15m as agreed)
-const SnapToleranceMeters = 15.0
+// SnapToleranceMeters defines intersection clustering threshold (0.5m exact coordinate match to keep divided lanes strictly separated)
+const SnapToleranceMeters = 0.5
 
 func cellCoords(lng, lat float64) (int32, int32) {
 	metersPerDegLat := 111320.0
