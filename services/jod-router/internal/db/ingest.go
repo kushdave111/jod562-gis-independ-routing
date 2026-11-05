@@ -461,7 +461,8 @@ func findExistingNode(
 		for dy := int32(-1); dy <= 1; dy++ {
 			k := cellHash(gx+dx, gy+dy)
 			for _, entry := range grid[k] {
-				if math.Abs(float64(entry.level-level)) < 0.1 || entry.isLink || isLink {
+				levelDiff := math.Abs(float64(entry.level - level))
+				if levelDiff <= 1.05 || entry.isLink || isLink {
 					if pt.DistanceTo(entry.point) <= SnapToleranceMeters {
 						return entry.id, true
 					}
