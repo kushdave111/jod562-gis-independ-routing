@@ -69,6 +69,13 @@ def sanitize_schema_name(org_id: str) -> str:
     return schema_name[:63]
 
 
+def invalidate_provisioned_schema(org_id_or_schema: str) -> None:
+    """Evict a schema from the in-memory provisioned schemas cache."""
+    clean = sanitize_schema_name(org_id_or_schema)
+    _PROVISIONED_SCHEMAS.discard(clean)
+    _PROVISIONED_SCHEMAS.discard(org_id_or_schema)
+
+
 async def ensure_org_schema(
     bind: AsyncEngine | AsyncSession | AsyncConnection,
     org_id: str,
@@ -139,6 +146,20 @@ async def _create_schema_and_tables(conn: AsyncConnection, schema_name: str) -> 
         # delivery_vehicles table
         f'ALTER TABLE "{schema_name}"."delivery_vehicles" ADD COLUMN IF NOT EXISTS vehicle_id UUID REFERENCES "{schema_name}"."vehicles"(id) ON DELETE SET NULL;',
         f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:40]}_delivery_vehicles_vehicle_id ON "{schema_name}"."delivery_vehicles" (vehicle_id);',
+        # drivers table
+        f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:36]}_drivers_current_veh ON "{schema_name}"."drivers" (current_vehicle_id);',
+        # tasks table
+        f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:36]}_tasks_assigned_driver ON "{schema_name}"."tasks" (assigned_driver_id);',
+        f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:36]}_tasks_assigned_veh ON "{schema_name}"."tasks" (assigned_vehicle_id);',
+        f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:36]}_tasks_status_created ON "{schema_name}"."tasks" (status, created_at DESC);',
+        f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:36]}_tasks_service_status ON "{schema_name}"."tasks" (service_type, status);',
+        # trips table
+        f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:36]}_trips_vehicle_id ON "{schema_name}"."trips" (vehicle_id);',
+        f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:36]}_trips_veh_created ON "{schema_name}"."trips" (vehicle_id, created_at DESC);',
+        f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:36]}_trips_status_created ON "{schema_name}"."trips" (status, created_at DESC);',
+        # trip_waypoints table
+        f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:36]}_waypoints_task_id ON "{schema_name}"."trip_waypoints" (task_id);',
+        f'CREATE INDEX IF NOT EXISTS ix_{schema_name[:36]}_waypoints_trip_seq ON "{schema_name}"."trip_waypoints" (trip_id, sequence_order);',
     ]
     for ddl in migration_ddls:
         try:
@@ -301,6 +322,7 @@ __all__ = [
     "get_fleet_table_classes",
     "get_fleet_tables",
     "get_monthly_partition_specs",
+    "invalidate_provisioned_schema",
     "list_org_schemas",
     "sanitize_schema_name",
     "set_tenant_search_path",

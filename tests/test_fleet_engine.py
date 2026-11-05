@@ -65,6 +65,7 @@ from jod562_gis_backend.services.fleet.tasks import (
     transition_task_status,
 )
 from jod562_gis_backend.services.fleet.telemetry import (
+    get_driver_live_location,
     ingest_telemetry_batch,
 )
 from jod562_gis_backend.services.fleet.webhooks import (
@@ -557,6 +558,133 @@ async def test_telemetry_ingestion_and_caching():
     channel, payload = fake_redis.published[0]
     assert channel == "fleet:org_test:tracking"
     assert str(driver_id) in payload
+
+
+@pytest.mark.asyncio
+async def test_driver_redis_state_sync_on_task_transition_and_vehicle_pair():
+    """Verify driver status and paired vehicle sync into Redis live location on task transitions."""
+    mock_session = make_mock_session()
+    fake_redis = FakeRedisTelemetry()
+    org_id = "org_sync_test"
+
+    driver_id = uuid.uuid4()
+    vehicle_id = uuid.uuid4()
+    task_id = uuid.uuid4()
+
+    mock_vehicle = Vehicle(
+        id=vehicle_id,
+        plate_number="E2E457393",
+        vehicle_class="4W",
+        is_active=True,
+    )
+    mock_driver = Driver(
+        id=driver_id,
+        name="Test Driver",
+        phone="9876543210",
+        license_number="LIC-SYNC",
+        status="available",
+        current_vehicle_id=vehicle_id,
+    )
+    mock_task = Task(
+        id=task_id,
+        status="created",
+        pickup_latitude=28.6139,
+        pickup_longitude=77.2090,
+        dropoff_latitude=28.7041,
+        dropoff_longitude=77.1025,
+    )
+
+    # 1. Pair vehicle with driver
+    drv_res = MagicMock()
+    drv_res.scalar_one_or_none.return_value = mock_driver
+    veh_res = MagicMock()
+    veh_res.scalar_one_or_none.return_value = mock_vehicle
+    other_drv_res = MagicMock()
+    other_drv_res.scalar_one_or_none.return_value = None
+
+    mock_session.execute.side_effect = [drv_res, veh_res, other_drv_res]
+
+    paired_driver = await pair_driver_vehicle(
+        mock_session,
+        driver_id,
+        vehicle_id,
+        org_id=org_id,
+        redis=fake_redis,  # type: ignore[arg-type]
+    )
+    assert paired_driver.current_vehicle_id == vehicle_id
+
+    # Verify Redis position hash updated with vehicle pairing
+    pos_data = await fake_redis.hgetall(f"fleet:{org_id}:driver:{driver_id}:pos")
+    assert pos_data.get("current_vehicle_id") == str(vehicle_id)
+
+    # 2. Transition task to assigned
+    task_res = MagicMock()
+    task_res.scalar_one_or_none.return_value = mock_task
+
+    mock_session.execute.side_effect = [task_res, drv_res]
+
+    assigned_task = await transition_task_status(
+        mock_session,
+        task_id,
+        TaskTransitionRequest(status="assigned", driver_id=driver_id),
+        org_id=org_id,
+        redis=fake_redis,  # type: ignore[arg-type]
+    )
+    assert assigned_task.status == "assigned"
+    assert mock_driver.status == "active_on_trip"
+
+    # Verify Redis position hash has status="active_on_trip" and vehicle
+    pos_data = await fake_redis.hgetall(f"fleet:{org_id}:driver:{driver_id}:pos")
+    assert pos_data.get("status") == "active_on_trip"
+    assert pos_data.get("current_vehicle_id") == str(vehicle_id)
+
+    # 3. Verify get_driver_live_location returns active_on_trip and vehicle E2E457393
+    live_loc = await get_driver_live_location(
+        fake_redis,  # type: ignore[arg-type]
+        org_id,
+        driver_id,
+    )
+    assert live_loc.status == "active_on_trip"
+    assert live_loc.current_vehicle_id == vehicle_id
+
+    # 4. Transition assigned -> en_route
+    mock_trip = Trip(
+        id=uuid.uuid4(),
+        task_id=task_id,
+        driver_id=driver_id,
+        status="initiated",
+    )
+    trip_res = MagicMock()
+    trip_res.scalar_one_or_none.return_value = mock_trip
+
+    mock_session.execute.side_effect = [task_res, trip_res]
+    en_route_task = await transition_task_status(
+        mock_session,
+        task_id,
+        TaskTransitionRequest(status="en_route"),
+        org_id=org_id,
+        redis=fake_redis,  # type: ignore[arg-type]
+    )
+    assert en_route_task.status == "en_route"
+    assert mock_trip.status == "in_progress"
+
+    # 5. Transition en_route -> completed and verify driver status transitions back to available in Redis
+    mock_session.execute.side_effect = [task_res, trip_res, drv_res]
+
+    completed_task = await transition_task_status(
+        mock_session,
+        task_id,
+        TaskTransitionRequest(status="completed"),
+        org_id=org_id,
+        redis=fake_redis,  # type: ignore[arg-type]
+    )
+    assert completed_task.status == "completed"
+    assert mock_driver.status == "available"
+
+    # Verify Redis position hash updated to available while keeping paired vehicle
+    pos_data = await fake_redis.hgetall(f"fleet:{org_id}:driver:{driver_id}:pos")
+    assert pos_data.get("status") == "available"
+    assert pos_data.get("current_vehicle_id") == str(vehicle_id)
 
 
 # ==========================================

@@ -175,7 +175,9 @@ class PlacesService(BaseGISService):
         return POIResponse(
             id=bld.id,
             place_id=getattr(bld, "place_id", None) or bld.id,
-            place_name=getattr(bld, "place_name", None) or "",
+            place_name=getattr(bld, "place_name", None)
+            or getattr(bld, "name", None)
+            or "",
             place_type=getattr(bld, "place_type", None) or "building",
             category_group=getattr(bld, "category_group", None) or "building",
             full_address=getattr(bld, "full_address", None),
@@ -206,6 +208,7 @@ class PlacesService(BaseGISService):
             "query": (params.query or "").strip().lower() if params.query else None,
             "category_group": params.category_group,
             "place_type": params.place_type,
+            "state_code": params.state_code,
             "location": q_coord,
             "radius_meters": round(params.radius_meters, 0)
             if params.radius_meters is not None
@@ -236,6 +239,7 @@ class PlacesService(BaseGISService):
             radius_meters=params.radius_meters,
             limit=params.limit,
             offset=params.offset,
+            state_code=params.state_code,
         )
         formatted = [self._format_to_poi_response(rec) for rec in records]
         cache_data = {

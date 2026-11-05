@@ -38,7 +38,12 @@ EXPECTED_GIS_TABLES = [
     "places_name",
 ]
 
-PARTITIONED_TABLES = ["road_networks", "building_footprints", "places_name"]
+PARTITIONED_TABLES = [
+    "road_networks",
+    "building_footprints",
+    "places_name",
+    "points_of_interest",
+]
 
 
 def test_all_19_gis_tables_registered():

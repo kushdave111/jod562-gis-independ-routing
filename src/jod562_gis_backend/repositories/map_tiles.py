@@ -162,9 +162,16 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
         "geom_type": "POINT",
         "fields": {
             "id": "Number",
+            "name": "String",
+            "type": "String",
+            "category": "String",
+            "subcategories": "String",
             "place_name": "String",
             "place_type": "String",
             "category_group": "String",
+            "min_zoom": "Number",
+            "display_on_map": "Boolean",
+            "priority": "Number",
         },
     },
     "places": {
@@ -286,19 +293,13 @@ def _build_filter_clause(layer_key: str, z: int) -> str:
         return " ".join(clauses)
 
     if layer_key in ("pois", "points_of_interest"):
-        if z < 11:
-            return "AND 1=0"
-        if z < 13:
-            return "AND (t.category_group IN ('transport', 'healthcare') OR t.place_type IN ('Airport', 'Hospital', 'hospital', 'Railway Station'))"
-        if z < 15:
-            return "AND (t.category_group IN ('transport', 'healthcare', 'finance', 'leisure', 'education') OR t.place_type IN ('Bank', 'Hotel', 'Shopping mall', 'College', 'University'))"
-        return ""
+        return f"AND (t.display_on_map IS TRUE) AND (t.min_zoom IS NULL OR t.min_zoom <= {z})"
 
     if layer_key in ("places", "places_name"):
         if z < 6:
-            return "AND t.feature IN ('DISTRICT HEADQUARTER', 'CITY')"
+            return "AND t.feature IN ('DISTRICT_NAME', 'HISTORIC_HQ', 'DISTRICT HEADQUARTER', 'CITY')"
         if z < 9:
-            return "AND t.feature IN ('DISTRICT HEADQUARTER', 'CITY', 'TOWN', 'SUB DIVISION/TAHSIL/TALUQ HEADQUARTER', 'ADMINISTRATIVE NAME')"
+            return "AND t.feature IN ('DISTRICT_NAME', 'HISTORIC_HQ', 'DISTRICT HEADQUARTER', 'CITY', 'TOWN', 'SUB DIVISION/TAHSIL/TALUQ HEADQUARTER', 'ADMINISTRATIVE NAME')"
         if z < 12:
             return "AND (t.feature IS NULL OR t.feature NOT IN ('CANAL', 'DRAIN', 'RIVER', 'RESERVE FOREST PROTECTED OTHERS', 'RESERVE FOREST PROTECTED', 'RAILWAY BRANCH NAME', 'Level 35', 'Level 10', 'Level 7', 'Level 13', 'Level 37', 'Level 54', 'Level 5', 'Level 50', 'Level 32', 'Level 20', 'Level 9', 'Level 11', 'Level 6', 'Level 4', 'Level 38'))"
         return "AND (t.feature IS NULL OR t.feature NOT IN ('CANAL', 'DRAIN', 'RIVER'))"
@@ -309,6 +310,17 @@ def _build_filter_clause(layer_key: str, z: int) -> str:
         return ""
 
     return ""
+
+
+def _build_props_sql(layer_key: str, cfg: dict[str, Any]) -> str:
+    """Build column projection SQL, supporting aliases for backward compatibility."""
+    if layer_key in ("pois", "points_of_interest"):
+        return (
+            't."id", t."name", t."type", t."category", t."subcategories", '
+            't."name" AS place_name, t."type" AS place_type, t."category" AS category_group, '
+            't."min_zoom", t."display_on_map", t."priority"'
+        )
+    return ", ".join(f't."{p}"' for p in cfg["properties"])
 
 
 def _build_mvt_geom_sql(
@@ -337,7 +349,7 @@ class MapTileRepository:
             return b""
 
         table = cfg["table"]
-        props_str = ", ".join(f't."{p}"' for p in cfg["properties"])
+        props_str = _build_props_sql(layer_key, cfg)
         tol = get_simplification_tolerance(z)
         geom_expr = _build_geom_expression(layer_key, tol)
         filter_clause = _build_filter_clause(layer_key, z)
@@ -383,7 +395,7 @@ class MapTileRepository:
         for k in active_layers:
             cfg = LAYER_MAPPINGS[k]
             table = cfg["table"]
-            props_str = ", ".join(f't."{p}"' for p in cfg["properties"])
+            props_str = _build_props_sql(k, cfg)
             geom_expr = _build_geom_expression(k, tol)
             filter_clause = _build_filter_clause(k, z)
 

@@ -230,6 +230,11 @@
               <span class="toggle-indicator"></span>
             </label>
             <label class="toggle-item">
+              <span class="toggle-label">3D Terrain (Elevation Mesh)</span>
+              <input type="checkbox" id="layer-terrain-3d" class="checkbox-input" />
+              <span class="toggle-indicator"></span>
+            </label>
+            <label class="toggle-item">
               <span class="toggle-label">Water &amp; Waterways</span>
               <input type="checkbox" id="layer-water" class="checkbox-input" checked />
               <span class="toggle-indicator"></span>
@@ -257,6 +262,9 @@
             <button class="chip-item" data-flyto="72.8777,19.0760,11">Mumbai</button>
             <button class="chip-item" data-flyto="77.2090,28.6139,11">Delhi</button>
             <button class="chip-item" data-flyto="77.5946,12.9716,11">Bengaluru</button>
+            <button class="chip-item" data-flyto="72.7156,24.5925,11" title="Mount Abu (Aravalli Range 1,722m peak)">Mount Abu ⛰️</button>
+            <button class="chip-item" data-flyto="77.5771,34.1526,9.5" title="Himalayas (Leh/Ladakh dramatic 3D relief)">Himalayas 🏔️</button>
+            <button class="chip-item" data-flyto="73.6637,17.9307,11" title="Western Ghats (Mahabaleshwar cliffs)">Western Ghats ⛰️</button>
             <button class="chip-item" data-flyto="78.9629,20.5937,4.5">All India</button>
           </div>
         </div>
@@ -547,6 +555,11 @@
       <span id="hud-zoom" class="hud-val mono">12.0</span>
     </div>
     <div class="hud-divider"></div>
+    <div class="hud-item" title="Real-time DEM Surface Elevation">
+      <span class="hud-key">ELEV</span>
+      <span id="hud-elev" class="hud-val mono">-- m</span>
+    </div>
+    <div class="hud-divider"></div>
     <div class="hud-item">
       <span class="hud-key">STATUS</span>
       <span id="hud-status" class="hud-val mono status-ok">200 OK</span>
@@ -565,6 +578,6 @@
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 
   <!-- Studio Client Script -->
-  <script src="/static/preview/app.js?v=satellite-clean-6"></script>
+  <script src="/static/preview/app.js?v=terrain-dynamic-maxzoom"></script>
 </body>
 </html>

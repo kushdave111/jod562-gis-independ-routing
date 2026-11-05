@@ -835,3 +835,58 @@ async def test_dispatch_system_webhook_billing(monkeypatch):
         assert call_kwargs["payload_dict"]["organization_id"] is not None
         assert call_kwargs["payload_dict"]["service_route"] == "/v1/billing/usage_batch"
         assert call_kwargs["payload_dict"]["data"]["total_requests"] == 150
+
+
+@pytest.mark.asyncio
+async def test_webhook_and_geofence_service_refreshes_entities():
+    """Verify that create_webhook, replace_webhook, update_webhook, and create_geofence refresh entities after flush."""
+    from jod562_gis_backend.schemas.fleet import GeofenceCreate
+    from jod562_gis_backend.services.fleet.geofences import create_geofence
+    from jod562_gis_backend.services.fleet.webhooks import (
+        create_webhook,
+        replace_webhook,
+        update_webhook,
+    )
+
+    mock_session = make_mock_session()
+    mock_session.refresh = AsyncMock()
+
+    # 1. create_webhook
+    wh_data = WebhookCreate(
+        url="https://example.com/hook",
+        secret_token="secret_token_123456",
+        subscribed_events=["task.created"],
+        description="Test Webhook",
+    )
+    sub = await create_webhook(mock_session, wh_data)
+    assert mock_session.refresh.called
+    assert mock_session.refresh.call_args[0][0] == sub
+    mock_session.refresh.reset_mock()
+
+    # 2. replace_webhook
+    mock_res = MagicMock()
+    mock_res.scalar_one_or_none.return_value = sub
+    mock_session.execute.return_value = mock_res
+    replaced = await replace_webhook(mock_session, sub.id, wh_data)
+    assert mock_session.refresh.called
+    assert mock_session.refresh.call_args[0][0] == replaced
+    mock_session.refresh.reset_mock()
+
+    # 3. update_webhook
+    update_data = WebhookUpdate(description="Updated Description")
+    updated = await update_webhook(mock_session, sub.id, update_data)
+    assert mock_session.refresh.called
+    assert mock_session.refresh.call_args[0][0] == updated
+    mock_session.refresh.reset_mock()
+
+    # 4. create_geofence
+    gf_data = GeofenceCreate(
+        name="Test Depot",
+        fence_type="circular",
+        center_latitude=28.61,
+        center_longitude=77.20,
+        radius_meters=500.0,
+    )
+    gf = await create_geofence(mock_session, gf_data)
+    assert mock_session.refresh.called
+    assert mock_session.refresh.call_args[0][0] == gf

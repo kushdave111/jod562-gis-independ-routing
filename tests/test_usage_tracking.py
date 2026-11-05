@@ -676,7 +676,7 @@ async def test_usage_tracking_middleware_get_request(fake_redis, monkeypatch):
 @pytest.mark.asyncio
 async def test_flush_usage_batch_dispatches_events(fake_redis, monkeypatch):
     endpoint = "https://app.example.com/api/v1/billing/usage"
-    monkeypatch.setattr(settings, "APP_TEAM_USAGE_ENDPOINT", endpoint)
+    monkeypatch.setattr(settings, "APP_TEAM_WEBHOOK_ENDPOINT", endpoint)
     monkeypatch.setattr(settings, "APP_TEAM_HMAC_SECRET", "super_secret_test")
 
     # Buffer 2 events in Redis

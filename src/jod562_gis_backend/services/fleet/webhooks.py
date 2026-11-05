@@ -10,6 +10,7 @@ import httpx
 import orjson
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from jod562_gis_backend.core.exceptions import NotFoundError
 from jod562_gis_backend.db.pagination import paginate_query
@@ -60,6 +61,7 @@ async def create_webhook(
     )
     session.add(sub)
     await session.flush()
+    await session.refresh(sub)
 
     await record_audit_log(
         session,
@@ -108,6 +110,7 @@ async def replace_webhook(
     sub.description = data.description
 
     await session.flush()
+    await session.refresh(sub)
     await record_audit_log(
         session,
         entity_type="webhook",
@@ -152,6 +155,7 @@ async def update_webhook(
         sub.description = data.description
 
     await session.flush()
+    await session.refresh(sub)
     await record_audit_log(
         session,
         entity_type="webhook",
@@ -442,6 +446,7 @@ async def dispatch_webhook_event(
         "status": payload.get("status", "success"),
         "timestamp": int(time.time()),
         "data": payload,
+        **payload,
     }
     payload_bytes = orjson.dumps(envelope)
 
@@ -461,9 +466,7 @@ async def dispatch_webhook_event(
     # Global System Forwarder: Forward to App Backend if configured
     from jod562_gis_backend.core.config import settings
 
-    app_backend_url = getattr(settings, "APP_TEAM_WEBHOOK_ENDPOINT", None) or getattr(
-        settings, "APP_TEAM_USAGE_ENDPOINT", None
-    )
+    app_backend_url = getattr(settings, "APP_TEAM_WEBHOOK_ENDPOINT", None)
     if app_backend_url:
         asyncio.create_task(
             _send_app_backend_webhook(
@@ -487,9 +490,7 @@ async def dispatch_system_webhook(
     """Dispatch an event directly to the central App Backend system webhook endpoint."""
     from jod562_gis_backend.core.config import settings
 
-    app_backend_url = getattr(settings, "APP_TEAM_WEBHOOK_ENDPOINT", None) or getattr(
-        settings, "APP_TEAM_USAGE_ENDPOINT", None
-    )
+    app_backend_url = getattr(settings, "APP_TEAM_WEBHOOK_ENDPOINT", None)
     if not app_backend_url:
         return False
 
@@ -510,6 +511,7 @@ async def dispatch_system_webhook(
         "status": payload.get("status", "success"),
         "timestamp": int(time.time()),
         "data": payload,
+        **payload,
     }
     payload_bytes = orjson.dumps(envelope)
 
@@ -579,7 +581,11 @@ async def list_webhook_deliveries(
     """Retrieve historical delivery attempts for a webhook or organization with pagination."""
     from jod562_gis_backend.models.fleet import WebhookDeliveryLog
 
-    stmt = select(WebhookDeliveryLog).order_by(WebhookDeliveryLog.created_at.desc())
+    stmt = (
+        select(WebhookDeliveryLog)
+        .options(selectinload(WebhookDeliveryLog.subscription))
+        .order_by(WebhookDeliveryLog.created_at.desc())
+    )
     if webhook_id:
         stmt = stmt.where(WebhookDeliveryLog.webhook_id == webhook_id)
     if is_success is not None:

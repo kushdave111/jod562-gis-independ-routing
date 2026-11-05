@@ -3,7 +3,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from jod562_gis_backend.schemas.common import Coordinate
 
@@ -313,6 +313,26 @@ class TaskTransitionRequest(BaseModel):
         None, description="Optional vehicle override if assigned"
     )
     reason: str | None = Field(None, description="Cancellation or transition note")
+    latitude: float | None = Field(
+        None,
+        description="Optional current latitude of driver for proximity verification",
+    )
+    longitude: float | None = Field(
+        None,
+        description="Optional current longitude of driver for proximity verification",
+    )
+
+
+class TaskCompleteRequest(BaseModel):
+    latitude: float | None = Field(
+        None,
+        description="Optional current latitude of driver for proximity verification",
+    )
+    longitude: float | None = Field(
+        None,
+        description="Optional current longitude of driver for proximity verification",
+    )
+    reason: str | None = Field(None, description="Completion note or reason")
 
 
 class TaskResponse(TaskBase):
@@ -320,10 +340,33 @@ class TaskResponse(TaskBase):
 
     id: uuid.UUID
     status: str
+    reason: str | None = None
     assigned_driver_id: uuid.UUID | None = None
     assigned_vehicle_id: uuid.UUID | None = None
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="before")
+    @classmethod
+    def populate_reason(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if not data.get("reason"):
+                meta = data.get("metadata_json") or {}
+                if isinstance(meta, dict):
+                    data["reason"] = meta.get("reason") or meta.get("status_reason")
+            return data
+        if hasattr(data, "metadata_json"):
+            if getattr(data, "reason", None) is not None:
+                return data
+            meta = getattr(data, "metadata_json", None) or {}
+            if isinstance(meta, dict):
+                r = meta.get("reason") or meta.get("status_reason")
+                if r:
+                    try:
+                        setattr(data, "reason", r)
+                    except Exception:
+                        pass
+        return data
 
 
 class TripWaypointResponse(BaseModel):

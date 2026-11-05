@@ -1,5 +1,8 @@
+import json
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -21,7 +24,21 @@ from jod562_gis_backend.services.key_replicator import (
     start_key_replication_worker,
     stop_key_replication_worker,
 )
-from jod562_gis_backend.services.map_styles import get_mapbox_style
+from jod562_gis_backend.services.map_tiles import _substitute_base_url
+
+_DEFAULT_STYLES_DIR = Path("src/jod562_gis_backend/static/default_styles")
+
+
+def get_mapbox_style(
+    style_id: str,
+    clean_base: str = "",
+    tile_url: str = "",
+    buildings_3d: bool = False,
+    terrain_3d: bool = False,
+) -> dict[str, Any]:
+    file = _DEFAULT_STYLES_DIR / f"{style_id}.json"
+    raw = json.loads(file.read_text(encoding="utf-8"))
+    return _substitute_base_url(raw, clean_base)
 
 
 @pytest.fixture
@@ -148,6 +165,10 @@ async def test_api_style_endpoints_query_param(auth_headers: dict[str, str]):
         assert res.status_code == 200
         assert "Topographic" in res.json()["name"]
 
+    from jod562_gis_backend.db.session import engine
+
+    await engine.dispose()
+
 
 @pytest.mark.asyncio
 async def test_api_dedicated_style_paths(auth_headers: dict[str, str]):
@@ -174,6 +195,10 @@ async def test_api_dedicated_style_paths(auth_headers: dict[str, str]):
         res = await client.get("/v1/tiles/styles/topo.json", headers=auth_headers)
         assert res.status_code == 200
         assert "Topographic" in res.json()["name"]
+
+    from jod562_gis_backend.db.session import engine
+
+    await engine.dispose()
 
 
 # ==========================================
