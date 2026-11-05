@@ -175,7 +175,9 @@ class PlacesService(BaseGISService):
         return POIResponse(
             id=bld.id,
             place_id=getattr(bld, "place_id", None) or bld.id,
-            place_name=getattr(bld, "place_name", None) or "",
+            place_name=getattr(bld, "place_name", None)
+            or getattr(bld, "name", None)
+            or "",
             place_type=getattr(bld, "place_type", None) or "building",
             category_group=getattr(bld, "category_group", None) or "building",
             full_address=getattr(bld, "full_address", None),

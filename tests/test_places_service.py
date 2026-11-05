@@ -13,6 +13,7 @@ from jod562_gis_backend.repositories.places import PlacesRepository
 from jod562_gis_backend.schemas.common import Coordinate
 from jod562_gis_backend.schemas.places import (
     GeocodeCandidate,
+    POIResponse,
     POISearchRequest,
     ReverseGeocodeResponse,
 )
@@ -626,6 +627,69 @@ def test_poi_32_columns_response_mapping():
     assert response.check_out_time == "11:00"
     assert response.transit_info == {"nearest_bus_stop": "Sayajigunj Junction"}
     assert response.qc_status == "passed"
+
+
+def test_poi_response_handles_json_and_array_edge_cases():
+    """Verify POIResponse tolerates stringified '[]', empty lists, and stringified JSON objects."""
+    base_data = {
+        "id": 102,
+        "state_code": "GJ",
+        "name": "Edge Case POI",
+        "location": {"lat": 22.3, "lng": 73.1},
+    }
+
+    # Stringified '[]' from DB / ingestion script
+    resp1 = POIResponse.model_validate(
+        {**base_data, "transit_info": "[]", "socials": "[]"}
+    )
+    assert resp1.transit_info is None
+    assert resp1.socials is None
+
+    # Empty list []
+    resp2 = POIResponse.model_validate({**base_data, "transit_info": [], "socials": []})
+    assert resp2.transit_info is None
+    assert resp2.socials is None
+
+    # Stringified JSON dict
+    resp3 = POIResponse.model_validate(
+        {
+            **base_data,
+            "transit_info": '{"metro_station": "Central"}',
+            "socials": '{"twitter": "@handle"}',
+        }
+    )
+    assert resp3.transit_info == {"metro_station": "Central"}
+    assert resp3.socials == {"twitter": "@handle"}
+
+    # List of transit entries
+    resp4 = POIResponse.model_validate(
+        {
+            **base_data,
+            "transit_info": [{"route": 101, "name": "Bus Stop A"}],
+        }
+    )
+    assert resp4.transit_info == [{"route": 101, "name": "Bus Stop A"}]
+
+    # Subcategories and emails as lists or '[]'
+    resp5 = POIResponse.model_validate(
+        {
+            **base_data,
+            "subcategories": ["Hotel", "Spa"],
+            "emails": ["info@hotel.com", "booking@hotel.com"],
+        }
+    )
+    assert resp5.subcategories == "Hotel, Spa"
+    assert resp5.emails == "info@hotel.com, booking@hotel.com"
+
+    resp6 = POIResponse.model_validate(
+        {
+            **base_data,
+            "subcategories": "[]",
+            "emails": "[]",
+        }
+    )
+    assert resp6.subcategories is None
+    assert resp6.emails is None
 
 
 @pytest.mark.asyncio

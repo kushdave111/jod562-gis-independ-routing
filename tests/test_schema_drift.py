@@ -21,8 +21,8 @@ def test_alembic_single_head_unbroken_chain() -> None:
     assert len(heads) == 1, (
         f"Expected exactly 1 Alembic head revision, found {len(heads)}: {heads}"
     )
-    assert heads[0] == "j0k1l2m3n4o5", (
-        f"Expected head revision 'j0k1l2m3n4o5', got {heads[0]}"
+    assert heads[0] == "k1l2m3n4o5p6", (
+        f"Expected head revision 'k1l2m3n4o5p6', got {heads[0]}"
     )
 
     # Verify linear revision walk from base to head without cycles or orphan nodes

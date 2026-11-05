@@ -466,11 +466,180 @@
       }
     },
     {
+      "id": "roads-label-expressway",
+      "type": "symbol",
+      "source": "jod562",
+      "source-layer": "road_networks",
+      "minzoom": 8,
+      "maxzoom": 24,
+      "filter": [
+        "in",
+        "road_class",
+        "motorway",
+        "motorway_link",
+        "trunk",
+        "trunk_link",
+        "expressway",
+        "national_highway"
+      ],
+      "layout": {
+        "symbol-placement": "line",
+        "symbol-spacing": 350,
+        "symbol-avoid-edges": true,
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "road_name"
+          ],
+          [
+            "get",
+            "ref"
+          ],
+          ""
+        ],
+        "text-font": [
+          "Open Sans Bold"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          8,
+          10,
+          12,
+          12,
+          16,
+          14
+        ],
+        "text-max-width": 8,
+        "text-padding": 2
+      },
+      "paint": {
+        "text-color": "#f59e0b",
+        "text-halo-color": "#0b0f19",
+        "text-halo-width": 1.8
+      }
+    },
+    {
+      "id": "roads-label-primary",
+      "type": "symbol",
+      "source": "jod562",
+      "source-layer": "road_networks",
+      "minzoom": 11,
+      "maxzoom": 24,
+      "filter": [
+        "in",
+        "road_class",
+        "primary",
+        "primary_link",
+        "state_highway",
+        "secondary",
+        "secondary_link"
+      ],
+      "layout": {
+        "symbol-placement": "line",
+        "symbol-spacing": 250,
+        "symbol-avoid-edges": true,
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "road_name"
+          ],
+          ""
+        ],
+        "text-font": [
+          "Open Sans Semibold"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          11,
+          10,
+          14,
+          12,
+          17,
+          14
+        ],
+        "text-max-width": 8,
+        "text-padding": 2
+      },
+      "paint": {
+        "text-color": "#d1d5db",
+        "text-halo-color": "#0b0f19",
+        "text-halo-width": 1.5
+      }
+    },
+    {
+      "id": "roads-label-local",
+      "type": "symbol",
+      "source": "jod562",
+      "source-layer": "road_networks",
+      "minzoom": 14,
+      "maxzoom": 24,
+      "filter": [
+        "in",
+        "road_class",
+        "tertiary",
+        "tertiary_link",
+        "residential",
+        "unclassified",
+        "service",
+        "living_street"
+      ],
+      "layout": {
+        "symbol-placement": "line",
+        "symbol-spacing": 200,
+        "symbol-avoid-edges": true,
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "road_name"
+          ],
+          ""
+        ],
+        "text-font": [
+          "Open Sans Regular"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          14,
+          9,
+          17,
+          11
+        ],
+        "text-max-width": 7,
+        "text-padding": 2
+      },
+      "paint": {
+        "text-color": "#9ca3af",
+        "text-halo-color": "#0b0f19",
+        "text-halo-width": 1.2
+      }
+    },
+    {
       "id": "roads-direction-major",
       "type": "symbol",
       "source": "jod562",
       "source-layer": "road_networks",
-      "minzoom": 17,
+      "minzoom": 16,
       "maxzoom": 24,
       "filter": [
         "in",
@@ -491,7 +660,7 @@
       ],
       "layout": {
         "symbol-placement": "line",
-        "symbol-spacing": 100,
+        "symbol-spacing": 200,
         "text-field": [
           "match",
           [
@@ -516,7 +685,7 @@
             "false",
             "n"
           ],
-          "\u21c4",
+          "",
           [
             "yes",
             "1",
@@ -555,7 +724,7 @@
               ]
             ],
             ">",
-            "\u21c4"
+            ""
           ]
         ],
         "text-font": [
@@ -569,31 +738,29 @@
           [
             "zoom"
           ],
-          17,
-          14,
-          19,
+          16,
+          9,
+          18,
+          11,
           20,
-          21,
-          26,
-          22,
-          32,
-          23,
-          38
+          13
         ],
         "text-rotation-alignment": "map",
         "text-keep-upright": false,
-        "text-allow-overlap": true,
-        "text-ignore-placement": true,
+        "text-allow-overlap": false,
+        "text-ignore-placement": false,
         "text-anchor": "center",
         "text-offset": [
           0,
           0
-        ]
+        ],
+        "symbol-avoid-edges": true
       },
       "paint": {
-        "text-color": "#38bdf8",
-        "text-halo-color": "#0f172a",
-        "text-halo-width": 1.0
+        "text-color": "#64748b",
+        "text-halo-color": "#1e293b",
+        "text-halo-width": 0.8,
+        "text-halo-blur": 0.5
       }
     },
     {
@@ -601,7 +768,7 @@
       "type": "symbol",
       "source": "jod562",
       "source-layer": "road_networks",
-      "minzoom": 17,
+      "minzoom": 16,
       "maxzoom": 24,
       "filter": [
         "!in",
@@ -622,7 +789,7 @@
       ],
       "layout": {
         "symbol-placement": "line",
-        "symbol-spacing": 100,
+        "symbol-spacing": 200,
         "text-field": [
           "match",
           [
@@ -647,7 +814,7 @@
             "false",
             "n"
           ],
-          "\u21c4",
+          "",
           [
             "yes",
             "1",
@@ -686,7 +853,7 @@
               ]
             ],
             ">",
-            "\u21c4"
+            ""
           ]
         ],
         "text-font": [
@@ -700,63 +867,29 @@
           [
             "zoom"
           ],
-          17,
-          13,
-          19,
+          16,
+          9,
           18,
-          21,
-          24,
-          22,
-          30,
-          23,
-          36
+          11,
+          20,
+          13
         ],
         "text-rotation-alignment": "map",
         "text-keep-upright": false,
-        "text-allow-overlap": true,
-        "text-ignore-placement": true,
+        "text-allow-overlap": false,
+        "text-ignore-placement": false,
         "text-anchor": "center",
         "text-offset": [
           0,
           0
-        ]
+        ],
+        "symbol-avoid-edges": true
       },
       "paint": {
-        "text-color": "#38bdf8",
-        "text-halo-color": "#0f172a",
-        "text-halo-width": 1.0
-      }
-    },
-    {
-      "id": "roads-label",
-      "type": "symbol",
-      "source": "jod562",
-      "source-layer": "road_networks",
-      "minzoom": 6,
-      "maxzoom": 24,
-      "layout": {
-        "symbol-placement": "line",
-        "text-field": [
-          "coalesce",
-          [
-            "get",
-            "road_name"
-          ],
-          [
-            "get",
-            "ref"
-          ],
-          ""
-        ],
-        "text-font": [
-          "Open Sans Regular"
-        ],
-        "text-size": 10
-      },
-      "paint": {
-        "text-color": "#f1f5f9",
-        "text-halo-color": "#0b0f19",
-        "text-halo-width": 1.5
+        "text-color": "#64748b",
+        "text-halo-color": "#1e293b",
+        "text-halo-width": 0.8,
+        "text-halo-blur": 0.5
       }
     },
     {
@@ -774,87 +907,36 @@
         ],
         [
           "!=",
-          [
-            "get",
-            "name"
-          ],
+          "name",
           ""
         ],
         [
-          "any",
-          [
-            ">=",
-            [
-              "zoom"
-            ],
-            15
-          ],
-          [
-            "all",
-            [
-              ">=",
-              [
-                "zoom"
-              ],
-              13
-            ],
-            [
-              ">=",
-              [
-                "coalesce",
-                [
-                  "get",
-                  "area_sq_m"
-                ],
-                0
-              ],
-              10000
-            ]
-          ],
-          [
-            "all",
-            [
-              ">=",
-              [
-                "zoom"
-              ],
-              11
-            ],
-            [
-              ">=",
-              [
-                "coalesce",
-                [
-                  "get",
-                  "area_sq_m"
-                ],
-                0
-              ],
-              100000
-            ]
-          ],
-          [
-            "all",
-            [
-              ">=",
-              [
-                "zoom"
-              ],
-              8
-            ],
-            [
-              ">=",
-              [
-                "coalesce",
-                [
-                  "get",
-                  "area_sq_m"
-                ],
-                0
-              ],
-              500000
-            ]
-          ]
+          "!in",
+          "fclass",
+          "riverbank"
+        ],
+        [
+          "!in",
+          "name",
+          "lake",
+          "Lake",
+          "reservoir",
+          "Reservoir",
+          "water",
+          "Water",
+          "pond",
+          "Pond",
+          "talav",
+          "Talav",
+          "talab",
+          "Talab",
+          "nadi",
+          "Nadi"
+        ],
+        [
+          ">=",
+          "area_sq_m",
+          500000
         ]
       ],
       "layout": {
@@ -862,14 +944,31 @@
         "text-font": [
           "Open Sans Italic"
         ],
-        "text-size": 11,
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          8,
+          10,
+          12,
+          11,
+          15,
+          12
+        ],
         "text-padding": 4,
-        "symbol-placement": "point"
+        "symbol-placement": "point",
+        "text-anchor": "center",
+        "text-max-width": 6,
+        "symbol-avoid-edges": true
       },
       "paint": {
         "text-color": "#38bdf8",
-        "text-halo-color": "#0b0f19",
-        "text-halo-width": 1.2
+        "text-halo-color": "#0f172a",
+        "text-halo-width": 1.5
       }
     },
     {
@@ -976,118 +1075,18 @@
       }
     },
     {
-      "id": "districts-label",
-      "type": "symbol",
-      "source": "jod562",
-      "source-layer": "places_name",
-      "minzoom": 6,
-      "maxzoom": 11,
-      "filter": [
-        "==",
-        "feature",
-        "DISTRICT_NAME"
-      ],
-      "layout": {
-        "text-field": [
-          "case",
-          [
-            "all",
-            [
-              "has",
-              "gujarati"
-            ],
-            [
-              "!=",
-              [
-                "get",
-                "gujarati"
-              ],
-              ""
-            ],
-            [
-              "!=",
-              [
-                "get",
-                "text"
-              ],
-              [
-                "get",
-                "gujarati"
-              ]
-            ]
-          ],
-          [
-            "concat",
-            [
-              "coalesce",
-              [
-                "get",
-                "text"
-              ],
-              [
-                "get",
-                "roman"
-              ],
-              ""
-            ],
-            "  ",
-            [
-              "get",
-              "gujarati"
-            ]
-          ],
-          [
-            "coalesce",
-            [
-              "get",
-              "text"
-            ],
-            [
-              "get",
-              "roman"
-            ],
-            ""
-          ]
-        ],
-        "text-font": [
-          "Klokantech Noto Sans Bold"
-        ],
-        "text-size": [
-          "interpolate",
-          [
-            "linear"
-          ],
-          [
-            "zoom"
-          ],
-          6,
-          11,
-          8,
-          13,
-          11,
-          15
-        ],
-        "text-letter-spacing": 0.05,
-        "text-max-width": 12,
-        "text-justify": "center",
-        "text-anchor": "center"
-      },
-      "paint": {
-        "text-color": "#94a3b8",
-        "text-halo-color": "#0b0f19",
-        "text-halo-width": 2.0
-      }
-    },
-    {
       "id": "places-city-label",
       "type": "symbol",
       "source": "jod562",
       "source-layer": "places_name",
-      "minzoom": 8,
-      "maxzoom": 14,
+      "minzoom": 5,
+      "maxzoom": 15,
       "filter": [
         "in",
         "feature",
+        "DISTRICT_NAME",
+        "HISTORIC_HQ",
+        "DISTRICT HEADQUARTER",
         "CITY"
       ],
       "layout": {
@@ -1153,7 +1152,7 @@
           ]
         ],
         "text-font": [
-          "Klokantech Noto Sans Bold"
+          "Open Sans Bold"
         ],
         "text-size": [
           "interpolate",
@@ -1163,20 +1162,86 @@
           [
             "zoom"
           ],
-          8,
-          12,
+          5,
           11,
+          8,
+          13,
+          11,
+          15,
           14,
-          14,
-          17
+          18
         ],
         "text-letter-spacing": 0.05,
-        "text-max-width": 10
+        "text-max-width": 10,
+        "text-anchor": "center",
+        "text-justify": "center",
+        "symbol-avoid-edges": true,
+        "text-padding": 5
       },
       "paint": {
         "text-color": "#f8fafc",
         "text-halo-color": "#0f172a",
-        "text-halo-width": 2.0
+        "text-halo-width": 2.0,
+        "text-halo-blur": 0.5
+      }
+    },
+    {
+      "id": "places-locality-label",
+      "type": "symbol",
+      "source": "jod562",
+      "source-layer": "places_name",
+      "minzoom": 11,
+      "maxzoom": 15,
+      "filter": [
+        "in",
+        "feature",
+        "LOCALITY",
+        "LOCALITY NAME",
+        "Level 3",
+        "NEIGHBOURHOOD",
+        "WARD"
+      ],
+      "layout": {
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "text"
+          ],
+          [
+            "get",
+            "roman"
+          ],
+          ""
+        ],
+        "text-font": [
+          "Klokantech Noto Sans Regular"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          11,
+          13,
+          13,
+          15,
+          15,
+          16
+        ],
+        "text-letter-spacing": 0.08,
+        "text-max-width": 8,
+        "text-optional": true,
+        "text-padding": 4,
+        "symbol-avoid-edges": true
+      },
+      "paint": {
+        "text-color": "#94a3b8",
+        "text-halo-color": "#0b0f19",
+        "text-halo-width": 1.5
       }
     },
     {
@@ -1383,34 +1448,277 @@
       }
     },
     {
-      "id": "pois-transit-landmarks",
+      "id": "pois-priority-landmarks",
+      "type": "symbol",
+      "source": "jod562",
+      "source-layer": "points_of_interest",
+      "minzoom": 9,
+      "maxzoom": 24,
+      "filter": [
+        "all",
+        [
+          "!in",
+          "category",
+          "public_toilet",
+          "toilet"
+        ],
+        [
+          "==",
+          "display_on_map",
+          true
+        ],
+        [
+          "<=",
+          "priority",
+          2
+        ]
+      ],
+      "layout": {
+        "icon-image": [
+          "concat",
+          "pin-",
+          [
+            "match",
+            [
+              "downcase",
+              [
+                "to-string",
+                [
+                  "coalesce",
+                  [
+                    "get",
+                    "category"
+                  ],
+                  ""
+                ]
+              ]
+            ],
+            [
+              "restaurant",
+              "food & dining",
+              "dining"
+            ],
+            "restaurant",
+            [
+              "retail & shopping",
+              "shopping"
+            ],
+            "shopping",
+            [
+              "healthcare & medicine",
+              "healthcare"
+            ],
+            "hospital",
+            [
+              "accommodation & travel",
+              "hotel"
+            ],
+            "hotel",
+            [
+              "tourism, nature & recreation",
+              "leisure",
+              "park"
+            ],
+            "park",
+            [
+              "education",
+              "school"
+            ],
+            "school",
+            [
+              "transport",
+              "transportation"
+            ],
+            "rail",
+            [
+              "professional & b2b services",
+              "finance"
+            ],
+            "finance",
+            [
+              "bank"
+            ],
+            "bank",
+            [
+              "atm"
+            ],
+            "atm",
+            [
+              "salon",
+              "spa"
+            ],
+            "salon",
+            [
+              "manufacturing, industrial & logistics"
+            ],
+            "garage",
+            [
+              "public_toilet",
+              "toilet"
+            ],
+            "civic",
+            "other"
+          ]
+        ],
+        "icon-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          9,
+          0.7,
+          13,
+          0.9,
+          18,
+          1.1
+        ],
+        "icon-anchor": "center",
+        "icon-padding": 4,
+        "icon-allow-overlap": false,
+        "symbol-sort-key": [
+          "coalesce",
+          [
+            "get",
+            "priority"
+          ],
+          9
+        ],
+        "symbol-avoid-edges": true,
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "name"
+          ],
+          [
+            "get",
+            "place_name"
+          ],
+          ""
+        ],
+        "text-font": [
+          "Open Sans Regular",
+          "Klokantech Noto Sans Regular"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          9,
+          10,
+          16,
+          13
+        ],
+        "text-max-width": 8,
+        "text-variable-anchor": [
+          "right",
+          "left",
+          "bottom",
+          "top"
+        ],
+        "text-radial-offset": 1.0,
+        "text-justify": "auto",
+        "text-optional": true,
+        "text-padding": 3
+      },
+      "paint": {
+        "text-color": [
+          "match",
+          [
+            "downcase",
+            [
+              "to-string",
+              [
+                "coalesce",
+                [
+                  "get",
+                  "category"
+                ],
+                ""
+              ]
+            ]
+          ],
+          [
+            "restaurant",
+            "food & dining",
+            "dining"
+          ],
+          "#f59e0b",
+          [
+            "retail & shopping",
+            "shopping"
+          ],
+          "#60a5fa",
+          [
+            "healthcare & medicine",
+            "healthcare"
+          ],
+          "#f472b6",
+          [
+            "professional & b2b services",
+            "finance"
+          ],
+          "#34d399",
+          [
+            "tourism, nature & recreation",
+            "leisure",
+            "park"
+          ],
+          "#4ade80",
+          [
+            "accommodation & travel",
+            "hotel"
+          ],
+          "#7b1fa2",
+          "#e2e8f0"
+        ],
+        "text-halo-color": "#0b0f19",
+        "text-halo-width": 1.5,
+        "text-halo-blur": 0.5
+      }
+    },
+    {
+      "id": "pois-general",
       "type": "symbol",
       "source": "jod562",
       "source-layer": "points_of_interest",
       "minzoom": 11,
       "maxzoom": 24,
       "filter": [
-        "any",
+        "all",
         [
-          "in",
-          "category_group",
-          "transport",
-          "healthcare"
+          "!in",
+          "category",
+          "public_toilet",
+          "toilet"
         ],
         [
-          "in",
-          "place_type",
-          "Airport",
-          "Hospital",
-          "hospital",
-          "Medical Center",
-          "Railway Station"
+          "==",
+          "display_on_map",
+          true
+        ],
+        [
+          ">=",
+          "priority",
+          3
+        ],
+        [
+          "<=",
+          "priority",
+          5
         ]
       ],
       "layout": {
         "icon-image": [
           "concat",
-          "badge-",
+          "pin-",
           [
             "match",
             [
@@ -1421,80 +1729,56 @@
                   "coalesce",
                   [
                     "get",
-                    "place_type"
+                    "category"
                   ],
                   ""
                 ]
               ]
             ],
             [
-              "airport",
-              "airstrip"
+              "restaurant",
+              "food & dining",
+              "dining"
             ],
-            "airport",
+            "restaurant",
             [
-              "railway station",
-              "railway",
-              "train_station",
-              "train station"
+              "retail & shopping",
+              "shopping"
             ],
-            "rail",
+            "shopping",
             [
-              "bus stop",
-              "bus_stop",
-              "bus station"
-            ],
-            "bus",
-            [
-              "electric vehicle charging station",
-              "ev charger"
-            ],
-            "ev",
-            [
-              "petrol pump",
-              "gas station",
-              "fuel station",
-              "petrol station"
-            ],
-            "fuel",
-            [
-              "parking lot",
-              "parking"
-            ],
-            "parking",
-            [
-              "garage"
-            ],
-            "garage",
-            [
-              "auto repair shop",
-              "car_repair",
-              "car repair"
-            ],
-            "car-repair",
-            [
-              "hospital",
-              "medical center"
+              "healthcare & medicine",
+              "healthcare"
             ],
             "hospital",
             [
-              "clinic",
-              "medical clinic",
-              "doctor"
+              "accommodation & travel",
+              "hotel"
             ],
-            "medical",
+            "hotel",
             [
-              "pharmacy",
-              "chemist"
+              "tourism, nature & recreation",
+              "leisure",
+              "park"
             ],
-            "pharmacy",
+            "park",
             [
-              "dentist"
+              "education",
+              "school"
             ],
-            "dentist",
+            "school",
             [
-              "bank",
-              "public sector bank"
+              "transport",
+              "transportation"
+            ],
+            "rail",
+            [
+              "professional & b2b services",
+              "finance"
+            ],
+            "finance",
+            [
+              "bank"
             ],
             "bank",
             [
@@ -1502,129 +1786,20 @@
             ],
             "atm",
             [
-              "restaurant"
-            ],
-            "restaurant",
-            [
-              "cafe",
-              "coffee"
-            ],
-            "cafe",
-            [
-              "bakery and cake shop",
-              "bakery"
-            ],
-            "bakery",
-            [
-              "fast food / street food",
-              "fast food",
-              "fast_food"
-            ],
-            "fastfood",
-            [
-              "ice cream shop"
-            ],
-            "cupcake",
-            [
-              "bar",
-              "pub"
-            ],
-            "bar",
-            [
-              "pizza"
-            ],
-            "pizza",
-            [
-              "hotel",
-              "resort",
-              "motel",
-              "guest house"
-            ],
-            "hotel",
-            [
-              "shopping mall",
-              "mall"
-            ],
-            "mall",
-            [
-              "supermarket"
-            ],
-            "supermarket",
-            [
-              "clothing store"
-            ],
-            "shopping",
-            [
-              "store",
-              "shop",
-              "grocery"
-            ],
-            "store",
-            [
-              "barber shop",
-              "beauty salon"
+              "salon",
+              "spa"
             ],
             "salon",
             [
-              "school"
+              "manufacturing, industrial & logistics"
             ],
-            "school-building",
+            "garage",
             [
-              "college",
-              "university"
+              "public_toilet",
+              "toilet"
             ],
-            "school",
-            [
-              "government office"
-            ],
-            "government",
-            [
-              "library"
-            ],
-            "library",
-            [
-              "park",
-              "garden"
-            ],
-            "park",
-            [
-              "movie theater",
-              "cinema"
-            ],
-            "cinema",
-            [
-              "museum"
-            ],
-            "museum",
-            [
-              "match",
-              [
-                "to-string",
-                [
-                  "coalesce",
-                  [
-                    "get",
-                    "category_group"
-                  ],
-                  ""
-                ]
-              ],
-              "transport",
-              "bus",
-              "healthcare",
-              "hospital",
-              "finance",
-              "bank",
-              "dining",
-              "restaurant",
-              "shopping",
-              "shopping",
-              "leisure",
-              "park",
-              "education",
-              "school",
-              "other"
-            ]
+            "civic",
+            "other"
           ]
         ],
         "icon-size": [
@@ -1635,12 +1810,12 @@
           [
             "zoom"
           ],
+          11,
+          0.75,
           15,
-          0.85,
-          16,
-          1.0,
+          0.95,
           19,
-          1.15
+          1.1
         ],
         "icon-anchor": "center",
         "icon-padding": 3,
@@ -1649,58 +1824,17 @@
           "coalesce",
           [
             "get",
-            "rank"
+            "priority"
           ],
-          [
-            "match",
-            [
-              "downcase",
-              [
-                "to-string",
-                [
-                  "coalesce",
-                  [
-                    "get",
-                    "place_type"
-                  ],
-                  ""
-                ]
-              ]
-            ],
-            [
-              "airport",
-              "railway station",
-              "hospital",
-              "medical center"
-            ],
-            1,
-            [
-              "university",
-              "college",
-              "government office",
-              "shopping mall",
-              "mall",
-              "museum",
-              "bus station"
-            ],
-            2,
-            [
-              "bank",
-              "hotel",
-              "school",
-              "pharmacy",
-              "clinic",
-              "park",
-              "cinema",
-              "petrol pump",
-              "gas station"
-            ],
-            3,
-            9
-          ]
+          9
         ],
+        "symbol-avoid-edges": true,
         "text-field": [
           "coalesce",
+          [
+            "get",
+            "name"
+          ],
           [
             "get",
             "place_name"
@@ -1719,12 +1853,12 @@
           [
             "zoom"
           ],
-          12,
+          11,
           10,
           17,
           12
         ],
-        "text-max-width": 7,
+        "text-max-width": 8,
         "text-variable-anchor": [
           "right",
           "left",
@@ -1733,37 +1867,59 @@
         ],
         "text-radial-offset": 0.95,
         "text-justify": "auto",
-        "text-optional": true
+        "text-optional": true,
+        "text-padding": 3
       },
       "paint": {
         "text-color": [
           "match",
           [
-            "to-string",
+            "downcase",
             [
-              "coalesce",
+              "to-string",
               [
-                "get",
-                "category_group"
-              ],
-              ""
+                "coalesce",
+                [
+                  "get",
+                  "category"
+                ],
+                ""
+              ]
             ]
           ],
-          "dining",
-          "#fb923c",
-          "shopping",
+          [
+            "restaurant",
+            "food & dining",
+            "dining"
+          ],
+          "#f59e0b",
+          [
+            "retail & shopping",
+            "shopping"
+          ],
           "#60a5fa",
-          "healthcare",
+          [
+            "healthcare & medicine",
+            "healthcare"
+          ],
           "#f472b6",
-          "finance",
-          "#22d3ee",
-          "leisure",
+          [
+            "professional & b2b services",
+            "finance"
+          ],
+          "#34d399",
+          [
+            "tourism, nature & recreation",
+            "leisure",
+            "park"
+          ],
           "#4ade80",
-          "education",
-          "#94a3b8",
-          "transport",
-          "#38bdf8",
-          "#f1f5f9"
+          [
+            "accommodation & travel",
+            "hotel"
+          ],
+          "#7b1fa2",
+          "#e2e8f0"
         ],
         "text-halo-color": "#0b0f19",
         "text-halo-width": 1.5,
@@ -1771,36 +1927,35 @@
       }
     },
     {
-      "id": "pois-commercial",
+      "id": "pois-dense-close",
       "type": "symbol",
       "source": "jod562",
       "source-layer": "points_of_interest",
       "minzoom": 13,
       "maxzoom": 24,
       "filter": [
-        "any",
+        "all",
         [
-          "in",
-          "category_group",
-          "finance",
-          "leisure",
-          "education"
+          "!in",
+          "category",
+          "public_toilet",
+          "toilet"
         ],
         [
-          "in",
-          "place_type",
-          "Bank",
-          "Hotel",
-          "Shopping mall",
-          "College",
-          "University",
-          "Government office"
+          "==",
+          "display_on_map",
+          true
+        ],
+        [
+          ">=",
+          "priority",
+          6
         ]
       ],
       "layout": {
         "icon-image": [
           "concat",
-          "badge-",
+          "pin-",
           [
             "match",
             [
@@ -1811,80 +1966,56 @@
                   "coalesce",
                   [
                     "get",
-                    "place_type"
+                    "category"
                   ],
                   ""
                 ]
               ]
             ],
             [
-              "airport",
-              "airstrip"
+              "restaurant",
+              "food & dining",
+              "dining"
             ],
-            "airport",
+            "restaurant",
             [
-              "railway station",
-              "railway",
-              "train_station",
-              "train station"
+              "retail & shopping",
+              "shopping"
             ],
-            "rail",
+            "shopping",
             [
-              "bus stop",
-              "bus_stop",
-              "bus station"
-            ],
-            "bus",
-            [
-              "electric vehicle charging station",
-              "ev charger"
-            ],
-            "ev",
-            [
-              "petrol pump",
-              "gas station",
-              "fuel station",
-              "petrol station"
-            ],
-            "fuel",
-            [
-              "parking lot",
-              "parking"
-            ],
-            "parking",
-            [
-              "garage"
-            ],
-            "garage",
-            [
-              "auto repair shop",
-              "car_repair",
-              "car repair"
-            ],
-            "car-repair",
-            [
-              "hospital",
-              "medical center"
+              "healthcare & medicine",
+              "healthcare"
             ],
             "hospital",
             [
-              "clinic",
-              "medical clinic",
-              "doctor"
+              "accommodation & travel",
+              "hotel"
             ],
-            "medical",
+            "hotel",
             [
-              "pharmacy",
-              "chemist"
+              "tourism, nature & recreation",
+              "leisure",
+              "park"
             ],
-            "pharmacy",
+            "park",
             [
-              "dentist"
+              "education",
+              "school"
             ],
-            "dentist",
+            "school",
             [
-              "bank",
-              "public sector bank"
+              "transport",
+              "transportation"
+            ],
+            "rail",
+            [
+              "professional & b2b services",
+              "finance"
+            ],
+            "finance",
+            [
+              "bank"
             ],
             "bank",
             [
@@ -1892,129 +2023,20 @@
             ],
             "atm",
             [
-              "restaurant"
-            ],
-            "restaurant",
-            [
-              "cafe",
-              "coffee"
-            ],
-            "cafe",
-            [
-              "bakery and cake shop",
-              "bakery"
-            ],
-            "bakery",
-            [
-              "fast food / street food",
-              "fast food",
-              "fast_food"
-            ],
-            "fastfood",
-            [
-              "ice cream shop"
-            ],
-            "cupcake",
-            [
-              "bar",
-              "pub"
-            ],
-            "bar",
-            [
-              "pizza"
-            ],
-            "pizza",
-            [
-              "hotel",
-              "resort",
-              "motel",
-              "guest house"
-            ],
-            "hotel",
-            [
-              "shopping mall",
-              "mall"
-            ],
-            "mall",
-            [
-              "supermarket"
-            ],
-            "supermarket",
-            [
-              "clothing store"
-            ],
-            "shopping",
-            [
-              "store",
-              "shop",
-              "grocery"
-            ],
-            "store",
-            [
-              "barber shop",
-              "beauty salon"
+              "salon",
+              "spa"
             ],
             "salon",
             [
-              "school"
+              "manufacturing, industrial & logistics"
             ],
-            "school-building",
+            "garage",
             [
-              "college",
-              "university"
+              "public_toilet",
+              "toilet"
             ],
-            "school",
-            [
-              "government office"
-            ],
-            "government",
-            [
-              "library"
-            ],
-            "library",
-            [
-              "park",
-              "garden"
-            ],
-            "park",
-            [
-              "movie theater",
-              "cinema"
-            ],
-            "cinema",
-            [
-              "museum"
-            ],
-            "museum",
-            [
-              "match",
-              [
-                "to-string",
-                [
-                  "coalesce",
-                  [
-                    "get",
-                    "category_group"
-                  ],
-                  ""
-                ]
-              ],
-              "transport",
-              "bus",
-              "healthcare",
-              "hospital",
-              "finance",
-              "bank",
-              "dining",
-              "restaurant",
-              "shopping",
-              "shopping",
-              "leisure",
-              "park",
-              "education",
-              "school",
-              "other"
-            ]
+            "civic",
+            "other"
           ]
         ],
         "icon-size": [
@@ -2026,11 +2048,9 @@
             "zoom"
           ],
           15,
-          0.85,
-          16,
-          1.0,
-          19,
-          1.15
+          0.75,
+          18,
+          1.0
         ],
         "icon-anchor": "center",
         "icon-padding": 3,
@@ -2039,58 +2059,17 @@
           "coalesce",
           [
             "get",
-            "rank"
+            "priority"
           ],
-          [
-            "match",
-            [
-              "downcase",
-              [
-                "to-string",
-                [
-                  "coalesce",
-                  [
-                    "get",
-                    "place_type"
-                  ],
-                  ""
-                ]
-              ]
-            ],
-            [
-              "airport",
-              "railway station",
-              "hospital",
-              "medical center"
-            ],
-            1,
-            [
-              "university",
-              "college",
-              "government office",
-              "shopping mall",
-              "mall",
-              "museum",
-              "bus station"
-            ],
-            2,
-            [
-              "bank",
-              "hotel",
-              "school",
-              "pharmacy",
-              "clinic",
-              "park",
-              "cinema",
-              "petrol pump",
-              "gas station"
-            ],
-            3,
-            9
-          ]
+          9
         ],
+        "symbol-avoid-edges": true,
         "text-field": [
           "coalesce",
+          [
+            "get",
+            "name"
+          ],
           [
             "get",
             "place_name"
@@ -2109,51 +2088,73 @@
           [
             "zoom"
           ],
-          12,
-          10,
-          17,
+          15,
+          9,
+          19,
           12
         ],
-        "text-max-width": 7,
+        "text-max-width": 8,
         "text-variable-anchor": [
           "right",
           "left",
           "bottom",
           "top"
         ],
-        "text-radial-offset": 0.95,
+        "text-radial-offset": 0.9,
         "text-justify": "auto",
-        "text-optional": true
+        "text-optional": true,
+        "text-padding": 2
       },
       "paint": {
         "text-color": [
           "match",
           [
-            "to-string",
+            "downcase",
             [
-              "coalesce",
+              "to-string",
               [
-                "get",
-                "category_group"
-              ],
-              ""
+                "coalesce",
+                [
+                  "get",
+                  "category"
+                ],
+                ""
+              ]
             ]
           ],
-          "dining",
-          "#fb923c",
-          "shopping",
+          [
+            "restaurant",
+            "food & dining",
+            "dining"
+          ],
+          "#f59e0b",
+          [
+            "retail & shopping",
+            "shopping"
+          ],
           "#60a5fa",
-          "healthcare",
+          [
+            "healthcare & medicine",
+            "healthcare"
+          ],
           "#f472b6",
-          "finance",
-          "#22d3ee",
-          "leisure",
+          [
+            "professional & b2b services",
+            "finance"
+          ],
+          "#34d399",
+          [
+            "tourism, nature & recreation",
+            "leisure",
+            "park"
+          ],
           "#4ade80",
-          "education",
-          "#94a3b8",
-          "transport",
-          "#38bdf8",
-          "#f1f5f9"
+          [
+            "accommodation & travel",
+            "hotel"
+          ],
+          "#7b1fa2",
+          "#e2e8f0"
         ],
         "text-halo-color": "#0b0f19",
         "text-halo-width": 1.5,
@@ -2161,400 +2162,42 @@
       }
     },
     {
-      "id": "pois-local",
+      "id": "pois-toilets",
       "type": "symbol",
       "source": "jod562",
       "source-layer": "points_of_interest",
-      "minzoom": 15,
+      "minzoom": 17,
       "maxzoom": 24,
       "filter": [
-        "all",
+        "any",
         [
-          "!in",
-          "category_group",
-          "transport",
-          "healthcare",
-          "finance",
-          "leisure",
-          "education"
+          "in",
+          "category",
+          "public_toilet",
+          "toilet"
         ],
         [
-          "!in",
-          "place_type",
-          "Airport",
-          "Hospital",
-          "hospital",
-          "Medical Center",
-          "Railway Station",
-          "Bank",
-          "Hotel",
-          "Shopping mall",
-          "College",
-          "University",
-          "Government office"
+          "in",
+          "name",
+          "SBM Toilet",
+          "sbm toilet",
+          "Public Toilet",
+          "public toilet",
+          "Toilet",
+          "toilet"
         ]
       ],
       "layout": {
-        "icon-image": [
-          "concat",
-          "badge-",
-          [
-            "match",
-            [
-              "downcase",
-              [
-                "to-string",
-                [
-                  "coalesce",
-                  [
-                    "get",
-                    "place_type"
-                  ],
-                  ""
-                ]
-              ]
-            ],
-            [
-              "airport",
-              "airstrip"
-            ],
-            "airport",
-            [
-              "railway station",
-              "railway",
-              "train_station",
-              "train station"
-            ],
-            "rail",
-            [
-              "bus stop",
-              "bus_stop",
-              "bus station"
-            ],
-            "bus",
-            [
-              "electric vehicle charging station",
-              "ev charger"
-            ],
-            "ev",
-            [
-              "petrol pump",
-              "gas station",
-              "fuel station",
-              "petrol station"
-            ],
-            "fuel",
-            [
-              "parking lot",
-              "parking"
-            ],
-            "parking",
-            [
-              "garage"
-            ],
-            "garage",
-            [
-              "auto repair shop",
-              "car_repair",
-              "car repair"
-            ],
-            "car-repair",
-            [
-              "hospital",
-              "medical center"
-            ],
-            "hospital",
-            [
-              "clinic",
-              "medical clinic",
-              "doctor"
-            ],
-            "medical",
-            [
-              "pharmacy",
-              "chemist"
-            ],
-            "pharmacy",
-            [
-              "dentist"
-            ],
-            "dentist",
-            [
-              "bank",
-              "public sector bank"
-            ],
-            "bank",
-            [
-              "atm"
-            ],
-            "atm",
-            [
-              "restaurant"
-            ],
-            "restaurant",
-            [
-              "cafe",
-              "coffee"
-            ],
-            "cafe",
-            [
-              "bakery and cake shop",
-              "bakery"
-            ],
-            "bakery",
-            [
-              "fast food / street food",
-              "fast food",
-              "fast_food"
-            ],
-            "fastfood",
-            [
-              "ice cream shop"
-            ],
-            "cupcake",
-            [
-              "bar",
-              "pub"
-            ],
-            "bar",
-            [
-              "pizza"
-            ],
-            "pizza",
-            [
-              "hotel",
-              "resort",
-              "motel",
-              "guest house"
-            ],
-            "hotel",
-            [
-              "shopping mall",
-              "mall"
-            ],
-            "mall",
-            [
-              "supermarket"
-            ],
-            "supermarket",
-            [
-              "clothing store"
-            ],
-            "shopping",
-            [
-              "store",
-              "shop",
-              "grocery"
-            ],
-            "store",
-            [
-              "barber shop",
-              "beauty salon"
-            ],
-            "salon",
-            [
-              "school"
-            ],
-            "school-building",
-            [
-              "college",
-              "university"
-            ],
-            "school",
-            [
-              "government office"
-            ],
-            "government",
-            [
-              "library"
-            ],
-            "library",
-            [
-              "park",
-              "garden"
-            ],
-            "park",
-            [
-              "movie theater",
-              "cinema"
-            ],
-            "cinema",
-            [
-              "museum"
-            ],
-            "museum",
-            [
-              "match",
-              [
-                "to-string",
-                [
-                  "coalesce",
-                  [
-                    "get",
-                    "category_group"
-                  ],
-                  ""
-                ]
-              ],
-              "transport",
-              "bus",
-              "healthcare",
-              "hospital",
-              "finance",
-              "bank",
-              "dining",
-              "restaurant",
-              "shopping",
-              "shopping",
-              "leisure",
-              "park",
-              "education",
-              "school",
-              "other"
-            ]
-          ]
-        ],
-        "icon-size": [
-          "interpolate",
-          [
-            "linear"
-          ],
-          [
-            "zoom"
-          ],
-          15,
-          0.85,
-          16,
-          1.0,
-          19,
-          1.15
-        ],
+        "icon-image": "pin-civic",
+        "icon-size": 0.7,
         "icon-anchor": "center",
-        "icon-padding": 3,
+        "icon-padding": 2,
         "icon-allow-overlap": false,
-        "symbol-sort-key": [
-          "coalesce",
-          [
-            "get",
-            "rank"
-          ],
-          [
-            "match",
-            [
-              "downcase",
-              [
-                "to-string",
-                [
-                  "coalesce",
-                  [
-                    "get",
-                    "place_type"
-                  ],
-                  ""
-                ]
-              ]
-            ],
-            [
-              "airport",
-              "railway station",
-              "hospital",
-              "medical center"
-            ],
-            1,
-            [
-              "university",
-              "college",
-              "government office",
-              "shopping mall",
-              "mall",
-              "museum",
-              "bus station"
-            ],
-            2,
-            [
-              "bank",
-              "hotel",
-              "school",
-              "pharmacy",
-              "clinic",
-              "park",
-              "cinema",
-              "petrol pump",
-              "gas station"
-            ],
-            3,
-            9
-          ]
-        ],
-        "text-field": [
-          "coalesce",
-          [
-            "get",
-            "place_name"
-          ],
-          ""
-        ],
-        "text-font": [
-          "Open Sans Regular",
-          "Klokantech Noto Sans Regular"
-        ],
-        "text-size": [
-          "interpolate",
-          [
-            "linear"
-          ],
-          [
-            "zoom"
-          ],
-          12,
-          10,
-          17,
-          12
-        ],
-        "text-max-width": 7,
-        "text-variable-anchor": [
-          "right",
-          "left",
-          "bottom",
-          "top"
-        ],
-        "text-radial-offset": 0.95,
-        "text-justify": "auto",
-        "text-optional": true
+        "symbol-sort-key": 9,
+        "symbol-avoid-edges": true
       },
       "paint": {
-        "text-color": [
-          "match",
-          [
-            "to-string",
-            [
-              "coalesce",
-              [
-                "get",
-                "category_group"
-              ],
-              ""
-            ]
-          ],
-          "dining",
-          "#fb923c",
-          "shopping",
-          "#60a5fa",
-          "healthcare",
-          "#f472b6",
-          "finance",
-          "#22d3ee",
-          "leisure",
-          "#4ade80",
-          "education",
-          "#94a3b8",
-          "transport",
-          "#38bdf8",
-          "#f1f5f9"
-        ],
-        "text-halo-color": "#0b0f19",
-        "text-halo-width": 1.5,
-        "text-halo-blur": 0.5
+        "icon-opacity": 0.85
       }
     }
   ]

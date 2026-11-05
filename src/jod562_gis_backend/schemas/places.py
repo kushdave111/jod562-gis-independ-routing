@@ -1,7 +1,15 @@
+import json
 from decimal import Decimal
 from typing import Any, Self
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from jod562_gis_backend.schemas.common import Coordinate
 
@@ -65,7 +73,7 @@ class POIResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     id: int
-    state_code: str = "IN"
+    state_code: str | None = "IN"
     place_id: str | int | None = None
     name: str = Field(
         ...,
@@ -130,10 +138,10 @@ class POIResponse(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     emails: str | None = None
-    socials: dict[str, Any] | None = None
+    socials: dict[str, Any] | list[Any] | None = None
     check_in_time: str | None = None
     check_out_time: str | None = None
-    transit_info: dict[str, Any] | None = None
+    transit_info: dict[str, Any] | list[Any] | None = None
     location: Coordinate = Field(
         ...,
         validation_alias=AliasChoices("location", "geom"),
@@ -143,6 +151,50 @@ class POIResponse(BaseModel):
     created_by: str | None = None
     updated_by: str | None = None
     qc_status: str | None = "passed"
+
+    @field_validator("state_code", mode="before")
+    @classmethod
+    def default_state_code(cls, v: Any) -> str:
+        if not v:
+            return "IN"
+        return str(v)
+
+    @field_validator("transit_info", "socials", mode="before")
+    @classmethod
+    def parse_json_object_or_list(cls, v: Any) -> Any:
+        if v is None:
+            return None
+        if isinstance(v, str):
+            s = v.strip()
+            if not s or s.lower() in ("null", "none", "undefined"):
+                return None
+            if s in ("[]", "{}"):
+                return None
+            try:
+                parsed = json.loads(s)
+                if parsed == [] or parsed == {}:
+                    return None
+                return parsed
+            except Exception:
+                return {"raw": s}
+        if v == [] or v == {}:
+            return None
+        return v
+
+    @field_validator("subcategories", "emails", mode="before")
+    @classmethod
+    def parse_str_list(cls, v: Any) -> Any:
+        if v is None:
+            return None
+        if isinstance(v, (list, tuple)):
+            filtered = [str(x).strip() for x in v if str(x).strip()]
+            return ", ".join(filtered) if filtered else None
+        if isinstance(v, str):
+            s = v.strip()
+            if not s or s.lower() in ("[]", "null", "none"):
+                return None
+            return s
+        return str(v)
 
     @model_validator(mode="after")
     def sync_aliases(self) -> Self:

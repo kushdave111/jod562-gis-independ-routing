@@ -845,10 +845,10 @@ def test_road_direction_layers_in_styles():
     defaults_dir = Path("src/jod562_gis_backend/static/default_styles")
 
     expected_colors = {
-        "light": "#0f172a",
-        "dark": "#38bdf8",
-        "satellite-hybrid": "#ffffff",
-        "topo": "#1c1917",
+        "light": "#8a96a0",
+        "dark": "#64748b",
+        "satellite-hybrid": "#94a3b8",
+        "topo": "#8a96a0",
     }
 
     for theme in ["light", "dark", "satellite-hybrid", "topo"]:
@@ -863,20 +863,20 @@ def test_road_direction_layers_in_styles():
         assert major_dir is not None, f"roads-direction-major missing in {theme}"
         assert local_dir is not None, f"roads-direction-local missing in {theme}"
 
-        # Zoom thresholds (Google Maps street level z >= 17)
-        assert major_dir["minzoom"] == 17
-        assert local_dir["minzoom"] == 17
+        # Zoom thresholds (subtle starting at street level z >= 16)
+        assert major_dir["minzoom"] == 16
+        assert local_dir["minzoom"] == 16
 
         # Symbol placement on lines
         for lyr in [major_dir, local_dir]:
             assert lyr["type"] == "symbol"
             assert lyr["source-layer"] == "road_networks"
             assert lyr["layout"]["symbol-placement"] == "line"
-            assert lyr["layout"]["symbol-spacing"] == 100
+            assert lyr["layout"]["symbol-spacing"] == 200
             assert lyr["layout"]["text-rotation-alignment"] == "map"
             assert lyr["layout"]["text-keep-upright"] is False
-            assert lyr["layout"]["text-allow-overlap"] is True
-            assert lyr["layout"]["text-ignore-placement"] is True
+            assert lyr["layout"]["text-allow-overlap"] is False
+            assert lyr["layout"]["text-ignore-placement"] is False
             assert lyr["layout"]["text-anchor"] == "center"
             assert lyr["layout"]["text-offset"] == [0, 0]
             assert lyr["layout"]["text-font"] == ["Open Sans Bold"]
@@ -885,9 +885,9 @@ def test_road_direction_layers_in_styles():
             # Expression checks
             expr = lyr["layout"]["text-field"]
             assert expr[0] == "match"
-            # Bidirectional check: 'no', '0', 'b'
+            # Bidirectional check: 'no', '0', 'b' -> empty string (no two-way arrows, Google Maps style)
             assert expr[2] == ["no", "0", "b", "both", "false", "n"]
-            assert expr[3] == "\u21c4"  # ⇄
+            assert expr[3] == ""
             # Forward check: 'yes', '1', 'forward' -> chevron >
             assert expr[4] == ["yes", "1", "true", "forward", "f", "y"]
             assert expr[5] == ">"
