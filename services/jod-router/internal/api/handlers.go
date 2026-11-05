@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -118,8 +119,8 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Snap origin and destination candidates with direction & road hierarchy awareness
-	startCandidates := s.spatial.SnapCandidates(coords[0], 2000.0, 5, true)
-	endCandidates := s.spatial.SnapCandidates(coords[1], 2000.0, 5, false)
+	startCandidates := s.spatial.SnapCandidates(coords[0], 2000.0, 8, true)
+	endCandidates := s.spatial.SnapCandidates(coords[1], 2000.0, 8, false)
 
 	if len(startCandidates) == 0 || len(endCandidates) == 0 {
 		http.Error(w, `{"code":"NoSegment","message":"Could not snap coordinates to road network within search radius"}`, http.StatusNotFound)
@@ -130,15 +131,75 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 	var startSnap, endSnap index.SnapResult
 	found := false
 
+	// Evaluate candidate pairs to find the optimal arrival & departure
+	// Using fast Bidirectional A* (FindRoute) to test candidate viability and cost
+	type candidatePair struct {
+		startSnap index.SnapResult
+		endSnap   index.SnapResult
+		cost      float64
+		route     *routing.RouteResult
+	}
+
+	var validPairs []candidatePair
+
 	for _, sc := range startCandidates {
 		for _, ec := range endCandidates {
 			if sc.NearestNodeID == ec.NearestNodeID {
 				continue
 			}
-			routes := routing.FindAlternativeRoutes(
+
+			primary, ok := routing.FindRoute(
 				s.graph,
 				sc.NearestNodeID,
 				ec.NearestNodeID,
+				profile,
+				withTraffic,
+				avoidTolls,
+			)
+			if !ok || primary == nil {
+				continue
+			}
+
+			// Effective physical cost: total route distance plus weighted access distance from/to pins.
+			// Off-road access penalty: strongly penalize snapping to far-away roads or elevated flyovers
+			accessPenalty := 0.0
+			if sc.DistanceMeters > 20.0 {
+				accessPenalty += (sc.DistanceMeters - 20.0) * 15.0
+			}
+			if ec.DistanceMeters > 25.0 {
+				accessPenalty += (ec.DistanceMeters - 25.0) * 15.0
+			}
+
+			// Distance-based candidate scoring ensures the most direct, main-road route is chosen,
+			// preventing long detours or alley loops chosen purely due to nominal speed limits.
+			cost := primary.TotalDistanceMeters + sc.DistanceMeters + ec.DistanceMeters + accessPenalty
+
+			validPairs = append(validPairs, candidatePair{
+				startSnap: sc,
+				endSnap:   ec,
+				cost:      cost,
+				route:     primary,
+			})
+		}
+	}
+
+	if len(validPairs) > 0 {
+		sort.Slice(validPairs, func(i, j int) bool {
+			return validPairs[i].cost < validPairs[j].cost
+		})
+
+		best := validPairs[0]
+		startSnap = best.startSnap
+		endSnap = best.endSnap
+
+		if maxRoutes <= 1 {
+			calculatedRoutes = []*routing.RouteResult{best.route}
+			found = true
+		} else {
+			routes := routing.FindAlternativeRoutes(
+				s.graph,
+				best.startSnap.NearestNodeID,
+				best.endSnap.NearestNodeID,
 				profile,
 				withTraffic,
 				avoidTolls,
@@ -146,14 +207,11 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 			)
 			if len(routes) > 0 {
 				calculatedRoutes = routes
-				startSnap = sc
-				endSnap = ec
 				found = true
-				break
+			} else {
+				calculatedRoutes = []*routing.RouteResult{best.route}
+				found = true
 			}
-		}
-		if found {
-			break
 		}
 	}
 
@@ -580,6 +638,7 @@ func stitchCompleteRouteGeometry(
 
 	// 3. Destination Snapped Point Connection
 	lastPt := completeGeom[len(completeGeom)-1]
+	var endEdgeDist float64
 	if lastPt.DistanceTo(endSnap.SnappedPoint) > 2.0 {
 		endEdge := &g.Edges[endSnap.EdgeID]
 		if len(endEdge.Geometry) >= 2 {
@@ -587,10 +646,13 @@ func stitchCompleteRouteGeometry(
 			toNodePt := endEdge.Geometry[len(endEdge.Geometry)-1]
 			fromNodePt := endEdge.Geometry[0]
 
+			prev := lastPt
 			if lastPt.DistanceTo(fromNodePt) <= lastPt.DistanceTo(toNodePt) {
 				// Moving forward from FromNode towards SnappedPoint
 				for i := 0; i <= segIdx; i++ {
 					if lastPt.DistanceTo(endEdge.Geometry[i]) > 1.0 {
+						endEdgeDist += prev.DistanceTo(endEdge.Geometry[i])
+						prev = endEdge.Geometry[i]
 						completeGeom = append(completeGeom, endEdge.Geometry[i])
 					}
 				}
@@ -598,10 +660,13 @@ func stitchCompleteRouteGeometry(
 				// Moving backward from ToNode towards SnappedPoint
 				for i := len(endEdge.Geometry) - 1; i > segIdx; i-- {
 					if lastPt.DistanceTo(endEdge.Geometry[i]) > 1.0 {
+						endEdgeDist += prev.DistanceTo(endEdge.Geometry[i])
+						prev = endEdge.Geometry[i]
 						completeGeom = append(completeGeom, endEdge.Geometry[i])
 					}
 				}
 			}
+			endEdgeDist += prev.DistanceTo(endSnap.SnappedPoint)
 		}
 		completeGeom = append(completeGeom, endSnap.SnappedPoint)
 	}
@@ -611,13 +676,13 @@ func stitchCompleteRouteGeometry(
 		completeGeom = append(completeGeom, destPt)
 	}
 
-	// Recalculate full distance including access to pins and start edge partial
+	// Recalculate full distance including access to pins, start edge, and end edge partials
 	pinDistStart := origPt.DistanceTo(startSnap.SnappedPoint)
 	pinDistEnd := endSnap.SnappedPoint.DistanceTo(destPt)
-	rRes.TotalDistanceMeters = math.Round((rRes.TotalDistanceMeters+pinDistStart+pinDistEnd+startEdgeDist)*10) / 10
+	rRes.TotalDistanceMeters = math.Round((rRes.TotalDistanceMeters+pinDistStart+pinDistEnd+startEdgeDist+endEdgeDist)*10) / 10
 
 	// Add access time (assuming ~15 km/h for the last meters to doorstep)
-	accessSec := (pinDistStart + pinDistEnd + startEdgeDist) / 4.16
+	accessSec := (pinDistStart + pinDistEnd + startEdgeDist + endEdgeDist) / 4.16
 	rRes.TotalDurationSeconds = math.Round((rRes.TotalDurationSeconds+accessSec)*10) / 10
 
 	rRes.Geometry = completeGeom

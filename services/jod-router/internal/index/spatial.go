@@ -22,22 +22,22 @@ type SnapResult struct {
 func RoadClassWeight(roadClass, roadName string) float64 {
 	switch roadClass {
 	case "motorway", "trunk", "expressway":
-		return 0.95
+		return 0.80
 	case "primary":
-		return 1.00
+		return 0.85
 	case "secondary":
-		return 1.02
+		return 0.90
 	case "tertiary":
-		return 1.05
+		return 0.95
 	case "residential", "unclassified":
 		if roadName != "" && roadName != "Unnamed Road" {
-			return 1.20
+			return 1.30
 		}
-		return 1.45
+		return 1.80
 	case "service", "living_street", "alley":
-		return 1.70
+		return 2.50
 	case "track", "footway", "pedestrian", "path":
-		return 3.00
+		return 4.00
 	default:
 		return 1.30
 	}
@@ -175,6 +175,12 @@ func (s *SpatialIndex) SnapCandidates(pt graph.Point, radiusMeters float64, maxC
 			if dist <= radiusMeters {
 				w := RoadClassWeight(edge.RoadClass, edge.RoadName)
 				score := dist * w
+
+				// For divided dual-carriageway roads within 40m of a destination/origin pin,
+				// prioritize major arteries so both directional carriageways are always included as candidates
+				if dist <= 40.0 && (edge.RoadClass == "tertiary" || edge.RoadClass == "secondary" || edge.RoadClass == "primary" || edge.RoadClass == "trunk" || edge.RoadClass == "motorway") {
+					score *= 0.85
+				}
 
 				// Determine candidate routing nodes
 				var primaryNode, secondaryNode uint32
