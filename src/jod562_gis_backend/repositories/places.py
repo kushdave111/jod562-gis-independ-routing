@@ -87,9 +87,12 @@ class PlacesRepository(BaseRepository):
         center_geom: Any,
         radius_meters: float,
         location: Coordinate | None = None,
+        state_code: str | None = None,
     ) -> list[Any]:
         """Build filter expressions for either PointOfInterest or PoiBuilding."""
         conditions: list[Any] = []
+        if state_code and hasattr(model, "state_code"):
+            conditions.append(model.state_code == state_code)
         if query:
             # Expand query with synonyms for broader category/name/address matching
             terms = expand_query(query)
@@ -102,13 +105,18 @@ class PlacesRepository(BaseRepository):
                     match_conditions.append(model.full_address.ilike(f"%{t}%"))
             conditions.append(or_(*match_conditions))
         if category_group:
-            if hasattr(model, "category_group"):
+            if hasattr(model, "category"):
+                conditions.append(model.category == category_group)
+            elif hasattr(model, "category_group"):
                 conditions.append(model.category_group == category_group)
             else:
                 # PoiBuilding lacks category_group column; filter against place_type
                 conditions.append(model.place_type.ilike(f"%{category_group}%"))
         if place_type:
-            conditions.append(model.place_type == place_type)
+            if hasattr(model, "type"):
+                conditions.append(model.type == place_type)
+            else:
+                conditions.append(model.place_type == place_type)
         if center_geom is not None:
             if location is not None:
                 deg_delta = _bounding_box_deg_delta(radius_meters, location.lat)
@@ -156,6 +164,7 @@ class PlacesRepository(BaseRepository):
         offset: int = 0,
         include_places_name: bool = True,
         poi_source: str | None = None,
+        state_code: str | None = None,
     ) -> tuple[list[PointOfInterest | PoiBuilding | PlaceName], int]:
         """Query places with PlaceName top-ranked for text search and configurable POI table source."""
         center_geom = None
@@ -191,6 +200,7 @@ class PlacesRepository(BaseRepository):
             center_geom,
             radius_meters,
             location=location,
+            state_code=state_code,
         )
         base_poi_stmt = select(primary_poi_model)
         if poi_conditions:

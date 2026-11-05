@@ -1,9 +1,11 @@
 import logging
+import re
 import uuid
 from typing import Annotated
 
 from fastapi import (
     APIRouter,
+    Depends,
     Query,
     Request,
     WebSocket,
@@ -21,7 +23,10 @@ from jod562_gis_backend.auth.dependencies import (
 )
 from jod562_gis_backend.auth.jwt import verify_user_token
 from jod562_gis_backend.core.config import settings
-from jod562_gis_backend.core.exceptions import BadRequestError
+from jod562_gis_backend.core.exceptions import (
+    BadRequestError,
+    InsufficientPermissionsError,
+)
 from jod562_gis_backend.core.responses import success_response
 from jod562_gis_backend.db.tenant import (
     ensure_org_schema,
@@ -45,6 +50,7 @@ from jod562_gis_backend.schemas.fleet import (
     RouteOptimizeRequest,
     SOSAlertRequest,
     TaskBatchCreate,
+    TaskCompleteRequest,
     TaskCreate,
     TaskResponse,
     TaskSuggestVehiclesResponse,
@@ -158,7 +164,73 @@ from jod562_gis_backend.services.ws_broker import get_ws_broker
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+ALLOWED_DRIVER_ROUTES: list[tuple[str, re.Pattern[str]]] = [
+    ("GET", re.compile(r"^/v1/fleet/drivers/[^/]+$")),
+    ("PATCH", re.compile(r"^/v1/fleet/drivers/[^/]+$")),
+    ("GET", re.compile(r"^/v1/fleet/vehicles/[^/]+$")),
+    ("GET", re.compile(r"^/v1/fleet/tasks$")),
+    ("GET", re.compile(r"^/v1/fleet/tasks/[^/]+$")),
+    ("POST", re.compile(r"^/v1/fleet/tasks/[^/]+/arrive$")),
+    ("POST", re.compile(r"^/v1/fleet/tasks/[^/]+/complete$")),
+    ("PATCH", re.compile(r"^/v1/fleet/tasks/[^/]+/transition$")),
+    ("POST", re.compile(r"^/v1/fleet/tasks/[^/]+/transition$")),
+    ("POST", re.compile(r"^/v1/fleet/telemetry$")),
+]
+
+
+def is_driver_principal(principal: CurrentPrincipal) -> bool:
+    if not principal.user:
+        return False
+    return principal.user.role == "driver" or principal.user.token_type in (
+        "sdk",
+        "driver_app",
+    )
+
+
+def get_token_driver_id(principal: CurrentPrincipal) -> str:
+    driver_id = principal.gis_driver_id or (
+        principal.user.gis_driver_id if principal.user else None
+    )
+    if not driver_id and principal.user and principal.user.user_id:
+        try:
+            uuid.UUID(str(principal.user.user_id))
+            driver_id = str(principal.user.user_id)
+        except ValueError, AttributeError:
+            pass
+
+    if not driver_id:
+        raise InsufficientPermissionsError(
+            "Driver token is missing required 'gis_driver_id' claim"
+        )
+    return str(driver_id)
+
+
+async def verify_fleet_driver_access(
+    request: Request,
+    principal: CurrentPrincipal,
+) -> None:
+    if not is_driver_principal(principal):
+        return
+
+    clean_path = request.url.path.rstrip("/")
+    if not clean_path.startswith("/v1/fleet"):
+        idx = clean_path.find("/fleet")
+        if idx != -1:
+            clean_path = "/v1" + clean_path[idx:]
+        else:
+            clean_path = "/v1/fleet" + clean_path
+
+    method = request.method.upper()
+    for allowed_method, pattern in ALLOWED_DRIVER_ROUTES:
+        if method == allowed_method and pattern.match(clean_path):
+            return
+
+    raise InsufficientPermissionsError(
+        "Driver tokens are not authorized for this fleet operation"
+    )
+
+
+router = APIRouter(dependencies=[Depends(verify_fleet_driver_access)])
 
 
 # ==========================================
@@ -266,6 +338,13 @@ async def api_get_driver(
     principal: OrgPrincipalDep,
 ) -> dict:
     """Get driver details by ID."""
+    if is_driver_principal(principal):
+        token_driver_id = get_token_driver_id(principal)
+        if str(id) != str(token_driver_id):
+            raise InsufficientPermissionsError(
+                "Driver tokens may only access their own driver record"
+            )
+
     driver = await get_driver(session, id)
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -279,6 +358,7 @@ async def api_replace_driver(
     id: uuid.UUID,
     data: DriverCreate,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Full update of driver specifications."""
@@ -289,6 +369,7 @@ async def api_replace_driver(
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -302,9 +383,27 @@ async def api_update_driver(
     id: uuid.UUID,
     data: DriverUpdate,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Update driver attributes or operational status."""
+    if is_driver_principal(principal):
+        token_driver_id = get_token_driver_id(principal)
+        if str(id) != str(token_driver_id):
+            raise InsufficientPermissionsError(
+                "Driver tokens may only access their own driver record"
+            )
+        # Driver tokens are strictly restricted to updating only status
+        if (
+            data.name is not None
+            or data.phone is not None
+            or data.license_number is not None
+            or data.metadata_json is not None
+        ):
+            raise InsufficientPermissionsError(
+                "Driver tokens may only update driver status"
+            )
+
     driver = await update_driver(
         session=session,
         driver_id=id,
@@ -312,6 +411,7 @@ async def api_update_driver(
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -324,6 +424,7 @@ async def api_delete_driver(
     request: Request,
     id: uuid.UUID,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Deactivate / delete a driver from the organization fleet."""
@@ -333,6 +434,7 @@ async def api_delete_driver(
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -347,6 +449,7 @@ async def api_pair_driver_vehicle(
     id: uuid.UUID,
     data: DriverPairVehicleRequest,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Assign a vehicle to a driver for a shift."""
@@ -357,6 +460,7 @@ async def api_pair_driver_vehicle(
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -448,6 +552,21 @@ async def api_get_vehicle(
     principal: OrgPrincipalDep,
 ) -> dict:
     """Get vehicle specifications by ID."""
+    if is_driver_principal(principal):
+        token_driver_id = get_token_driver_id(principal)
+        try:
+            driver = await get_driver(session, uuid.UUID(token_driver_id))
+        except Exception as e:
+            raise InsufficientPermissionsError(
+                "Driver tokens may only access their paired vehicle"
+            ) from e
+        if not driver.current_vehicle_id or str(driver.current_vehicle_id) != str(
+            vehicle_id
+        ):
+            raise InsufficientPermissionsError(
+                "Driver tokens may only access their paired vehicle"
+            )
+
     vehicle = await get_vehicle(session, vehicle_id)
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -737,6 +856,10 @@ async def api_list_tasks(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
     """List tasks in the organization with pagination."""
+    if is_driver_principal(principal):
+        token_driver_id = get_token_driver_id(principal)
+        driver_id = uuid.UUID(token_driver_id)
+
     tasks, pagination = await list_tasks(
         session,
         status=status,
@@ -762,6 +885,15 @@ async def api_get_task(
 ) -> dict:
     """Retrieve full task details."""
     task = await get_task(session, id)
+    if is_driver_principal(principal):
+        token_driver_id = get_token_driver_id(principal)
+        if not task.assigned_driver_id or str(task.assigned_driver_id) != str(
+            token_driver_id
+        ):
+            raise InsufficientPermissionsError(
+                "Driver tokens may only access their own assigned tasks"
+            )
+
     request_id = getattr(request.state, "request_id", None)
     return success_response(
         TaskResponse.model_validate(task).model_dump(), request_id=request_id
@@ -817,6 +949,7 @@ async def api_delete_task(
     request: Request,
     id: uuid.UUID,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Cancel / soft-delete a task."""
@@ -826,6 +959,7 @@ async def api_delete_task(
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -842,6 +976,16 @@ async def api_task_arrive(
     principal: OrgPrincipalDep,
 ) -> dict:
     """Mark task as arrived at waypoint."""
+    if is_driver_principal(principal):
+        token_driver_id = get_token_driver_id(principal)
+        current_task = await get_task(session, id)
+        if not current_task.assigned_driver_id or str(
+            current_task.assigned_driver_id
+        ) != str(token_driver_id):
+            raise InsufficientPermissionsError(
+                "Driver tokens may only mark their own assigned tasks as arrived"
+            )
+
     task = await mark_task_arrived(
         session=session,
         task_id=id,
@@ -860,15 +1004,35 @@ async def api_task_complete(
     request: Request,
     id: uuid.UUID,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
+    data: TaskCompleteRequest | None = None,
 ) -> dict:
     """Mark task as completed."""
+    if is_driver_principal(principal):
+        token_driver_id = get_token_driver_id(principal)
+        current_task = await get_task(session, id)
+        if not current_task.assigned_driver_id or str(
+            current_task.assigned_driver_id
+        ) != str(token_driver_id):
+            raise InsufficientPermissionsError(
+                "Driver tokens may only complete their own assigned tasks"
+            )
+
+    req_lat = data.latitude if data else None
+    req_lng = data.longitude if data else None
+    req_reason = data.reason if data else None
+
     task = await mark_task_completed(
         session=session,
         task_id=id,
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
+        latitude=req_lat,
+        longitude=req_lng,
+        reason=req_reason,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -964,14 +1128,30 @@ async def api_get_task_location_history(
 
 
 @router.patch("/tasks/{task_id}/transition")
+@router.post("/tasks/{task_id}/transition")
 async def api_transition_task(
     request: Request,
     task_id: uuid.UUID,
     data: TaskTransitionRequest,
     session: OrgDbSessionDep,
+    redis: RedisDep,
     principal: OrgPrincipalDep,
 ) -> dict:
     """Transition task lifecycle (created -> assigned -> en_route -> completed / cancelled)."""
+    if is_driver_principal(principal):
+        token_driver_id = get_token_driver_id(principal)
+        current_task = await get_task(session, task_id)
+        if not current_task.assigned_driver_id or str(
+            current_task.assigned_driver_id
+        ) != str(token_driver_id):
+            raise InsufficientPermissionsError(
+                "Driver tokens may only transition their own assigned tasks"
+            )
+        if data.status not in ("en_route", "completed"):
+            raise InsufficientPermissionsError(
+                "Driver tokens may only transition task status to 'en_route' or 'completed'"
+            )
+
     task = await transition_task_status(
         session=session,
         task_id=task_id,
@@ -979,6 +1159,7 @@ async def api_transition_task(
         actor_id=principal.id,
         actor_role=principal.caller_type,
         org_id=principal.org_id,
+        redis=redis,
     )
     request_id = getattr(request.state, "request_id", None)
     return success_response(
@@ -1179,11 +1360,20 @@ async def api_ingest_telemetry(
 ) -> dict:
     """Ingest batched GPS telemetry from driver navigation, updating Redis and active trip breadcrumbs."""
     assert principal.org_id is not None
+    driver_id = data.driver_id
+    if is_driver_principal(principal):
+        token_driver_id = get_token_driver_id(principal)
+        if str(data.driver_id) != str(token_driver_id):
+            raise InsufficientPermissionsError(
+                "Driver ID in telemetry body does not match driver token"
+            )
+        driver_id = uuid.UUID(token_driver_id)
+
     if settings.TELEMETRY_STREAM_ENABLED:
         result = await push_telemetry_to_stream(
             redis=redis,
             org_id=principal.org_id,
-            driver_id=data.driver_id,
+            driver_id=driver_id,
             points=data.points,
         )
     else:
@@ -1191,7 +1381,7 @@ async def api_ingest_telemetry(
             session=session,
             redis=redis,
             org_id=principal.org_id,
-            driver_id=data.driver_id,
+            driver_id=driver_id,
             points=data.points,
         )
     request_id = getattr(request.state, "request_id", None)

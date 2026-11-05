@@ -64,6 +64,17 @@ async def test_jwt_expired_raises_error(rsa_keypair: tuple[str, str]):
 
 
 @pytest.mark.asyncio
+async def test_jwt_future_iat_clock_skew_tolerance(rsa_keypair: tuple[str, str]):
+    # Auth server issued token 10s into the future due to NTP clock skew
+    future_now = int(time.time()) + 10
+    token = make_jwt(
+        rsa_keypair, sub="usr_skew", iat=future_now, extra={"nbf": future_now}
+    )
+    claims = decode_jwt_token(token)
+    assert claims["sub"] == "usr_skew"
+
+
+@pytest.mark.asyncio
 async def test_jwt_tampered_signature(rsa_keypair: tuple[str, str]):
     token = make_jwt(rsa_keypair, sub="usr_orig")
     tampered = token[:-4] + "abcd"

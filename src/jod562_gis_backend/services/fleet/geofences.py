@@ -110,6 +110,7 @@ async def create_geofence(
     )
     session.add(geofence)
     await session.flush()
+    await session.refresh(geofence)
 
     await record_audit_log(
         session,

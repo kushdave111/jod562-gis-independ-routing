@@ -41,7 +41,7 @@ async def seed_prominent_landmarks():
     async with AsyncSessionLocal() as session:
         for lm in landmarks:
             check_stmt = text(
-                "SELECT id FROM points_of_interest WHERE place_name = :pname AND place_type = :ptype"
+                'SELECT id FROM points_of_interest WHERE "name" = :pname AND "type" = :ptype'
             )
             res = await session.execute(
                 check_stmt, {"pname": lm["place_name"], "ptype": lm["place_type"]}
@@ -54,8 +54,8 @@ async def seed_prominent_landmarks():
                     SET latitude = :lat,
                         longitude = :lng,
                         geom = ST_SetSRID(ST_MakePoint(:lng, :lat), 4326),
-                        full_address = :addr,
-                        category_group = :cat
+                        address = :addr,
+                        category = :cat
                     WHERE id = :id
                 """)
                 await session.execute(
@@ -77,10 +77,10 @@ async def seed_prominent_landmarks():
 
             insert_stmt = text("""
                 INSERT INTO points_of_interest (
-                    place_name,
-                    place_type,
-                    category_group,
-                    full_address,
+                    "name",
+                    "type",
+                    category,
+                    address,
                     latitude,
                     longitude,
                     geom,

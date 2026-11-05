@@ -130,6 +130,47 @@ async def metrics() -> PlainTextResponse:
     )
 
 
+@system_router.get("/health/terrain", tags=["Health & System"])
+async def health_terrain(request: Request) -> dict[str, Any]:
+    """Check self-hosted Terrain-RGB MBTiles elevation tile status."""
+    from jod562_gis_backend.core.config import get_settings
+    from jod562_gis_backend.services.terrain_tiles import get_terrain_tile_service
+
+    request_id = getattr(request.state, "request_id", None)
+    settings = get_settings()
+    service = get_terrain_tile_service(settings=settings)
+    return success_response(
+        {
+            "status": "ok" if service.is_available else "offline",
+            "mbtiles_path": settings.TERRAIN_MBTILES_PATH,
+            "max_zoom": settings.TERRAIN_MAX_ZOOM,
+        },
+        request_id=request_id,
+    ).model_dump()
+
+
+@system_router.get("/health/elevation", tags=["Health & System"])
+async def health_elevation(request: Request) -> dict[str, Any]:
+    """Check status of hybrid elevation service and Valhalla circuit breaker."""
+    from jod562_gis_backend.core.config import get_settings
+    from jod562_gis_backend.services.elevation import get_elevation_service
+    from jod562_gis_backend.services.terrain_tiles import get_terrain_tile_service
+
+    request_id = getattr(request.state, "request_id", None)
+    settings = get_settings()
+    terrain_svc = get_terrain_tile_service(settings=settings)
+    elev_svc = get_elevation_service(settings=settings, terrain_service=terrain_svc)
+    return success_response(
+        {
+            "status": "ok",
+            "circuit_breaker_open": elev_svc._circuit_open,
+            "terrain_mbtiles_available": terrain_svc.is_available,
+            "valhalla_url": settings.VALHALLA_URL,
+        },
+        request_id=request_id,
+    ).model_dump()
+
+
 @system_router.get("/favicon.ico", include_in_schema=False)
 async def favicon() -> Response:
     return Response(status_code=204)

@@ -113,24 +113,28 @@ async def test_tilejson_endpoint():
 @pytest.mark.asyncio
 async def test_style_endpoint():
     mock_service = MagicMock()
-    mock_service.get_style_json.return_value = {
-        "version": 8,
-        "name": "JOD562 Basemap",
-        "sources": {
-            "jod562": {
-                "type": "vector",
-                "tiles": ["http://test/v1/tiles/{z}/{x}/{y}.pbf?api_key=secret_123"],
-            }
-        },
-        "layers": [
-            {
-                "id": "states-fill",
-                "type": "fill",
-                "source": "jod562",
-                "source-layer": "states",
-            }
-        ],
-    }
+    mock_service.get_style_json = AsyncMock(
+        return_value={
+            "version": 8,
+            "name": "JOD562 Basemap",
+            "sources": {
+                "jod562": {
+                    "type": "vector",
+                    "tiles": [
+                        "http://test/v1/tiles/{z}/{x}/{y}.pbf?api_key=secret_123"
+                    ],
+                }
+            },
+            "layers": [
+                {
+                    "id": "states-fill",
+                    "type": "fill",
+                    "source": "jod562",
+                    "source-layer": "states",
+                }
+            ],
+        }
+    )
 
     app.dependency_overrides[get_map_tile_service] = lambda: mock_service
 
@@ -216,9 +220,15 @@ async def test_geojson_layer_invalid_bbox():
         assert res.status_code == 400
 
 
-def test_map_tile_service_tilejson_logic():
+@pytest.mark.asyncio
+async def test_map_tile_service_tilejson_logic():
+    from pathlib import Path
+
     dummy_db = AsyncMock()
     dummy_redis = AsyncMock()
+    dummy_redis.get.return_value = Path(
+        "src/jod562_gis_backend/static/default_styles/light.json"
+    ).read_text(encoding="utf-8")
     service = MapTileService(db=dummy_db, redis=dummy_redis)
 
     tj_all = service.get_tilejson("http://localhost:8000/v1/tiles")
@@ -236,7 +246,7 @@ def test_map_tile_service_tilejson_logic():
         == "http://localhost:8000/v1/tiles/{z}/{x}/{y}.pbf?layer=states"
     )
 
-    style = service.get_style_json(
+    style = await service.get_style_json(
         "http://localhost:8000/v1/tiles", api_key="secret_key"
     )
     assert (
@@ -250,7 +260,7 @@ def test_map_tile_service_tilejson_logic():
     assert "glyphs" in style
     assert (
         style["glyphs"]
-        == "http://localhost:8000/v1/tiles/fonts/{fontstack}/{range}.pbf?v=4"
+        == "http://localhost:8000/v1/tiles/fonts/{fontstack}/{range}.pbf?v=9"
     )
 
 
@@ -825,3 +835,62 @@ async def test_single_flight_tile_deduplication():
 
         # Martin upstream should have been called only ONCE!
         assert mock_get.call_count == 1
+
+
+def test_road_direction_layers_in_styles():
+    """Verify road direction arrows are present, theme-adaptive, and properly formatted."""
+    import json
+    from pathlib import Path
+
+    defaults_dir = Path("src/jod562_gis_backend/static/default_styles")
+
+    expected_colors = {
+        "light": "#8a96a0",
+        "dark": "#64748b",
+        "satellite-hybrid": "#94a3b8",
+        "topo": "#8a96a0",
+    }
+
+    for theme in ["light", "dark", "satellite-hybrid", "topo"]:
+        style = json.loads((defaults_dir / f"{theme}.json").read_text(encoding="utf-8"))
+        major_dir = next(
+            (ly for ly in style["layers"] if ly["id"] == "roads-direction-major"), None
+        )
+        local_dir = next(
+            (ly for ly in style["layers"] if ly["id"] == "roads-direction-local"), None
+        )
+
+        assert major_dir is not None, f"roads-direction-major missing in {theme}"
+        assert local_dir is not None, f"roads-direction-local missing in {theme}"
+
+        # Zoom thresholds (subtle starting at street level z >= 16)
+        assert major_dir["minzoom"] == 16
+        assert local_dir["minzoom"] == 16
+
+        # Symbol placement on lines
+        for lyr in [major_dir, local_dir]:
+            assert lyr["type"] == "symbol"
+            assert lyr["source-layer"] == "road_networks"
+            assert lyr["layout"]["symbol-placement"] == "line"
+            assert lyr["layout"]["symbol-spacing"] == 200
+            assert lyr["layout"]["text-rotation-alignment"] == "map"
+            assert lyr["layout"]["text-keep-upright"] is False
+            assert lyr["layout"]["text-allow-overlap"] is False
+            assert lyr["layout"]["text-ignore-placement"] is False
+            assert lyr["layout"]["text-anchor"] == "center"
+            assert lyr["layout"]["text-offset"] == [0, 0]
+            assert lyr["layout"]["text-font"] == ["Open Sans Bold"]
+            assert lyr["paint"]["text-color"] == expected_colors[theme]
+
+            # Expression checks
+            expr = lyr["layout"]["text-field"]
+            assert expr[0] == "match"
+            # Bidirectional check: 'no', '0', 'b' -> empty string (no two-way arrows, Google Maps style)
+            assert expr[2] == ["no", "0", "b", "both", "false", "n"]
+            assert expr[3] == ""
+            # Forward check: 'yes', '1', 'forward' -> chevron >
+            assert expr[4] == ["yes", "1", "true", "forward", "f", "y"]
+            assert expr[5] == ">"
+            # Backward check: '-1', 'backward' -> chevron <
+            assert expr[6] == ["-1", "backward", "reverse", "against", "r"]
+            assert expr[7] == "<"

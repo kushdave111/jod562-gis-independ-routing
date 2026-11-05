@@ -254,6 +254,10 @@ class RouteDirectionsRequest(BaseModel):
         default=None,
         description="Optional saved personal vehicle ID from common.user_vehicles for auto-profile & EV tuning",
     )
+    elevation: bool = Field(
+        default=False,
+        description="Whether to compute elevation profile metrics (ascent, descent, grade)",
+    )
 
 
 class RouteAlternative(BaseModel):
@@ -324,6 +328,15 @@ class RouteDirectionsResponse(BaseModel):
     )
     pudo_routing_applied: bool = Field(
         False, description="Whether Dual-Coordinate PUDO was applied"
+    )
+    ascent_meters: float | None = Field(
+        default=None, description="Total vertical climb in meters along route"
+    )
+    descent_meters: float | None = Field(
+        default=None, description="Total vertical descent in meters along route"
+    )
+    steep_grade_warning: bool | None = Field(
+        default=None, description="True if any route segment has an incline >= 10%"
     )
     alternatives: list[RouteAlternative] = Field(
         default_factory=list,

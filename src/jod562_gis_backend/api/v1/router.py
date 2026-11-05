@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from jod562_gis_backend.api.v1.endpoints import (
+    elevation,
     fleet,
     geocode,
     internal,
@@ -74,6 +75,12 @@ api_v1_router.include_router(
     fleet.router,
     prefix="/fleet",
     tags=["Fleet Engine"],
+)
+
+api_v1_router.include_router(
+    elevation.router,
+    prefix="/elevation",
+    tags=["Elevation & 3D Terrain"],
 )
 
 api_v1_router.include_router(

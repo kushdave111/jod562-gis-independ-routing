@@ -10,7 +10,7 @@ services:
     ports:
       - "127.0.0.1:8012:8002"
     environment:
-      - build_elevation=False
+      - build_elevation=${BUILD_ELEVATION:-True}
       - build_admins=True
       - build_time_zones=True
       - force_rebuild=False
@@ -19,6 +19,7 @@ services:
     volumes:
       - ./docker/routing/data/valhalla:/custom_files
       - ./docker/routing/valhalla.json:/custom_files/valhalla.json
+      - ${DEM_DATA_PATH:-D:/sharing/DEM/India_DEM}:/custom_files/elevation_data:ro
     healthcheck:
       test: [ "CMD-SHELL", "curl -f http://localhost:8002/status || exit 1" ]
       interval: 15s

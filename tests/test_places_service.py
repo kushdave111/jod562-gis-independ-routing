@@ -13,6 +13,7 @@ from jod562_gis_backend.repositories.places import PlacesRepository
 from jod562_gis_backend.schemas.common import Coordinate
 from jod562_gis_backend.schemas.places import (
     GeocodeCandidate,
+    POIResponse,
     POISearchRequest,
     ReverseGeocodeResponse,
 )
@@ -526,8 +527,14 @@ def test_build_poi_conditions_includes_full_address():
     )
     assert len(poi_conds) == 1
     sql_str = str(poi_conds[0]).lower()
-    assert "points_of_interest.place_name" in sql_str
-    assert "points_of_interest.full_address" in sql_str
+    assert (
+        "points_of_interest.name" in sql_str
+        or "points_of_interest.place_name" in sql_str
+    )
+    assert (
+        "points_of_interest.address" in sql_str
+        or "points_of_interest.full_address" in sql_str
+    )
 
     # 2. PoiBuilding
     bld_conds = repo._build_poi_conditions(
@@ -542,6 +549,147 @@ def test_build_poi_conditions_includes_full_address():
     bld_sql_str = str(bld_conds[0]).lower()
     assert "pois_buildings.place_name" in bld_sql_str
     assert "pois_buildings.full_address" in bld_sql_str
+
+
+def test_poi_32_columns_response_mapping():
+    """Verify that POIResponse properly serializes all 32 POI fields, state partitioning, and text fields."""
+    from jod562_gis_backend.schemas.places import POIResponse
+
+    raw_data = {
+        "id": 101,
+        "state_code": "GJ",
+        "place_id": "poi_custom_101",
+        "name": "Grand Palace Hotel",
+        "category": "Hospitality",
+        "subcategories": "Hotel, Resort, Spa",
+        "type": "Luxury Hotel",
+        "priority": 5,
+        "min_zoom": 12,
+        "display_on_map": True,
+        "is_custom": True,
+        "price_rate": "$$$",
+        "rating_value": 4.75,
+        "review_count": 250,
+        "address": "45 Heritage Way, Vadodara",
+        "phone": "+91 265 1234567",
+        "website": "https://grandpalace.example.com",
+        "hours": "Monday: Open 24 hours | Tuesday: Open 24 hours | Wednesday: Open 24 hours",
+        "latitude": 22.3072,
+        "longitude": 73.1812,
+        "emails": "woknbowl9@gmail.com,woknbowl9@gmail.com",
+        "socials": {
+            "facebook": "https://www.facebook.com/etimesofficial/",
+            "twitter": "https://twitter.com/etimes",
+            "youtube": "https://www.youtube.com/c/ETimes",
+            "instagram": "https://www.instagram.com/etimes/",
+            "linkedin": "https://www.linkedin.com/company/timesofindia/",
+        },
+        "check_in_time": "14:00",
+        "check_out_time": "11:00",
+        "transit_info": {"nearest_bus_stop": "Sayajigunj Junction"},
+        "location": {"lat": 22.3072, "lng": 73.1812},
+        "status": "active",
+        "created_by": "admin",
+        "updated_by": "editor",
+        "qc_status": "passed",
+    }
+    response = POIResponse.model_validate(raw_data)
+    assert response.id == 101
+    assert response.state_code == "GJ"
+    assert response.name == "Grand Palace Hotel"
+    assert response.place_name == "Grand Palace Hotel"
+    assert response.category == "Hospitality"
+    assert response.category_group == "Hospitality"
+    assert response.type == "Luxury Hotel"
+    assert response.place_type == "Luxury Hotel"
+    assert response.address == "45 Heritage Way, Vadodara"
+    assert response.full_address == "45 Heritage Way, Vadodara"
+    assert response.phone == "+91 265 1234567"
+    assert response.contact_number == "+91 265 1234567"
+    assert response.subcategories == "Hotel, Resort, Spa"
+    assert response.priority == 5
+    assert response.min_zoom == 12
+    assert response.display_on_map is True
+    assert response.is_custom is True
+    assert response.price_rate == "$$$"
+    assert float(response.rating_value) == 4.75
+    assert response.review_count == 250
+    assert (
+        response.hours
+        == "Monday: Open 24 hours | Tuesday: Open 24 hours | Wednesday: Open 24 hours"
+    )
+    assert response.emails == "woknbowl9@gmail.com,woknbowl9@gmail.com"
+    assert response.socials["facebook"] == "https://www.facebook.com/etimesofficial/"
+    assert (
+        response.socials["linkedin"] == "https://www.linkedin.com/company/timesofindia/"
+    )
+    assert response.check_in_time == "14:00"
+    assert response.check_out_time == "11:00"
+    assert response.transit_info == {"nearest_bus_stop": "Sayajigunj Junction"}
+    assert response.qc_status == "passed"
+
+
+def test_poi_response_handles_json_and_array_edge_cases():
+    """Verify POIResponse tolerates stringified '[]', empty lists, and stringified JSON objects."""
+    base_data = {
+        "id": 102,
+        "state_code": "GJ",
+        "name": "Edge Case POI",
+        "location": {"lat": 22.3, "lng": 73.1},
+    }
+
+    # Stringified '[]' from DB / ingestion script
+    resp1 = POIResponse.model_validate(
+        {**base_data, "transit_info": "[]", "socials": "[]"}
+    )
+    assert resp1.transit_info is None
+    assert resp1.socials is None
+
+    # Empty list []
+    resp2 = POIResponse.model_validate({**base_data, "transit_info": [], "socials": []})
+    assert resp2.transit_info is None
+    assert resp2.socials is None
+
+    # Stringified JSON dict
+    resp3 = POIResponse.model_validate(
+        {
+            **base_data,
+            "transit_info": '{"metro_station": "Central"}',
+            "socials": '{"twitter": "@handle"}',
+        }
+    )
+    assert resp3.transit_info == {"metro_station": "Central"}
+    assert resp3.socials == {"twitter": "@handle"}
+
+    # List of transit entries
+    resp4 = POIResponse.model_validate(
+        {
+            **base_data,
+            "transit_info": [{"route": 101, "name": "Bus Stop A"}],
+        }
+    )
+    assert resp4.transit_info == [{"route": 101, "name": "Bus Stop A"}]
+
+    # Subcategories and emails as lists or '[]'
+    resp5 = POIResponse.model_validate(
+        {
+            **base_data,
+            "subcategories": ["Hotel", "Spa"],
+            "emails": ["info@hotel.com", "booking@hotel.com"],
+        }
+    )
+    assert resp5.subcategories == "Hotel, Spa"
+    assert resp5.emails == "info@hotel.com, booking@hotel.com"
+
+    resp6 = POIResponse.model_validate(
+        {
+            **base_data,
+            "subcategories": "[]",
+            "emails": "[]",
+        }
+    )
+    assert resp6.subcategories is None
+    assert resp6.emails is None
 
 
 @pytest.mark.asyncio
