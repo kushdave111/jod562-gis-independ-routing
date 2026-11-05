@@ -58,9 +58,10 @@ async def test_style_json_sprite_and_poi_layers():
 
             layers = [layer["id"] for layer in data.get("layers", [])]
             # Verify POI layers
-            assert "pois-transit-landmarks" in layers
-            assert "pois-commercial" in layers
-            assert "pois-local" in layers
+            assert "pois-priority-landmarks" in layers
+            assert "pois-general" in layers
+            assert "pois-dense-close" in layers
+            assert "pois-toilets" in layers
 
             # Verify road casing layers
             assert "roads-local-casing" in layers

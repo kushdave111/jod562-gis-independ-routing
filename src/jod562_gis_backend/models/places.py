@@ -1,7 +1,10 @@
+from decimal import Decimal
+
 from geoalchemy2 import Geometry
 from geoalchemy2.elements import WKBElement
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Float,
     Index,
@@ -11,7 +14,8 @@ from sqlalchemy import (
     String,
     Text,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, synonym
 
 from jod562_gis_backend.db.base import Base, BigIntPrimaryKeyMixin, GISAuditMixin
 
@@ -108,24 +112,26 @@ class PlaceName(GISAuditMixin, Base):
     )
 
 
-class PointOfInterest(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
+class PointOfInterest(GISAuditMixin, Base):
     __tablename__ = "points_of_interest"
     __table_args__ = (
+        PrimaryKeyConstraint("id", "state_code", name="pk_points_of_interest"),
+        Index("idx_pois_state_code", "state_code"),
         Index("idx_pois_place_id", "place_id"),
-        Index("idx_pois_category_group", "category_group"),
-        Index("idx_pois_place_type", "place_type"),
+        Index("idx_pois_category", "category"),
+        Index("idx_pois_type", "type"),
         Index("idx_pois_geom", "geom", postgresql_using="gist"),
         Index(
             "idx_pois_name_trgm",
-            "place_name",
+            "name",
             postgresql_using="gin",
-            postgresql_ops={"place_name": "gin_trgm_ops"},
+            postgresql_ops={"name": "gin_trgm_ops"},
         ),
         Index(
             "idx_pois_address_trgm",
-            "full_address",
+            "address",
             postgresql_using="gin",
-            postgresql_ops={"full_address": "gin_trgm_ops"},
+            postgresql_ops={"address": "gin_trgm_ops"},
         ),
         CheckConstraint(
             "latitude IS NULL OR (latitude >= -90.0 AND latitude <= 90.0)",
@@ -135,21 +141,62 @@ class PointOfInterest(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
             "longitude IS NULL OR (longitude >= -180.0 AND longitude <= 180.0)",
             name="ck_pois_lon_range",
         ),
-        {"comment": "Points of Interest with address, contact, and category metadata"},
+        {
+            "postgresql_partition_by": "LIST (state_code)",
+            "comment": "Points of Interest with address, contact, and category metadata, partitioned by state",
+        },
     )
 
-    place_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    id: Mapped[int] = mapped_column(BigInteger, autoincrement=True, sort_order=-100)
+    state_code: Mapped[str] = mapped_column(String(10), nullable=False, default="IN")
+    place_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    name: Mapped[str | None] = mapped_column("name", Text, nullable=True)
+    category: Mapped[str | None] = mapped_column(Text, nullable=True)
+    subcategories: Mapped[str | None] = mapped_column(Text, nullable=True)
+    type: Mapped[str | None] = mapped_column("type", Text, nullable=True)
+    priority: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, default=0, server_default="0"
+    )
+    min_zoom: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, default=11, server_default="11"
+    )
+    display_on_map: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True, default=True, server_default="true"
+    )
+    is_custom: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True, default=False, server_default="false"
+    )
+    price_rate: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rating_value: Mapped[Decimal | None] = mapped_column(
+        Numeric(precision=3, scale=2), nullable=True
+    )
+    review_count: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, default=0, server_default="0"
+    )
+    address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    phone: Mapped[str | None] = mapped_column(Text, nullable=True)
+    website: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hours: Mapped[str | None] = mapped_column(Text, nullable=True)
     latitude: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
-    place_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    place_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    full_address: Mapped[str | None] = mapped_column(Text, nullable=True)
-    contact_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    website: Mapped[str | None] = mapped_column(Text, nullable=True)
-    category_group: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    emails: Mapped[str | None] = mapped_column(Text, nullable=True)
+    socials: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    check_in_time: Mapped[str | None] = mapped_column(Text, nullable=True)
+    check_out_time: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transit_info: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     geom: Mapped[WKBElement] = mapped_column(
         Geometry("POINT", srid=4326, spatial_index=False), nullable=False
     )
+    qc_status: Mapped[str | None] = mapped_column(
+        String(50), nullable=True, default="passed", server_default="'passed'"
+    )
+
+    # Backward compatibility synonyms
+    place_name = synonym("name")
+    place_type = synonym("type")
+    category_group = synonym("category")
+    full_address = synonym("address")
+    contact_number = synonym("phone")
 
 
 class PoiBuilding(BigIntPrimaryKeyMixin, GISAuditMixin, Base):

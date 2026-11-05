@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -16,6 +17,7 @@ from jod562_gis_backend.schemas.map_tiles import (
 from jod562_gis_backend.services.fonts import FontGlyphServiceDep
 from jod562_gis_backend.services.map_tiles import MapTileServiceDep
 from jod562_gis_backend.services.satellite_tiles import SatelliteTileServiceDep
+from jod562_gis_backend.services.terrain_tiles import TerrainTileServiceDep
 
 router = APIRouter()
 
@@ -166,6 +168,10 @@ async def get_style_metadata(
             description="Enable 3D extruded building footprints (default is false/hidden)"
         ),
     ] = False,
+    terrain_3d: Annotated[
+        bool,
+        Query(description="Enable 3D terrain elevation mesh (MapLibre setTerrain)"),
+    ] = False,
     api_key: Annotated[
         str | None,
         Query(description="Optional API key to embed in tile URLs"),
@@ -183,11 +189,12 @@ async def get_style_metadata(
     if resolved_api_key:
         resolved_api_key = resolved_api_key.strip()
     chosen_style = (style_id or style or "light").removesuffix(".json").strip()
-    return service.get_style_json(
+    return await service.get_style_json(
         base_url=base_url,
         api_key=resolved_api_key,
         style_id=chosen_style,
         buildings_3d=buildings_3d,
+        terrain_3d=terrain_3d,
     )
 
 
@@ -290,6 +297,7 @@ async def get_layer_geojson(
 @router.get("/{z}/{x}/{y}.pbf", response_class=Response)
 @router.get("/{z}/{x}/{y}.mvt", response_class=Response)
 async def get_vector_mvt_tile(
+    request: Request,
     z: int,
     x: int,
     y: int,
@@ -309,12 +317,14 @@ async def get_vector_mvt_tile(
         target_layer, z, x, y, watermarked=is_watermarked
     )
 
+    etag = f'"{hashlib.md5(tile_bytes).hexdigest()}"' if tile_bytes else '""'
     cache_control = (
         "no-cache, must-revalidate" if is_watermarked else "public, max-age=86400"
     )
     headers = {
         "Content-Type": "application/x-protobuf",
         "Cache-Control": cache_control,
+        "ETag": etag,
         "X-Tile-Engine": engine,
         "X-Tile-Hit": "true" if is_hit else "false",
         "X-Tile-Watermarked": "true" if is_watermarked else "false",
@@ -322,6 +332,10 @@ async def get_vector_mvt_tile(
 
     if not tile_bytes:
         return Response(content=b"", status_code=204, headers=headers)
+
+    if_none_match = request.headers.get("if-none-match")
+    if if_none_match and if_none_match == etag:
+        return Response(status_code=304, headers=headers)
 
     return Response(content=tile_bytes, status_code=200, headers=headers)
 
@@ -375,5 +389,69 @@ async def get_satellite_raster_tile(
         "Cache-Control": cache_control,
         "X-Tile-Engine": "mbtiles",
         "X-Tile-Watermarked": "true" if is_watermarked else "false",
+    }
+    return Response(content=tile_bytes, status_code=200, headers=headers)
+
+
+@router.get("/terrain/tilejson.json")
+@router.get("/terrain/tilejson")
+async def get_terrain_tilejson(
+    request: Request,
+    service: TerrainTileServiceDep,
+) -> dict[str, Any]:
+    """Return TileJSON 3.0.0 specification for MapLibre 3D Terrain & Hillshading."""
+    base_url = str(request.base_url).rstrip("/") + "/v1/tiles"
+    return {
+        "tilejson": "3.0.0",
+        "name": "JOD562 India 3D Terrain-RGB",
+        "format": "webp",
+        "minzoom": service.min_zoom,
+        "maxzoom": service.max_zoom,
+        "bounds": [68.1, 6.7, 97.4, 35.7],
+        "tiles": [f"{base_url}/terrain/{{z}}/{{x}}/{{y}}.webp"],
+    }
+
+
+@router.get("/terrain/{z}/{x}/{y}", response_class=Response)
+@router.get("/terrain/{z}/{x}/{y}.webp", response_class=Response)
+@router.get("/terrain/{z}/{x}/{y}.png", response_class=Response)
+async def get_terrain_raster_tile(
+    request: Request,
+    z: int,
+    x: int,
+    y: str,
+    service: TerrainTileServiceDep,
+) -> Response:
+    """Return self-hosted Mapbox Terrain-RGB raster elevation tile.
+
+    Dual-format: Lossless WebP (default) or PNG on-the-fly.
+    Used by MapLibre GL for true 3D terrain extrusion and dynamic GPU hillshading.
+    """
+    clean_y_str = y.split(".")[0]
+    try:
+        parsed_y = int(clean_y_str)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid tile coordinate y")
+
+    ext = y.split(".")[-1].lower() if "." in y else ""
+    path = request.url.path.lower()
+    accept = request.headers.get("accept", "").lower()
+
+    if ext == "png" or path.endswith(".png") or "image/png" in accept:
+        requested_format = "png"
+    else:
+        requested_format = "webp"
+
+    tile_bytes, media_type = await service.get_tile(
+        z=z, x=x, y=parsed_y, format_type=requested_format
+    )
+
+    if not tile_bytes:
+        return Response(content=b"", status_code=204)
+
+    headers = {
+        "Content-Type": media_type,
+        "Cache-Control": "public, max-age=604800",
+        "X-Tile-Engine": "terrain-mbtiles",
     }
     return Response(content=tile_bytes, status_code=200, headers=headers)

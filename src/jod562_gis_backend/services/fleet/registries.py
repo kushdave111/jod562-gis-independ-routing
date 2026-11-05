@@ -39,6 +39,7 @@ from jod562_gis_backend.schemas.fleet import (
 )
 from jod562_gis_backend.services.fleet.audit import record_audit_log
 from jod562_gis_backend.services.fleet.dispatch import haversine_distance_meters
+from jod562_gis_backend.services.fleet.telemetry import sync_driver_redis_state
 from jod562_gis_backend.services.fleet.webhooks import dispatch_webhook_event
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,7 @@ async def create_driver(
     )
     session.add(driver)
     await session.flush()
+    await session.refresh(driver)
 
     await record_audit_log(
         session,
@@ -94,11 +96,13 @@ async def create_driver(
         actor_role=actor_role,
         new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
     )
+    driver_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+    driver_dict["driver_id"] = str(driver.id)
     _dispatch_bg_webhook(
         session,
         org_id,
         "driver.created",
-        DriverResponse.model_validate(driver).model_dump(mode="json"),
+        driver_dict,
     )
     return driver
 
@@ -138,6 +142,8 @@ async def create_drivers_batch(
         created_drivers.append(driver)
 
     await session.flush()
+    for driver in created_drivers:
+        await session.refresh(driver)
 
     for driver in created_drivers:
         await record_audit_log(
@@ -153,11 +159,13 @@ async def create_drivers_batch(
                 "phone": driver.phone,
             },
         )
+        driver_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+        driver_dict["driver_id"] = str(driver.id)
         _dispatch_bg_webhook(
             session,
             org_id,
             "driver.created",
-            DriverResponse.model_validate(driver).model_dump(mode="json"),
+            driver_dict,
         )
 
     return created_drivers
@@ -200,6 +208,7 @@ async def update_driver(
     actor_id: str | None = None,
     actor_role: str | None = None,
     org_id: str | None = None,
+    redis: Redis | None = None,
 ) -> Driver:
     """Update driver details or operational status."""
     driver = await get_driver(session, driver_id)
@@ -217,6 +226,16 @@ async def update_driver(
         driver.metadata_json = data.metadata_json
 
     await session.flush()
+    await session.refresh(driver)
+    if redis and org_id and data.status is not None:
+        await sync_driver_redis_state(
+            redis=redis,
+            org_id=org_id,
+            driver_id=driver.id,
+            status=driver.status,
+            vehicle_id=driver.current_vehicle_id,
+            driver_name=driver.name,
+        )
     await record_audit_log(
         session,
         entity_type="driver",
@@ -228,6 +247,7 @@ async def update_driver(
         new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
     )
     driver_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+    driver_dict["driver_id"] = str(driver.id)
     _dispatch_bg_webhook(session, org_id, "driver.updated", driver_dict)
     if data.status is not None and data.status != old_state["status"]:
         _dispatch_bg_webhook(
@@ -250,6 +270,7 @@ async def replace_driver(
     actor_id: str | None = None,
     actor_role: str | None = None,
     org_id: str | None = None,
+    redis: Redis | None = None,
 ) -> Driver:
     """Full replacement update of driver specifications."""
     driver = await get_driver(session, driver_id)
@@ -262,6 +283,16 @@ async def replace_driver(
     driver.metadata_json = data.metadata_json or {}
 
     await session.flush()
+    await session.refresh(driver)
+    if redis and org_id:
+        await sync_driver_redis_state(
+            redis=redis,
+            org_id=org_id,
+            driver_id=driver.id,
+            status=driver.status,
+            vehicle_id=driver.current_vehicle_id,
+            driver_name=driver.name,
+        )
     await record_audit_log(
         session,
         entity_type="driver",
@@ -273,6 +304,7 @@ async def replace_driver(
         new_state={"status": driver.status, "name": driver.name, "phone": driver.phone},
     )
     driver_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+    driver_dict["driver_id"] = str(driver.id)
     _dispatch_bg_webhook(session, org_id, "driver.updated", driver_dict)
     if data.status != old_state["status"]:
         _dispatch_bg_webhook(
@@ -294,6 +326,7 @@ async def delete_driver(
     actor_id: str | None = None,
     actor_role: str | None = None,
     org_id: str | None = None,
+    redis: Redis | None = None,
 ) -> Driver:
     """Deactivate/delete driver and unpair from current vehicle."""
     driver = await get_driver(session, driver_id)
@@ -302,6 +335,17 @@ async def delete_driver(
     driver.status = "inactive"
     driver.current_vehicle_id = None
     await session.flush()
+    await session.refresh(driver)
+    if redis and org_id:
+        await sync_driver_redis_state(
+            redis=redis,
+            org_id=org_id,
+            driver_id=driver.id,
+            status="inactive",
+            clear_vehicle=True,
+            clear_trip=True,
+            driver_name=driver.name,
+        )
 
     await record_audit_log(
         session,
@@ -313,11 +357,13 @@ async def delete_driver(
         old_state={"status": old_status},
         new_state={"status": "inactive"},
     )
+    del_dict = DriverResponse.model_validate(driver).model_dump(mode="json")
+    del_dict["driver_id"] = str(driver.id)
     _dispatch_bg_webhook(
         session,
         org_id,
         "driver.deleted",
-        DriverResponse.model_validate(driver).model_dump(mode="json"),
+        del_dict,
     )
     return driver
 
@@ -329,6 +375,7 @@ async def pair_driver_vehicle(
     actor_id: str | None = None,
     actor_role: str | None = None,
     org_id: str | None = None,
+    redis: Redis | None = None,
 ) -> Driver:
     """Assign an active fleet vehicle to a driver for a shift, unpairing previous assignments."""
     driver = await get_driver(session, driver_id)
@@ -365,12 +412,30 @@ async def pair_driver_vehicle(
                 "previous_vehicle_id": str(vehicle_id),
             },
         )
+        if redis and org_id:
+            await sync_driver_redis_state(
+                redis=redis,
+                org_id=org_id,
+                driver_id=other_driver.id,
+                clear_vehicle=True,
+                driver_name=other_driver.name,
+            )
 
     old_vehicle_id = (
         str(driver.current_vehicle_id) if driver.current_vehicle_id else None
     )
     driver.current_vehicle_id = vehicle.id
     await session.flush()
+    await session.refresh(driver)
+    if redis and org_id:
+        await sync_driver_redis_state(
+            redis=redis,
+            org_id=org_id,
+            driver_id=driver.id,
+            vehicle_id=vehicle.id,
+            status=driver.status,
+            driver_name=driver.name,
+        )
 
     await record_audit_log(
         session,
@@ -425,6 +490,7 @@ async def create_vehicle_brand(
     )
     session.add(brand)
     await session.flush()
+    await session.refresh(brand)
 
     await record_audit_log(
         session,
@@ -502,6 +568,7 @@ async def update_vehicle_brand(
         brand.is_active = data.is_active
 
     await session.flush()
+    await session.refresh(brand)
     await record_audit_log(
         session,
         entity_type="vehicle_brand",
@@ -551,6 +618,7 @@ async def create_vehicle_model(
     )
     session.add(model)
     await session.flush()
+    await session.refresh(model)
 
     await record_audit_log(
         session,
@@ -656,6 +724,7 @@ async def update_vehicle_model(
         model.nominal_range_km = data.nominal_range_km
 
     await session.flush()
+    await session.refresh(model)
     await record_audit_log(
         session,
         entity_type="vehicle_model",
@@ -721,6 +790,7 @@ async def create_vehicle(
     session.add(vehicle)
     try:
         await session.flush()
+        await session.refresh(vehicle)
     except IntegrityError as e:
         raise ConflictError(f"Vehicle plate {data.plate_number} already exists") from e
 
@@ -802,6 +872,8 @@ async def create_vehicles_batch(
 
     try:
         await session.flush()
+        for veh in created_vehicles:
+            await session.refresh(veh)
     except IntegrityError as e:
         raise ConflictError("Vehicle plate conflict during batch insert") from e
 
@@ -911,6 +983,7 @@ async def update_vehicle(
         vehicle.is_active = data.is_active
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="vehicle",
@@ -976,6 +1049,7 @@ async def replace_vehicle(
     vehicle.maintenance_flags = data.maintenance_flags or {}
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="vehicle",
@@ -1026,6 +1100,7 @@ async def delete_vehicle(
         )
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="vehicle",
@@ -1084,6 +1159,10 @@ async def get_vehicle_history(
     # 2. Paginated trip slice
     stmt = (
         select(Trip)
+        .options(
+            selectinload(Trip.waypoints),
+            selectinload(Trip.driver),
+        )
         .where(Trip.vehicle_id == vehicle_id)
         .order_by(Trip.created_at.desc())
     )
@@ -1117,11 +1196,22 @@ async def assign_vehicle_tasks(
     if not vehicle.is_active:
         raise ConflictError(f"Vehicle {vehicle.plate_number} is inactive")
 
-    stmt = select(Driver).where(Driver.current_vehicle_id == vehicle_id)
+    stmt = (
+        select(Driver)
+        .options(selectinload(Driver.vehicle))
+        .where(Driver.current_vehicle_id == vehicle_id)
+    )
     res = await session.execute(stmt)
     paired_driver = res.scalar_one_or_none()
 
-    task_stmt = select(Task).where(Task.id.in_(task_ids))
+    task_stmt = (
+        select(Task)
+        .options(
+            selectinload(Task.driver),
+            selectinload(Task.vehicle),
+        )
+        .where(Task.id.in_(task_ids))
+    )
     t_res = await session.execute(task_stmt)
     tasks = list(t_res.scalars().all())
     if not tasks:
@@ -1147,6 +1237,8 @@ async def assign_vehicle_tasks(
             },
         )
     await session.flush()
+    for task in tasks:
+        await session.refresh(task)
     return tasks
 
 
@@ -1182,6 +1274,8 @@ async def unassign_vehicle_tasks(
             details={"vehicle_id": str(vehicle_id)},
         )
     await session.flush()
+    for task in tasks:
+        await session.refresh(task)
     return tasks
 
 

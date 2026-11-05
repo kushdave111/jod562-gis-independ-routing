@@ -95,6 +95,7 @@ from jod562_gis_backend.services.fleet.telemetry import (
     get_driver_live_location,
     get_org_live_locations,
     ingest_telemetry_batch,
+    sync_driver_redis_state,
 )
 from jod562_gis_backend.services.fleet.webhooks import (
     create_webhook,
@@ -190,6 +191,7 @@ __all__ = [
     "seed_default_vehicle_catalog",
     "send_test_webhook",
     "suggest_vehicles_for_task",
+    "sync_driver_redis_state",
     "transition_task_status",
     "trigger_sos_alert",
     "unassign_delivery_vehicle",

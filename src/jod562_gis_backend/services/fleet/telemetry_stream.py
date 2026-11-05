@@ -10,6 +10,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from jod562_gis_backend.db.tenant import sanitize_schema_name, set_tenant_search_path
 from jod562_gis_backend.models.fleet import Trip, TripBreadcrumb
 from jod562_gis_backend.schemas.fleet import TelemetryPoint
 from jod562_gis_backend.services.fleet.telemetry import (
@@ -48,10 +49,44 @@ async def push_telemetry_to_stream(
 
     # Deduplicate against Redis cached timestamp
     last_timestamp_epoch = 0.0
+    cached_status = None
+    cached_veh_id = None
+    cached_trip_id = None
+    cached_name = None
     try:
-        cached_ts = await redis.hget(pos_key, "timestamp_epoch")
-        if cached_ts:
-            last_timestamp_epoch = float(cached_ts)
+        cached_meta = await redis.hmget(
+            pos_key,
+            [
+                "timestamp_epoch",
+                "status",
+                "current_vehicle_id",
+                "active_trip_id",
+                "driver_name",
+            ],
+        )
+        if cached_meta and cached_meta[0]:
+            last_timestamp_epoch = float(cached_meta[0])
+        if cached_meta and len(cached_meta) > 1:
+            cached_status = (
+                cached_meta[1].decode("utf-8")
+                if isinstance(cached_meta[1], bytes)
+                else cached_meta[1]
+            )
+            cached_veh_id = (
+                cached_meta[2].decode("utf-8")
+                if isinstance(cached_meta[2], bytes)
+                else cached_meta[2]
+            )
+            cached_trip_id = (
+                cached_meta[3].decode("utf-8")
+                if isinstance(cached_meta[3], bytes)
+                else cached_meta[3]
+            )
+            cached_name = (
+                cached_meta[4].decode("utf-8")
+                if isinstance(cached_meta[4], bytes)
+                else cached_meta[4]
+            )
     except (RedisError, ValueError) as e:
         logger.debug("Redis read error during telemetry stream deduplication: %s", e)
 
@@ -72,7 +107,7 @@ async def push_telemetry_to_stream(
     latest_epoch = latest.timestamp.timestamp()
 
     # 2. Update real-time state in Redis immediately
-    pos_data = {
+    pos_data: dict[str, Any] = {
         "driver_id": str(driver_id),
         "latitude": str(latest.latitude),
         "longitude": str(latest.longitude),
@@ -82,6 +117,8 @@ async def push_telemetry_to_stream(
         "timestamp_iso": latest.timestamp.isoformat(),
         "timestamp_epoch": str(latest_epoch),
     }
+    if not cached_status or cached_status == "offline":
+        pos_data["status"] = "available"
 
     try:
         # Update Redis GEO
@@ -94,11 +131,15 @@ async def push_telemetry_to_stream(
             "type": "driver_telemetry",
             "org_id": org_id,
             "driver_id": str(driver_id),
+            "driver_name": cached_name or "",
             "latitude": latest.latitude,
             "longitude": latest.longitude,
             "speed_mps": latest.speed_mps,
             "heading_deg": latest.heading_deg,
             "accuracy_meters": latest.accuracy_meters,
+            "status": cached_status or pos_data.get("status", "available"),
+            "current_vehicle_id": cached_veh_id if cached_veh_id else None,
+            "active_trip_id": cached_trip_id if cached_trip_id else None,
             "timestamp": latest.timestamp.isoformat(),
         }
         await redis.publish(pubsub_channel, orjson.dumps(event_payload).decode("utf-8"))
@@ -174,6 +215,9 @@ async def flush_telemetry_batch(
         if not pts:
             continue
         try:
+            schema_name = sanitize_schema_name(org_id)
+            await set_tenant_search_path(session, schema_name)
+
             trip_stmt = (
                 select(Trip)
                 .where(Trip.driver_id == driver_id, Trip.status == "in_progress")

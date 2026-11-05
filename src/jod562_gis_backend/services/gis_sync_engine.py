@@ -53,6 +53,7 @@ PARTITION_PARENT_PREFIXES: tuple[str, ...] = (
     "road_networks_",
     "building_footprints_",
     "places_name_",
+    "points_of_interest_",
 )
 
 # Tables strictly protected from any modification/truncation
@@ -1017,8 +1018,16 @@ def write_sync_audit_log(
     from datetime import datetime
 
     dir_path = Path(log_dir)
-    dir_path.mkdir(parents=True, exist_ok=True)
-    audit_file = dir_path / "spatial_sync_audit.jsonl"
+    date_str = datetime.now(UTC).strftime("%Y-%m-%d")
+    if dir_path.name == "audit":
+        audit_dir = dir_path
+    elif (dir_path / "audit").exists():
+        audit_dir = dir_path / "audit"
+    else:
+        audit_dir = dir_path / date_str / "audit"
+
+    audit_dir.mkdir(parents=True, exist_ok=True)
+    audit_file = audit_dir / "spatial_sync.jsonl"
 
     total_source = sum(r.source_count for r in results)
     total_target = sum(r.target_count_after for r in results)

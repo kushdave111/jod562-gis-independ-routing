@@ -31,9 +31,42 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "RS256"
     JWT_AUDIENCE: str | None = None
     JWT_ISSUER: str | None = None
-    DEV_API_KEYS: list[str] = Field(
+    JWT_LEEWAY_SECONDS: int = 0
+    PLATFORM_API_KEYS: list[str] = Field(
         default=["jod_test_key_1", "jod_live_test_key_12345"]
     )
+
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.lower() in ("production", "prod")
+
+    @property
+    def is_staging(self) -> bool:
+        return self.ENVIRONMENT.lower() in ("staging", "stg")
+
+    @property
+    def is_local(self) -> bool:
+        return self.ENVIRONMENT.lower() in ("local", "dev", "development")
+
+    @field_validator("PLATFORM_API_KEYS", mode="before")
+    @classmethod
+    def parse_platform_api_keys(cls, v: object) -> list[str]:
+        if isinstance(v, str):
+            v_str = v.strip()
+            if not v_str:
+                return []
+            if v_str.startswith("[") and v_str.endswith("]"):
+                import json
+
+                try:
+                    parsed = json.loads(v_str)
+                    return [str(k).strip() for k in parsed if str(k).strip()]
+                except ValueError, TypeError:
+                    pass
+            return [k.strip() for k in v_str.split(",") if k.strip()]
+        if isinstance(v, (list, tuple, set)):
+            return [str(k).strip() for k in v if str(k).strip()]
+        return []
 
     @field_validator("AUTH_PUBLIC_KEYS", mode="before")
     @classmethod
@@ -121,13 +154,22 @@ class Settings(BaseSettings):
     MARTIN_CIRCUIT_BREAKER_FAILURES: int = 3
     MARTIN_CIRCUIT_BREAKER_COOLDOWN_SECONDS: float = 15.0
     MARTIN_MAX_CONCURRENT_REQUESTS: int = 20
-    MAP_TILE_CACHE_TTL_SECONDS: int = 86400  # 1 day
+    MAP_TILE_CACHE_TTL_SECONDS: int
+    MAP_STYLE_CACHE_TTL_SECONDS: int = 86400  # 24 hours; styles change rarely, invalidated explicitly on write = 86400  # 1 day
 
     # Self-Hosted Sentinel-2 Satellite Tile Configuration
     SENTINEL2_MBTILES_PATH: str | None = "data/tiles/sentinel2_india.mbtiles"
     SENTINEL2_MAX_ZOOM: int = 14
     SENTINEL2_WATERMARK_TEXT: str = "JOD562 EVALUATION ONLY"
     SENTINEL2_CACHE_TTL_SECONDS: int = 604800  # 7 days
+
+    # Self-Hosted Terrain-RGB Elevation Tile Configuration
+    TERRAIN_MBTILES_PATH: str | None = "data/tiles/terrain_india.mbtiles"
+    TERRAIN_MAX_ZOOM: int = 14
+    TERRAIN_CACHE_TTL_SECONDS: int = 604800  # 7 days
+    VALHALLA_CIRCUIT_BREAKER_FAILURES: int = 3
+    VALHALLA_CIRCUIT_BREAKER_COOLDOWN_SECONDS: float = 15.0
+    ELEVATION_SAMPLE_DEFAULT_INTERVAL_METERS: float = 100.0
 
     # Routing Engine Configurations
     VALHALLA_URL: str | None = "http://localhost:8012"
@@ -143,7 +185,6 @@ class Settings(BaseSettings):
 
     # Usage Tracking & Billing Sync
     APP_TEAM_WEBHOOK_ENDPOINT: str | None = None
-    APP_TEAM_USAGE_ENDPOINT: str | None = None
     APP_TEAM_HMAC_SECRET: str = ""
     DEFAULT_ORGANIZATION_ID: int = 1
     USAGE_BATCH_INTERVAL_SECONDS: int = 30

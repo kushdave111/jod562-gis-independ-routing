@@ -3,6 +3,7 @@ import uuid
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from jod562_gis_backend.core.exceptions import (
     BadRequestError,
@@ -88,6 +89,7 @@ async def create_delivery_vehicle(
     )
     session.add(vehicle)
     await session.flush()
+    await session.refresh(vehicle)
 
     await record_audit_log(
         session,
@@ -108,7 +110,11 @@ async def get_delivery_vehicle(
     session: AsyncSession, delivery_vehicle_id: uuid.UUID
 ) -> DeliveryVehicle:
     """Fetch delivery vehicle by UUID."""
-    stmt = select(DeliveryVehicle).where(DeliveryVehicle.id == delivery_vehicle_id)
+    stmt = (
+        select(DeliveryVehicle)
+        .options(selectinload(DeliveryVehicle.vehicle))
+        .where(DeliveryVehicle.id == delivery_vehicle_id)
+    )
     res = await session.execute(stmt)
     vehicle = res.scalar_one_or_none()
     if not vehicle:
@@ -126,7 +132,11 @@ async def list_delivery_vehicles(
     offset: int = 0,
 ) -> tuple[list[DeliveryVehicle], PaginationMeta]:
     """Retrieve delivery vehicles matching optional active and class filters with pagination."""
-    stmt = select(DeliveryVehicle).order_by(DeliveryVehicle.created_at.desc())
+    stmt = (
+        select(DeliveryVehicle)
+        .options(selectinload(DeliveryVehicle.vehicle))
+        .order_by(DeliveryVehicle.created_at.desc())
+    )
     if is_active is not None:
         stmt = stmt.where(DeliveryVehicle.is_active == is_active)
     if vehicle_class:
@@ -161,6 +171,7 @@ async def replace_delivery_vehicle(
     vehicle.metadata_json = data.metadata_json or {}
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="delivery_vehicle",
@@ -217,6 +228,7 @@ async def update_delivery_vehicle(
         vehicle.metadata_json = data.metadata_json
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="delivery_vehicle",
@@ -244,6 +256,7 @@ async def delete_delivery_vehicle(
     vehicle.is_active = False
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="delivery_vehicle",
@@ -278,6 +291,7 @@ async def unassign_delivery_vehicle(
         vehicle.remaining_volume_m3 = vehicle.max_volume_m3
 
     await session.flush()
+    await session.refresh(vehicle)
     await record_audit_log(
         session,
         entity_type="delivery_vehicle",

@@ -58,6 +58,7 @@ cover/
 # Django stuff:
 *.log
 logs/
+logs_backup*.zip
 local_settings.py
 db.sqlite3
 db.sqlite3-journal

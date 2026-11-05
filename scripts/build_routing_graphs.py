@@ -330,6 +330,8 @@ def build_valhalla_tiles(
     osm_xml_path: Path,
     osm_pbf_path: Path | None = None,
     clean_stale: bool = False,
+    with_elevation: bool = False,
+    dem_dir: str | None = None,
 ) -> None:
     """Build multi-modal Valhalla routing tiles using official Valhalla container."""
     logger.info("==========================================")
@@ -483,6 +485,41 @@ def build_valhalla_tiles(
             "Valhalla tiles directory already contains built tiles: %s. Proceeding directly to archive extraction.",
             tiles_dir,
         )
+
+    # 3b. Build elevation into routing tiles if requested
+    if with_elevation and dem_dir:
+        dem_path = Path(dem_dir).resolve()
+        if dem_path.exists():
+            logger.info("==========================================")
+            logger.info("ENRICHING VALHALLA TILES WITH DEM ELEVATION: %s", dem_path)
+            logger.info("==========================================")
+            dem_mount = dem_path.as_posix()
+            try:
+                run_command(
+                    [
+                        "docker",
+                        "run",
+                        "--rm",
+                        "--user",
+                        "0:0",
+                        "--entrypoint",
+                        "",
+                        "-v",
+                        f"{valhalla_mount}:/custom_files",
+                        "-v",
+                        f"{dem_mount}:/custom_files/elevation_data:ro",
+                        valhalla_image,
+                        "valhalla_build_elevation",
+                        "-c",
+                        "/custom_files/valhalla.json",
+                    ],
+                    "Valhalla Build Elevation",
+                )
+            except Exception as e:
+                logger.warning(
+                    "Valhalla elevation build step failed: %s. Continuing with flat tiles.",
+                    e,
+                )
 
     # 4. Build tile extract tar archive for memory-mapped instant lookups
     tar_file = VALHALLA_DATA_DIR / "valhalla_tiles.tar"
@@ -893,6 +930,18 @@ def main() -> None:
         type=str,
         default="D:/projects/easy-repo/jod562-gis-backend",
         help="Path to project root on the remote host (default: D:/projects/easy-repo/jod562-gis-backend)",
+    )
+    parser.add_argument(
+        "--with-elevation",
+        action="store_true",
+        default=False,
+        help="Incorporate SRTM DEM elevation data into Valhalla routing tiles",
+    )
+    parser.add_argument(
+        "--dem-dir",
+        type=str,
+        default=r"\\gisserver\d\sharing\DEM\India_DEM",
+        help="Path to DEM GeoTIFF directory",
     )
     parser.add_argument(
         "--unc-path",

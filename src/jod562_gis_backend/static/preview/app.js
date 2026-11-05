@@ -86,6 +86,7 @@
   const elInputJwtToken = document.getElementById('input-jwt-token');
   const elBtnTestAuth = document.getElementById('btn-test-auth');
   const elHudCoords = document.getElementById('hud-coords');
+  const elHudElev = document.getElementById('hud-elev');
   const elHudZoom = document.getElementById('hud-zoom');
   const elHudStatus = document.getElementById('hud-status');
   const elHudLatency = document.getElementById('hud-latency');
@@ -262,9 +263,13 @@
     const isAuth = elAuthEnabledToggle.checked;
     const apiKey = (elInputApiKey.value || '').trim();
     const el3dToggle = document.getElementById('layer-buildings-3d');
+    const elTerrainToggle = document.getElementById('layer-terrain-3d');
 
     if (el3dToggle && el3dToggle.checked) {
       params.push('buildings_3d=true');
+    }
+    if (elTerrainToggle && elTerrainToggle.checked) {
+      params.push('terrain_3d=true');
     }
     if (isAuth && apiKey) {
       params.push('api_key=' + encodeURIComponent(apiKey));
@@ -291,6 +296,7 @@
       initRouteLayers();
       initPoiInteractivity();
       syncLayerVisibility();
+      syncTerrainState();
       if (currentRouteGeoJson && map.getSource('route-line-source')) {
         map.getSource('route-line-source').setData({
           type: 'FeatureCollection',
@@ -344,6 +350,14 @@
 
     map.on('mousemove', (e) => {
       elHudCoords.textContent = `${e.lngLat.lng.toFixed(5)}, ${e.lngLat.lat.toFixed(5)}`;
+      if (elHudElev) {
+        if (map.getTerrain && map.getTerrain()) {
+          const elev = map.queryTerrainElevation([e.lngLat.lng, e.lngLat.lat]);
+          elHudElev.textContent = (elev != null && !isNaN(elev)) ? `${Math.round(elev).toLocaleString()} m` : '-- m';
+        } else {
+          elHudElev.textContent = '-- m';
+        }
+      }
     });
 
     map.on('moveend', () => {
@@ -354,6 +368,7 @@
       initRouteLayers();
       initPoiInteractivity();
       syncLayerVisibility();
+      syncTerrainState();
       showToast('GIS Studio Map Ready');
     });
 
@@ -1862,12 +1877,47 @@
       });
     });
 
-    // Bookmarks fly-to
+    function syncTerrainState() {
+      if (!map) return;
+      const elTerrainToggle = document.getElementById('layer-terrain-3d');
+      if (elTerrainToggle && elTerrainToggle.checked) {
+        if (!map.getSource('terrain-rgb')) {
+          map.addSource('terrain-rgb', {
+            type: 'raster-dem',
+            url: window.location.origin + '/v1/tiles/terrain/tilejson.json',
+            tileSize: 256,
+            encoding: 'mapbox'
+          });
+        }
+        try {
+          map.setTerrain({ source: 'terrain-rgb', exaggeration: 1.5 });
+          if (map.getPitch() < 30) {
+            map.easeTo({ pitch: 55, duration: 800 });
+          }
+        } catch (e) {
+          console.warn('Terrain activation notice:', e);
+        }
+      } else {
+        try {
+          map.setTerrain(null);
+        } catch (e) {}
+      }
+    }
+
+    const elTerrainToggle = document.getElementById('layer-terrain-3d');
+    if (elTerrainToggle) {
+      elTerrainToggle.addEventListener('change', syncTerrainState);
+    }
+
+    // Bookmarks fly-to with auto 3D tilt
     document.querySelectorAll('.chip-item[data-flyto]').forEach((chip) => {
       chip.addEventListener('click', () => {
         const [lng, lat, zoom] = chip.getAttribute('data-flyto').split(',').map(Number);
         if (map) {
-          map.flyTo({ center: [lng, lat], zoom: zoom || 12, duration: 1200 });
+          const elTerrain = document.getElementById('layer-terrain-3d');
+          const isTerrainOn = elTerrain && elTerrain.checked;
+          const targetPitch = isTerrainOn ? Math.max(map.getPitch(), 55) : map.getPitch();
+          map.flyTo({ center: [lng, lat], zoom: zoom || 12, pitch: targetPitch, duration: 1200 });
         }
       });
     });

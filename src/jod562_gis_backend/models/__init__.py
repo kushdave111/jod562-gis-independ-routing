@@ -8,6 +8,7 @@ from jod562_gis_backend.models.boundaries import (
     TransportArea,
 )
 from jod562_gis_backend.models.buildings import BuildingFootprint
+from jod562_gis_backend.models.enterprise import Enterprise
 from jod562_gis_backend.models.environment import (
     WaterbodyLine,
     WaterbodyPolygon,
@@ -27,6 +28,8 @@ from jod562_gis_backend.models.fleet import (
     WebhookDeliveryLog,
     WebhookSubscription,
 )
+from jod562_gis_backend.models.map_style import MapStyle
+from jod562_gis_backend.models.organization import Organization
 from jod562_gis_backend.models.places import (
     PlaceName,
     PoiBuilding,
@@ -53,8 +56,11 @@ __all__ = [
     "DeliveryVehicle",
     "DistrictBoundary",
     "Driver",
+    "Enterprise",
     "Geofence",
     "Lulc",
+    "MapStyle",
+    "Organization",
     "Pincode",
     "PlaceName",
     "PoiBuilding",

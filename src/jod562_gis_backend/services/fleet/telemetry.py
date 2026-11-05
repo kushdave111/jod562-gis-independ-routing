@@ -455,3 +455,39 @@ async def get_org_live_locations(
             continue
 
     return locations
+
+
+async def sync_driver_redis_state(
+    redis: Redis,
+    org_id: str,
+    driver_id: uuid.UUID,
+    *,
+    status: str | None = None,
+    vehicle_id: uuid.UUID | None = None,
+    clear_vehicle: bool = False,
+    active_trip_id: uuid.UUID | None = None,
+    clear_trip: bool = False,
+    driver_name: str | None = None,
+) -> None:
+    """Synchronize driver operational status and vehicle pairing into the Redis live-location hash."""
+    pos_key = f"fleet:{org_id}:driver:{driver_id}:pos"
+    mapping: dict[str, str] = {
+        "driver_id": str(driver_id),
+    }
+    if status is not None:
+        mapping["status"] = status
+    if clear_vehicle:
+        mapping["current_vehicle_id"] = ""
+    elif vehicle_id is not None:
+        mapping["current_vehicle_id"] = str(vehicle_id)
+    if clear_trip:
+        mapping["active_trip_id"] = ""
+    elif active_trip_id is not None:
+        mapping["active_trip_id"] = str(active_trip_id)
+    if driver_name is not None:
+        mapping["driver_name"] = driver_name
+
+    try:
+        await redis.hset(pos_key, mapping=cast(dict[Any, Any], mapping))
+    except RedisError as e:
+        logger.warning("Redis error syncing driver state for %s: %s", driver_id, e)
