@@ -1,0 +1,9 @@
+.git
+.venv*
+data/
+.env
+.env.*
+docker/routing/data
+__pycache__
+logs
+tests
