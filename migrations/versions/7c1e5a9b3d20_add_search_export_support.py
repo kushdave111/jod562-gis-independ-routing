@@ -26,6 +26,7 @@ place data. It pulls rows from GET /v1/internal/search-export/{source}.
 
 from collections.abc import Sequence
 
+import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
@@ -47,7 +48,7 @@ WITH named AS (
         NULLIF(btrim(ref), '') AS road_ref,
         COALESCE(NULLIF(btrim(road_name), ''), NULLIF(btrim(ref), '')) AS display_name
     FROM road_networks
-    WHERE status = 'active'
+    WHERE (status IS NULL OR status <> 'inactive')
       AND COALESCE(NULLIF(btrim(road_name), ''), NULLIF(btrim(ref), '')) IS NOT NULL
 ),
 keyed AS (
@@ -83,11 +84,11 @@ CREATE MATERIALIZED VIEW IF NOT EXISTS search_bus_stops AS
 WITH stops AS (
     SELECT 'u' || id::text AS src_key, bus_stop_name, bus_route_number, ward, zone, geom, updated_at
     FROM bus_stops_upbound
-    WHERE status = 'active' AND NULLIF(btrim(bus_stop_name), '') IS NOT NULL
+    WHERE (status IS NULL OR status <> 'inactive') AND NULLIF(btrim(bus_stop_name), '') IS NOT NULL
     UNION ALL
     SELECT 'd' || id::text AS src_key, bus_stop_name, bus_route_number, ward, zone, geom, updated_at
     FROM bus_stops_downbound
-    WHERE status = 'active' AND NULLIF(btrim(bus_stop_name), '') IS NOT NULL
+    WHERE (status IS NULL OR status <> 'inactive') AND NULLIF(btrim(bus_stop_name), '') IS NOT NULL
 ),
 keyed AS (
     SELECT *, lower(regexp_replace(btrim(bus_stop_name), '\\s+', ' ', 'g')) AS name_key
@@ -116,25 +117,74 @@ WITH NO DATA;
 """
 
 
-def upgrade() -> None:
-    # 1. Change-tracking indexes. CONCURRENTLY avoids blocking writes on big
-    #    tables; it must run outside a transaction.
-    with op.get_context().autocommit_block():
-        op.execute(
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_pois_updated_at_id "
-            "ON points_of_interest (updated_at, id);"
-        )
-        op.execute(
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_pois_bld_updated_at_id "
-            "ON pois_buildings (updated_at, id);"
-        )
+# (index name, table) -- every index is on (updated_at, id)
+CHANGE_INDEXES: tuple[tuple[str, str], ...] = (
+    ("idx_pois_updated_at_id", "points_of_interest"),
+    ("idx_pois_bld_updated_at_id", "pois_buildings"),
+    ("idx_places_name_updated_at_id", "places_name"),
+    ("idx_lulc_updated_at_id", "lulc"),
+)
 
-    # places_name is partitioned; PostgreSQL cannot build partitioned indexes
-    # concurrently, so this one is a normal build (it creates one index per partition).
-    op.execute(
-        "CREATE INDEX IF NOT EXISTS idx_places_name_updated_at_id "
-        "ON places_name (updated_at, id);"
+
+def _partitions(table: str) -> list[str]:
+    """Direct partitions of a table ([] when it is a plain table)."""
+    rows = op.get_bind().execute(
+        sa.text(
+            "SELECT c.relname FROM pg_inherits i "
+            "JOIN pg_class c ON c.oid = i.inhrelid "
+            "WHERE i.inhparent = to_regclass(:table) ORDER BY c.relname"
+        ),
+        {"table": table},
     )
+    return [str(r[0]) for r in rows]
+
+
+def _is_partitioned(table: str) -> bool:
+    kind = (
+        op.get_bind()
+        .execute(
+            sa.text(
+                "SELECT relkind::text FROM pg_class WHERE oid = to_regclass(:table)"
+            ),
+            {"table": table},
+        )
+        .scalar()
+    )
+    return kind == "p"
+
+
+def _create_change_index(name: str, table: str) -> None:
+    """Build the index without blocking writes, also on partitioned tables.
+
+    Plain table: CREATE INDEX CONCURRENTLY.
+    Partitioned table (points_of_interest, places_name): PostgreSQL cannot build
+    a partitioned index concurrently, so use the documented zero-downtime recipe:
+      1. CREATE INDEX ... ON ONLY parent   (instant; invalid until step 3)
+      2. CREATE INDEX CONCURRENTLY on each partition
+      3. ALTER INDEX parent_idx ATTACH PARTITION child_idx  (metadata only)
+    Partitions added later get the index automatically.
+    """
+    if not _is_partitioned(table):
+        with op.get_context().autocommit_block():
+            op.execute(
+                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {table} (updated_at, id);"
+            )
+        return
+
+    op.execute(f"CREATE INDEX IF NOT EXISTS {name} ON ONLY {table} (updated_at, id);")
+    for partition in _partitions(table):
+        child = f"{partition[:40]}_upd_id_idx"
+        with op.get_context().autocommit_block():
+            op.execute(
+                f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {child} ON {partition} (updated_at, id);"
+            )
+        op.execute(f"ALTER INDEX {name} ATTACH PARTITION {child};")
+
+
+def upgrade() -> None:
+    # 1. Change-tracking indexes, built without blocking writes.
+    for name, table in CHANGE_INDEXES:
+        _create_change_index(name, table)
 
     # 2. Derived search views (empty until the first refresh).
     op.execute(ROAD_NAMES_VIEW)
@@ -152,7 +202,10 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("DROP MATERIALIZED VIEW IF EXISTS search_bus_stops;")
     op.execute("DROP MATERIALIZED VIEW IF EXISTS search_road_names;")
-    op.execute("DROP INDEX IF EXISTS idx_places_name_updated_at_id;")
-    with op.get_context().autocommit_block():
-        op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_pois_bld_updated_at_id;")
-        op.execute("DROP INDEX CONCURRENTLY IF EXISTS idx_pois_updated_at_id;")
+    for name, table in reversed(CHANGE_INDEXES):
+        if _is_partitioned(table):
+            # Dropping the parent index also drops the attached partition indexes.
+            op.execute(f"DROP INDEX IF EXISTS {name};")
+        else:
+            with op.get_context().autocommit_block():
+                op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name};")

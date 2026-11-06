@@ -11,13 +11,13 @@ Owner: Chetan (places and geocoding). Service-to-service only: every call needs 
 | `GET /v1/internal/search-export/{source}` | one page of rows |
 | `POST /v1/internal/search-export/refresh` | rebuilds the derived road and bus stop views |
 
-`source`: `pois`, `buildings`, `localities`, `roads`, `bus-stops`
+`source`: `pois`, `buildings`, `localities`, `landuse` (named areas from `lulc`: parks, societies, industrial estates; only rows with a name), `roads`, `bus-stops`
 
 Query parameters for `GET /{source}`:
 
 | Param | Meaning |
 |---|---|
-| `mode=full` | every active row, ordered by id (nightly rebuild) |
+| `mode=full` | every visible row (status is not `inactive`, so `live` and `active` both count), ordered by id (nightly rebuild) |
 | `mode=changes&updated_since=<ISO time with offset>` | rows changed since that time, including inactive ones (every few minutes). Not available for `roads` and `bus-stops`. |
 | `limit` | rows per page (default 1000, max 5000) |
 | `cursor` | `next_cursor` from the previous page |

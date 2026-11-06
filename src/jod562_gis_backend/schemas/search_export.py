@@ -13,6 +13,9 @@ class SearchExportSource(StrEnum):
     POIS = "pois"  # points_of_interest
     BUILDINGS = "buildings"  # pois_buildings
     LOCALITIES = "localities"  # places_name (areas, villages, cities; 22 languages)
+    LANDUSE = (
+        "landuse"  # lulc rows that have a name (parks, societies, industrial estates)
+    )
     ROADS = "roads"  # search_road_names (one row per named road)
     BUS_STOPS = "bus-stops"  # search_bus_stops (one row per physical stop)
 
@@ -53,6 +56,11 @@ class SearchExportSourceInfo(BaseModel):
     source: SearchExportSource
     modes: list[SearchExportMode]
     populated: bool = True
+    estimated_rows: int | None = Field(
+        default=None,
+        description="Rows in the underlying table(s) from PostgreSQL statistics "
+        "(approximate, instant). Used to show indexing progress.",
+    )
 
 
 class SearchExportSourcesResponse(BaseModel):

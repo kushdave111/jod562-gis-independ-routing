@@ -199,3 +199,60 @@ async def test_refresh_already_running_returns_conflict(
     async with client_factory() as client:
         response = await client.post(f"{BASE}/refresh", headers=_headers())
     assert response.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_landuse_full_export_only_sends_named_areas() -> None:
+    from jod562_gis_backend.schemas.search_export import (
+        SearchExportMode,
+        SearchExportSource,
+    )
+
+    session = AsyncMock()
+    result = AsyncMock()
+    result.mappings = lambda: type("M", (), {"all": staticmethod(lambda: [])})()
+    session.execute = AsyncMock(return_value=result)
+    repo = SearchExportRepository(session)
+
+    await repo.fetch_table_page(
+        SearchExportSource.LANDUSE, SearchExportMode.FULL, 10, 0, None
+    )
+    sql = str(session.execute.await_args_list[-1].args[0])
+    assert "FROM lulc t" in sql
+    assert "NULLIF(btrim(t.name), '') IS NOT NULL" in sql
+    assert "t.status <> 'inactive'" in sql
+
+    # changes mode sends every changed row (so removed names get deleted from search)
+    await repo.fetch_table_page(
+        SearchExportSource.LANDUSE, SearchExportMode.CHANGES, 10, 0, SNAPSHOT
+    )
+    sql = str(session.execute.await_args_list[-1].args[0])
+    assert "btrim(t.name)" not in sql
+
+
+def test_landuse_row_shape() -> None:
+    from jod562_gis_backend.repositories.search_export import _shape_table_row
+    from jod562_gis_backend.schemas.search_export import SearchExportSource
+
+    item = _shape_table_row(
+        SearchExportSource.LANDUSE,
+        "lulc_",
+        {
+            "id": 7,
+            "name": " Kamla Nehru Park ",
+            "lulc_class": "park",
+            "lulc_type": "landuse",
+            "state_code": "GJ",
+            "lat": 22.3,
+            "lng": 73.1,
+            "status": "live",
+            "updated_at": SNAPSHOT,
+            "locality": "Sayajiganj",
+            "locality_state": "GJ",
+        },
+    )
+    assert item["id"] == "lulc_7"
+    assert item["name"] == "Kamla Nehru Park"
+    assert item["place_type"] == "park"
+    assert item["status"] == "active"
+    assert item["locality"] == "Sayajiganj"

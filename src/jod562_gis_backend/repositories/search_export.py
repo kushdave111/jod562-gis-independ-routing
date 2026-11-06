@@ -19,13 +19,17 @@ from jod562_gis_backend.schemas.search_export import (
     SearchExportSource,
 )
 
+# Same visibility rule as the map tiles (repositories/map_tiles.py): every row is
+# shown unless it is marked 'inactive'. Real data uses 'live' and 'active'.
+_VISIBLE = "(t.status IS NULL OR t.status <> 'inactive')"
+
 # Nearest area name (Alkapuri, Akota...) for a row aliased as "t".
 # The && box lets PostGIS use the GiST index, then <-> picks the closest (KNN).
 _LOCALITY_LATERAL = """
 LEFT JOIN LATERAL (
     SELECT pn.text AS locality, pn.state_code AS locality_state
     FROM places_name pn
-    WHERE pn.status = 'active'
+    WHERE (pn.status IS NULL OR pn.status <> 'inactive')
       AND NULLIF(btrim(pn.text), '') IS NOT NULL
       AND pn.geom && ST_Expand(t.geom, :locality_box)
     ORDER BY pn.geom <-> t.geom
@@ -33,10 +37,29 @@ LEFT JOIN LATERAL (
 ) loc ON TRUE
 """
 
+# points_of_interest (name, address, category, subcategories, type, review_count...)
+# and pois_buildings (place_name, full_address, place_type) have different columns,
+# so each gets its own select list with the same output names.
 _POI_COLUMNS = """
-    t.id, t.place_name, t.full_address, {category_group} AS category_group, t.place_type,
+    t.id, t.name AS place_name, t.address AS full_address, t.category AS category_group,
+    COALESCE(NULLIF(btrim(t.subcategories), ''), NULLIF(btrim(t."type"), '')) AS place_type,
+    t.review_count, t.rating_value,
     ST_Y(t.geom) AS lat, ST_X(t.geom) AS lng, t.status, t.updated_at,
     loc.locality, loc.locality_state
+"""
+
+_BUILDING_COLUMNS = """
+    t.id, t.place_name, t.full_address, NULL::text AS category_group, t.place_type,
+    NULL::int AS review_count, NULL::numeric AS rating_value,
+    ST_Y(t.geom) AS lat, ST_X(t.geom) AS lng, t.status, t.updated_at,
+    loc.locality, loc.locality_state
+"""
+
+# lulc stores areas as polygons: one point inside the shape is exported.
+_LANDUSE_COLUMNS = """
+    t.id, t.name, t.lulc_class, t.lulc_type, t.state_code,
+    ST_Y(ST_PointOnSurface(t.geom)) AS lat, ST_X(ST_PointOnSurface(t.geom)) AS lng,
+    t.status, t.updated_at, loc.locality, loc.locality_state
 """
 
 _LOCALITY_COLUMNS = """
@@ -50,16 +73,24 @@ _TABLE_SOURCES: dict[SearchExportSource, tuple[str, str, str, bool]] = {
     SearchExportSource.POIS: (
         "points_of_interest",
         "poi_",
-        _POI_COLUMNS.format(category_group="t.category_group"),
+        _POI_COLUMNS,
         True,
     ),
     SearchExportSource.BUILDINGS: (
         "pois_buildings",
         "bld_",
-        _POI_COLUMNS.format(category_group="NULL::varchar"),
+        _BUILDING_COLUMNS,
         True,
     ),
     SearchExportSource.LOCALITIES: ("places_name", "place_", _LOCALITY_COLUMNS, False),
+    SearchExportSource.LANDUSE: ("lulc", "lulc_", _LANDUSE_COLUMNS, True),
+}
+
+# Extra filter for full exports. Most lulc rows (farmland, forest...) have no name
+# and nothing to search by, so only named ones are sent. Changes mode sends every
+# changed row, so a row whose name was removed is deleted from search.
+_FULL_EXPORT_FILTER: dict[SearchExportSource, str] = {
+    SearchExportSource.LANDUSE: "NULLIF(btrim(t.name), '') IS NOT NULL",
 }
 
 _VIEW_SOURCES: dict[SearchExportSource, tuple[str, str, str]] = {
@@ -106,6 +137,39 @@ class SearchExportRepository(BaseRepository):
         ).scalar_one()
         return value
 
+    async def count_rows(self, table: str, where: str) -> int:
+        """Exact count for a filtered source (small result, primary-key scan)."""
+        await self._apply_statement_timeout(settings.SEARCH_EXPORT_STATEMENT_TIMEOUT_MS)
+        result = await self.session.execute(
+            text(f"SELECT count(*) FROM {table} t WHERE {_VISIBLE} AND {where}")
+        )
+        return int(result.scalar_one())
+
+    async def estimate_rows(self, tables: tuple[str, ...]) -> int:
+        """Approximate row count from PostgreSQL statistics (pg_class.reltuples).
+
+        Instant and read-only (no count(*) scan). For a partitioned table the
+        parent reports -1, so its partitions are summed instead.
+        """
+        result = await self.session.execute(
+            text(
+                """
+                SELECT COALESCE(SUM(GREATEST(c.reltuples, 0)), 0)::bigint
+                FROM pg_class c
+                WHERE c.oid IN (
+                    SELECT to_regclass(t) FROM unnest(CAST(:tables AS text[])) AS t
+                    UNION
+                    SELECT i.inhrelid FROM pg_inherits i
+                    WHERE i.inhparent IN (
+                        SELECT to_regclass(t) FROM unnest(CAST(:tables AS text[])) AS t
+                    )
+                )
+                """
+            ),
+            {"tables": list(tables)},
+        )
+        return int(result.scalar_one())
+
     async def view_populated(self, view_name: str) -> bool | None:
         """True/False if the view exists, None if it does not (migration not run)."""
         result = await self.session.execute(
@@ -131,7 +195,9 @@ class SearchExportRepository(BaseRepository):
 
         lateral = _LOCALITY_LATERAL if needs_locality else ""
         if mode is SearchExportMode.FULL:
-            where = "t.status = 'active' AND t.id > :after_id"
+            where = f"{_VISIBLE} AND t.id > :after_id"
+            if source in _FULL_EXPORT_FILTER:
+                where += f" AND {_FULL_EXPORT_FILTER[source]}"
             order = "t.id"
         else:
             # Row comparison uses the (updated_at, id) index. Inactive rows are
@@ -247,12 +313,23 @@ def _shape_table_row(
     item: dict[str, Any] = {
         "id": f"{prefix}{row['id']}",
         "source_id": row["id"],
-        "status": row.get("status") or "active",
+        "status": "inactive" if row.get("status") == "inactive" else "active",
         "updated_at": _iso(row.get("updated_at")),
         "lat": row.get("lat"),
         "lng": row.get("lng"),
     }
-    if source is SearchExportSource.LOCALITIES:
+    if source is SearchExportSource.LANDUSE:
+        item.update(
+            {
+                "name": _clean(row.get("name")),
+                "place_type": _clean(row.get("lulc_class")),
+                "category_group": _clean(row.get("lulc_type")),
+                "locality": _clean(row.get("locality")),
+                "state_code": _clean(row.get("state_code"))
+                or _clean(row.get("locality_state")),
+            }
+        )
+    elif source is SearchExportSource.LOCALITIES:
         item.update(
             {
                 "name": _clean(row.get("text")) or _clean(row.get("roman")),
@@ -277,6 +354,10 @@ def _shape_table_row(
                 "address": _clean(row.get("full_address")),
                 "category_group": _clean(row.get("category_group")),
                 "place_type": _clean(row.get("place_type")),
+                "review_count": row.get("review_count"),
+                "rating": float(row["rating_value"])
+                if row.get("rating_value") is not None
+                else None,
                 "locality": _clean(row.get("locality")),
                 "state_code": _clean(row.get("locality_state")),
             }

@@ -28,6 +28,16 @@ _VIEW_FOR_SOURCE = {
     SearchExportSource.BUS_STOPS: "search_bus_stops",
 }
 
+# Relations each source is read from, for the row estimate (0 if a view is missing).
+_TABLES_FOR_SOURCE: dict[SearchExportSource, tuple[str, ...]] = {
+    SearchExportSource.POIS: ("points_of_interest",),
+    SearchExportSource.BUILDINGS: ("pois_buildings",),
+    SearchExportSource.LOCALITIES: ("places_name",),
+    SearchExportSource.LANDUSE: ("lulc",),
+    SearchExportSource.ROADS: ("search_road_names",),
+    SearchExportSource.BUS_STOPS: ("search_bus_stops",),
+}
+
 
 def encode_cursor(payload: dict[str, Any]) -> str:
     raw = json.dumps(payload, separators=(",", ":")).encode()
@@ -64,6 +74,13 @@ class SearchExportService:
     async def list_sources(self) -> SearchExportSourcesResponse:
         infos: list[SearchExportSourceInfo] = []
         for source in SearchExportSource:
+            if source is SearchExportSource.LANDUSE:
+                # only named areas are exported (~8% of lulc), so count those
+                estimated = await self.repo.count_rows(
+                    "lulc", "NULLIF(btrim(t.name), '') IS NOT NULL"
+                )
+            else:
+                estimated = await self.repo.estimate_rows(_TABLES_FOR_SOURCE[source])
             if source in VIEW_BACKED_SOURCES:
                 populated = await self.repo.view_populated(_VIEW_FOR_SOURCE[source])
                 infos.append(
@@ -71,6 +88,7 @@ class SearchExportService:
                         source=source,
                         modes=[SearchExportMode.FULL],
                         populated=bool(populated),
+                        estimated_rows=estimated,
                     )
                 )
             else:
@@ -78,6 +96,7 @@ class SearchExportService:
                     SearchExportSourceInfo(
                         source=source,
                         modes=[SearchExportMode.FULL, SearchExportMode.CHANGES],
+                        estimated_rows=estimated,
                     )
                 )
         return SearchExportSourcesResponse(
