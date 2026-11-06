@@ -1,0 +1,9 @@
+services:
+  db:
+    shm_size: 512mb
+    cpus: 4.0
+    mem_limit: 8g
+    command: ["postgres","-c","shared_buffers=2GB","-c","maintenance_work_mem=1GB","-c","max_wal_size=8GB","-c","checkpoint_timeout=30min"]
+    ports: ["127.0.0.1:15432:5432"]
+    volumes:
+      - ${HOME}/dumps:/dumps:ro

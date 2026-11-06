@@ -1,4 +1,5 @@
 import logging
+import math
 from collections.abc import Sequence
 from typing import Any, cast
 
@@ -88,6 +89,47 @@ def encode_polyline6(coordinates: list[list[float]]) -> str:
     return "".join(encoded_parts)
 
 
+# How route start/end points snap to the road network.
+# Each point snaps to its nearest road, plus the other carriageway(s) of that same named
+# road (e.g. both sides of a divided New IPCL Road), all as equal candidates
+# (`rank_candidates` off). So the router can start on whichever side of a divided road
+# avoids a needless U-turn, like Google Maps, without jumping to a different nearby lane
+# (e.g. K10 Grand instead of the building's own access road).
+# `radius` here is the search window for that lookup and the fallback if it fails.
+_SNAP_SEARCH_RADIUS_M = 30
+_SNAP_RADIUS_MARGIN_M = 3
+_SNAP_CACHE_MAX = 4096
+_LOCATION_SNAP_DEFAULTS: dict[str, Any] = {
+    "radius": _SNAP_SEARCH_RADIUS_M,
+    "rank_candidates": False,
+    "minimum_reachability": 10,  # Avoid isolated or dead-end alley edges
+}
+
+
+def _snap_radius_from_locate(result: dict[str, Any]) -> int | None:
+    """Radius covering the nearest road and other edges sharing its name, from /locate."""
+    edges = [
+        e
+        for e in result.get("edges") or []
+        if isinstance(e.get("distance"), (int, float))
+    ]
+    if not edges:
+        return None
+    nearest = min(edges, key=lambda e: e["distance"])
+    names = set((nearest.get("edge_info") or {}).get("names") or [])
+    reach = nearest["distance"]
+    if names:
+        reach = max(
+            [reach]
+            + [
+                e["distance"]
+                for e in edges
+                if names & set((e.get("edge_info") or {}).get("names") or [])
+            ]
+        )
+    return math.ceil(reach) + _SNAP_RADIUS_MARGIN_M
+
+
 class ValhallaClient(BaseHTTPClient):
     """Resilient client for interacting with the Valhalla routing and navigation engine."""
 
@@ -108,6 +150,47 @@ class ValhallaClient(BaseHTTPClient):
             max_connections=50,
             max_keepalive_connections=15,
         )
+        self._snap_radius_cache: dict[tuple[float, float, str], int] = {}
+
+    async def _snap_radii(
+        self, coords: list[Coordinate], costing: str
+    ) -> list[int | None]:
+        """Per-point snap radius (see `_snap_radius_from_locate`), cached; None on failure."""
+
+        def key(c: Coordinate) -> tuple[float, float, str]:
+            return (round(c.lat, 6), round(c.lng, 6), costing)
+
+        missing = [c for c in coords if key(c) not in self._snap_radius_cache]
+        if missing:
+            try:
+                res = await self.post(
+                    "/locate",
+                    json={
+                        "locations": [
+                            {
+                                "lat": c.lat,
+                                "lon": c.lng,
+                                "radius": _SNAP_SEARCH_RADIUS_M,
+                            }
+                            for c in missing
+                        ],
+                        "costing": costing,
+                        "verbose": True,
+                    },
+                )
+                results = res.json() if res.status_code == 200 else None
+                if isinstance(results, list) and len(results) == len(missing):
+                    if len(self._snap_radius_cache) > _SNAP_CACHE_MAX:
+                        self._snap_radius_cache.clear()
+                    for c, r in zip(missing, results, strict=True):
+                        radius = (
+                            _snap_radius_from_locate(r) if isinstance(r, dict) else None
+                        )
+                        if radius is not None:
+                            self._snap_radius_cache[key(c)] = radius
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Valhalla locate for snap radius failed: %s", exc)
+        return [self._snap_radius_cache.get(key(c)) for c in coords]
 
     @staticmethod
     def map_vehicle_profile(profile: VehicleProfileType | str) -> str:
@@ -210,7 +293,8 @@ class ValhallaClient(BaseHTTPClient):
 
         elif costing in ("auto", "bus"):
             auto_opts: dict[str, Any] = {
-                "top_speed": 120,
+                # Buses are speed-governed in India; cars keep the 120 km/h cap
+                "top_speed": 80 if costing == "bus" else 120,
                 "use_highways": 0.0
                 if avoid_highways
                 else (
@@ -262,6 +346,15 @@ class ValhallaClient(BaseHTTPClient):
             avoid_expressways=avoid_expressways,
         )
 
+        coord_locs = [loc for loc in locations if isinstance(loc, Coordinate)]
+        snap_radii = dict(
+            zip(
+                map(id, coord_locs),
+                await self._snap_radii(coord_locs, costing) if coord_locs else [],
+                strict=True,
+            )
+        )
+
         formatted_locations: list[dict[str, Any]] = []
         for loc in locations:
             if isinstance(loc, Coordinate):
@@ -269,19 +362,18 @@ class ValhallaClient(BaseHTTPClient):
                     "lon": loc.lng,
                     "lat": loc.lat,
                     "type": "break",
-                    "radius": 250,  # 250m radius lets Valhalla reach arterial roads & expressway on-ramps
-                    "rank_candidates": True,  # Rank edges hierarchically (prefer arterial over residential alleys)
-                    "minimum_reachability": 10,  # Avoid isolated or dead-end alley edges
+                    **_LOCATION_SNAP_DEFAULTS,
                 }
+                if snap_radii.get(id(loc)) is not None:
+                    loc_entry["radius"] = snap_radii[id(loc)]
                 formatted_locations.append(loc_entry)
             elif isinstance(loc, dict):
                 loc_dict = dict(loc)
                 if "lng" in loc_dict and "lon" not in loc_dict:
                     loc_dict["lon"] = loc_dict.pop("lng")
                 loc_dict.setdefault("type", "break")
-                loc_dict.setdefault("radius", 250)
-                loc_dict.setdefault("rank_candidates", True)
-                loc_dict.setdefault("minimum_reachability", 10)
+                for key, val in _LOCATION_SNAP_DEFAULTS.items():
+                    loc_dict.setdefault(key, val)
                 formatted_locations.append(loc_dict)
 
         payload: dict[str, Any] = {

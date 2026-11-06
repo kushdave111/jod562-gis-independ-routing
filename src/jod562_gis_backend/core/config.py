@@ -177,6 +177,8 @@ class Settings(BaseSettings):
     OSRM_URL: str | None = "http://localhost:5005"
     OSRM_TIMEOUT_SECONDS: float = 5.0
     ROUTING_CACHE_TTL_SECONDS: int = 300  # 5 minutes
+    # Valhalla bus costing reuses car speeds, so bus times are scaled by this factor
+    ROUTING_BUS_DURATION_FACTOR: float = 1.15
     MATRIX_CACHE_TTL_SECONDS: int = 600  # 10 minutes
     PLACES_SEARCH_CACHE_TTL_SECONDS: int = 3600  # 1 hour
     PLACES_DETAILS_CACHE_TTL_SECONDS: int = 86400  # 24 hours
