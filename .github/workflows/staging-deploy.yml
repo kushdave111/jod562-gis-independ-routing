@@ -1,0 +1,62 @@
+name: Deploy to staging (GIS)
+
+# runs on a push/merge to the staging deploy branch, or manually
+on:
+  push:
+    branches:
+      - staging-deploy-setup
+    paths-ignore:
+      - '.github/**'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-gis-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy on GIS staging server
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_SHA: ${{ github.sha }}
+        with:
+          host: ${{ secrets.STAGING_GIS_HOST }}
+          username: ${{ secrets.STAGING_GIS_USER }}
+          key: ${{ secrets.STAGING_GIS_SSH_KEY }}
+          envs: GH_TOKEN,DEPLOY_SHA
+          command_timeout: 40m
+          script: |
+            set -euo pipefail
+            export XDG_RUNTIME_DIR=/run/user/$(id -u)
+            if [ -S "$XDG_RUNTIME_DIR/docker.sock" ]; then export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock; fi
+            cd /home/staging/app
+            AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+            U=https://github.com/Easy-Cater/jod562-gis-backend.git
+            git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q $U staging-deploy-setup
+            BRANCH_TIP=$(git rev-parse FETCH_HEAD)
+            git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q $U $DEPLOY_SHA
+            if ! git merge-base --is-ancestor "$DEPLOY_SHA" "$BRANCH_TIP"; then echo "Commit is not on staging-deploy-setup - aborting"; exit 1; fi
+            if [ -n "$(git status --porcelain --untracked-files=no)" ]; then echo "Local changes on the server - aborting, nothing changed"; git status --short | head; exit 1; fi
+            git checkout -q staging-deploy-setup
+            git merge -q --ff-only "$DEPLOY_SHA"
+            if [ "$(git rev-parse HEAD)" != "$DEPLOY_SHA" ]; then echo "Server differs from the commit to deploy - aborting"; exit 1; fi
+            echo "code at $(git rev-parse --short HEAD)"
+            F="-f compose.staging.yml -f compose.nginx.yml -f compose.db-tuning.yml"
+            docker tag jod562-staging-api:latest jod562-staging-api:previous
+            OK=0
+            for i in 1 2 3; do echo "build try $i"; if docker compose $F build migrate; then OK=1; break; fi; sleep 20; done
+            if [ "$OK" != 1 ]; then echo "Build failed 3 times - running API not replaced"; docker tag jod562-staging-api:previous jod562-staging-api:latest; exit 1; fi
+            echo "running database migration..."
+            if ! docker compose $F run --rm migrate; then echo "Migration failed - running API not replaced"; docker tag jod562-staging-api:previous jod562-staging-api:latest; exit 1; fi
+            docker compose $F up -d --no-deps --no-build --force-recreate api
+            for i in $(seq 1 24); do
+              if curl -fsk "https://127.0.0.1:8443/health" > /dev/null 2>&1; then echo "HEALTHY after attempt $i"; echo "DONE"; exit 0; fi
+              sleep 5
+            done
+            echo "UNHEALTHY - rolling back to previous image"
+            docker tag jod562-staging-api:previous jod562-staging-api:latest
+            docker compose $F up -d --no-deps --no-build --force-recreate api
+            exit 1
