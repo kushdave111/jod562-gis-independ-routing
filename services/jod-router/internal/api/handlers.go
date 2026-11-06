@@ -160,19 +160,23 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
-			// Effective physical cost: total route distance plus weighted access distance from/to pins.
-			// Off-road access penalty: strongly penalize snapping to far-away roads or elevated flyovers
+			// Effective physical cost: total route distance plus quadratic access distance from/to pins.
+			// Off-road access penalty: quadratic penalty on snap distance heavily favors the road
+			// immediately adjacent to the pin (e.g. 7.9m) over a farther parallel road across buildings (16.8m),
+			// while still comfortably allowing dual-carriageway divided road arrival (~15m) to avoid kilometer-long loops.
+			startAccessCost := sc.DistanceMeters + (sc.DistanceMeters * sc.DistanceMeters / 8.0)
+			endAccessCost := ec.DistanceMeters + (ec.DistanceMeters * ec.DistanceMeters / 8.0)
+
 			accessPenalty := 0.0
 			if sc.DistanceMeters > 20.0 {
-				accessPenalty += (sc.DistanceMeters - 20.0) * 15.0
+				accessPenalty += (sc.DistanceMeters - 20.0) * 20.0
 			}
 			if ec.DistanceMeters > 25.0 {
-				accessPenalty += (ec.DistanceMeters - 25.0) * 15.0
+				accessPenalty += (ec.DistanceMeters - 25.0) * 20.0
 			}
 
-			// Distance-based candidate scoring ensures the most direct, main-road route is chosen,
-			// preventing long detours or alley loops chosen purely due to nominal speed limits.
-			cost := primary.TotalDistanceMeters + sc.DistanceMeters + ec.DistanceMeters + accessPenalty
+			// Distance-based candidate scoring ensures the most direct, main-road route is chosen
+			cost := primary.TotalDistanceMeters + startAccessCost + endAccessCost + accessPenalty
 
 			validPairs = append(validPairs, candidatePair{
 				startSnap: sc,
