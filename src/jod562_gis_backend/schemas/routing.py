@@ -2,7 +2,7 @@ from enum import StrEnum
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from jod562_gis_backend.schemas.common import Coordinate
 
@@ -212,6 +212,28 @@ class RouteLeg(BaseModel):
     steps: list[RouteStep] = Field(default_factory=list)
 
 
+# Valhalla costing names / aliases -> vehicle profile
+_COSTING_TO_PROFILE: dict[str, VehicleProfileType] = {
+    "auto": VehicleProfileType.CAR,
+    "car": VehicleProfileType.CAR,
+    "motorcycle": VehicleProfileType.MOTORCYCLE,
+    "motor_scooter": VehicleProfileType.MOTORCYCLE,
+    "truck": VehicleProfileType.TRUCK,
+    "bus": VehicleProfileType.BUS,
+    "bicycle": VehicleProfileType.BICYCLE,
+    "pedestrian": VehicleProfileType.PEDESTRIAN,
+}
+
+
+def _profile_from_costing(
+    profile: VehicleProfileType, costing: str
+) -> VehicleProfileType:
+    """Use `costing` when `profile` is left at the CAR default; an explicit profile wins."""
+    if profile != VehicleProfileType.CAR:
+        return profile
+    return _COSTING_TO_PROFILE.get((costing or "").strip().lower(), profile)
+
+
 class RouteDirectionsRequest(BaseModel):
     """Request payload for route generation between origin and destination."""
 
@@ -258,6 +280,11 @@ class RouteDirectionsRequest(BaseModel):
         default=False,
         description="Whether to compute elevation profile metrics (ascent, descent, grade)",
     )
+
+    @model_validator(mode="after")
+    def _sync_profile_with_costing(self) -> RouteDirectionsRequest:
+        self.profile = _profile_from_costing(self.profile, self.costing)
+        return self
 
 
 class RouteAlternative(BaseModel):
@@ -356,6 +383,11 @@ class DistanceMatrixRequest(BaseModel):
     )
     costing: str = "auto"
     engine_override: EnginePreference = EnginePreference.AUTO
+
+    @model_validator(mode="after")
+    def _sync_profile_with_costing(self) -> DistanceMatrixRequest:
+        self.profile = _profile_from_costing(self.profile, self.costing)
+        return self
 
 
 class MatrixElement(BaseModel):

@@ -157,6 +157,13 @@ class RoutingService(BaseGISService):
         self.valhalla = valhalla_client or ValhallaClient()
         self.osrm = osrm_client or OSRMClient()
 
+    @staticmethod
+    def _duration_factor(profile: VehicleProfileType | str) -> float:
+        """Scale applied to engine travel times (Valhalla bus costing reuses car speeds)."""
+        if str(profile).lower() == VehicleProfileType.BUS.value:
+            return settings.ROUTING_BUS_DURATION_FACTOR
+        return 1.0
+
     def classify_engine(
         self,
         profile: VehicleProfileType | str,
@@ -305,7 +312,8 @@ class RoutingService(BaseGISService):
         total_dist_m = (
             float(summary_obj.get("length", 0.0)) * 1000.0
         )  # Valhalla length is in km
-        total_dur_s = float(summary_obj.get("time", 0.0))
+        dur_factor = self._duration_factor(request.profile)
+        total_dur_s = float(summary_obj.get("time", 0.0)) * dur_factor
 
         valhalla_legs = trip.get("legs", [])
         combined_coords: list[list[float]] = []
@@ -405,7 +413,7 @@ class RoutingService(BaseGISService):
                 )
 
                 step_dist_km = float(m.get("length", 0.0))
-                step_time_s = float(m.get("time", 0.0))
+                step_time_s = float(m.get("time", 0.0)) * dur_factor
                 speed_kmh = (
                     round((step_dist_km / (step_time_s / 3600.0)), 1)
                     if step_time_s > 0
@@ -450,9 +458,8 @@ class RoutingService(BaseGISService):
                         leg_data.get("summary", {}).get("length", 0.0)
                     )
                     * 1000.0,
-                    duration_seconds=float(
-                        leg_data.get("summary", {}).get("time", 0.0)
-                    ),
+                    duration_seconds=float(leg_data.get("summary", {}).get("time", 0.0))
+                    * dur_factor,
                     start_location=start_c,
                     end_location=end_c,
                     leg_type=leg_type,
@@ -613,85 +620,139 @@ class RoutingService(BaseGISService):
         cls,
         objective: OptimizationObjective,
         alternatives: list[RouteAlternative],
-        primary_dist_m: float = 0.0,
+        primary_dist_m: float,
+        primary_dur_s: float,
     ) -> tuple[str, str]:
-        """Assign route_flag and badge to primary route and mutate alternatives with distinct,
+        """Assign route_flag/badge from the actual metrics of every route.
 
-        intelligent multi-criteria flags (FASTEST, ECO-ROUTE, SHORTEST, NORMAL).
+        - fastest: always the route with the lowest duration (ties go to the primary).
+        - SHORTEST / ECO objective: the primary gets that objective's flag unless
+          it is also the fastest.
+        - shortest: otherwise the lowest-distance remaining route, if it is > 50 m
+          shorter than the fastest route.
+        - Other routes, in order: eco-route (if still unused), then normal.
+
+        Mutates `alternatives` and returns the primary's (flag, badge).
         """
-        # 1. Primary route flag & badge based on requested objective
-        if objective == OptimizationObjective.SHORTEST:
-            primary_flag = "shortest"
-            primary_badge = "SHORTEST"
-        elif objective == OptimizationObjective.ECO:
-            primary_flag = "eco-route"
-            primary_badge = "ECO-ROUTE"
-        else:
-            primary_flag = "fastest"
-            primary_badge = "FASTEST"
+        # Position 0 is the primary route; position i + 1 is alternatives[i].
+        routes: list[tuple[float, float]] = [(primary_dur_s, primary_dist_m)] + [
+            (a.total_duration_seconds, a.total_distance_meters) for a in alternatives
+        ]
+        fastest = min(range(len(routes)), key=lambda i: (routes[i][0], i))
+        flags: dict[int, str] = {fastest: "fastest"}
+        if fastest != 0 and objective == OptimizationObjective.SHORTEST:
+            flags[0] = "shortest"
+        elif fastest != 0 and objective == OptimizationObjective.ECO:
+            flags[0] = "eco-route"
 
-        if not alternatives:
-            return primary_flag, primary_badge
+        def free() -> list[int]:
+            return [i for i in range(len(routes)) if i not in flags]
 
-        # 2. Determine flags for alternatives
-        if primary_badge == "FASTEST":
-            if len(alternatives) == 1:
-                if (
-                    primary_dist_m > 0
-                    and alternatives[0].total_distance_meters < primary_dist_m - 50
-                ):
-                    alternatives[0].route_flag = "shortest"
-                    alternatives[0].badge = "SHORTEST"
-                else:
-                    alternatives[0].route_flag = "eco-route"
-                    alternatives[0].badge = "ECO-ROUTE"
-            elif len(alternatives) >= 2:
-                # Find alternative with least total distance
-                shortest_idx = min(
-                    range(len(alternatives)),
-                    key=lambda i: alternatives[i].total_distance_meters,
-                )
-                for idx, alt in enumerate(alternatives):
-                    if idx == shortest_idx and (
-                        primary_dist_m == 0
-                        or alt.total_distance_meters < primary_dist_m - 50
-                    ):
-                        alt.route_flag = "shortest"
-                        alt.badge = "SHORTEST"
-                    elif idx == 0 or (idx == 1 and shortest_idx == 0):
-                        alt.route_flag = "eco-route"
-                        alt.badge = "ECO-ROUTE"
-                    else:
-                        alt.route_flag = "normal"
-                        alt.badge = "NORMAL"
+        if "shortest" not in flags.values():
+            shortest = min(free(), key=lambda i: (routes[i][1], i), default=None)
+            if shortest is not None and routes[shortest][1] < routes[fastest][1] - 50:
+                flags[shortest] = "shortest"
 
-        elif primary_badge == "SHORTEST":
-            if len(alternatives) == 1:
-                alternatives[0].route_flag = "fastest"
-                alternatives[0].badge = "FASTEST"
-            elif len(alternatives) >= 2:
-                alternatives[0].route_flag = "fastest"
-                alternatives[0].badge = "FASTEST"
-                alternatives[1].route_flag = "eco-route"
-                alternatives[1].badge = "ECO-ROUTE"
-                for alt in alternatives[2:]:
-                    alt.route_flag = "normal"
-                    alt.badge = "NORMAL"
+        for i in free():
+            flags[i] = "normal" if "eco-route" in flags.values() else "eco-route"
 
-        elif primary_badge == "ECO-ROUTE":
-            if len(alternatives) == 1:
-                alternatives[0].route_flag = "fastest"
-                alternatives[0].badge = "FASTEST"
-            elif len(alternatives) >= 2:
-                alternatives[0].route_flag = "fastest"
-                alternatives[0].badge = "FASTEST"
-                alternatives[1].route_flag = "shortest"
-                alternatives[1].badge = "SHORTEST"
-                for alt in alternatives[2:]:
-                    alt.route_flag = "normal"
-                    alt.badge = "NORMAL"
+        for i, alt in enumerate(alternatives, start=1):
+            alt.route_flag = flags[i]
+            alt.badge = flags[i].upper()
+        return flags[0], flags[0].upper()
 
-        return primary_flag, primary_badge
+    @staticmethod
+    def _promote_best_route(
+        response: RouteDirectionsResponse,
+        objective: OptimizationObjective,
+    ) -> None:
+        """Make the quickest (FASTEST) or shortest (SHORTEST) route the primary.
+
+        Engines rank by internal cost, not time, so an alternative can be quicker
+        than the engine's first route. Swaps it in, demotes the old primary to an
+        alternative and recomputes deltas. Mutates `response` in place.
+        """
+        alts = response.alternatives
+        if not alts or objective == OptimizationObjective.ECO:
+            return
+
+        def key(dur: float, dist: float) -> tuple[float, float]:
+            if objective == OptimizationObjective.SHORTEST:
+                return (dist, dur)
+            return (dur, dist)
+
+        best_idx = min(
+            range(len(alts)),
+            key=lambda i: key(
+                alts[i].total_duration_seconds, alts[i].total_distance_meters
+            ),
+        )
+        best = alts[best_idx]
+        if key(best.total_duration_seconds, best.total_distance_meters) >= key(
+            response.total_duration_seconds, response.total_distance_meters
+        ):
+            return
+
+        old_summary = response.summary
+        if old_summary.startswith("Route via "):
+            old_summary = "Alternative route via " + old_summary[len("Route via ") :]
+        elif old_summary == "Standard route":
+            old_summary = "Alternative route"
+        new_summary = best.summary
+        if new_summary.startswith("Alternative route via "):
+            new_summary = "Route via " + new_summary[len("Alternative route via ") :]
+        elif new_summary == "Alternative route":
+            new_summary = "Standard route"
+
+        demoted = RouteAlternative(
+            summary=old_summary,
+            total_distance_meters=response.total_distance_meters,
+            total_duration_seconds=response.total_duration_seconds,
+            delta_distance_meters=0.0,
+            delta_duration_seconds=0.0,
+            overview_polyline=response.overview_polyline,
+            geojson=response.geojson,
+            legs=response.legs,
+            cost_overlay=response.cost_overlay,
+            engine_used=response.engine_used,
+        )
+
+        response.summary = new_summary
+        response.total_distance_meters = best.total_distance_meters
+        response.total_duration_seconds = best.total_duration_seconds
+        response.overview_polyline = best.overview_polyline
+        response.geojson = best.geojson
+        response.legs = best.legs
+        response.cost_overlay = best.cost_overlay
+        response.engine_used = best.engine_used
+
+        new_alts = [a for i, a in enumerate(alts) if i != best_idx] + [demoted]
+        for a in new_alts:
+            a.delta_distance_meters = round(
+                a.total_distance_meters - response.total_distance_meters, 1
+            )
+            a.delta_duration_seconds = round(
+                a.total_duration_seconds - response.total_duration_seconds, 1
+            )
+        new_alts.sort(
+            key=lambda a: key(a.total_duration_seconds, a.total_distance_meters)
+        )
+        response.alternatives = new_alts
+
+    @classmethod
+    def _rank_and_flag_routes(
+        cls,
+        response: RouteDirectionsResponse,
+        objective: OptimizationObjective,
+    ) -> None:
+        """Promote the best route for the objective, then flag every route by its metrics."""
+        cls._promote_best_route(response, objective)
+        response.route_flag, response.badge = cls._assign_route_flags(
+            objective=objective,
+            alternatives=response.alternatives,
+            primary_dist_m=response.total_distance_meters,
+            primary_dur_s=response.total_duration_seconds,
+        )
 
     @staticmethod
     def _is_practically_usable_alternative(
@@ -889,10 +950,12 @@ class RoutingService(BaseGISService):
         alternates_count = request.max_alternatives if request.alternatives else 0
         valhalla_alts = alternates_count
 
-        # For motorcycle profile, evaluate CAR profile first so it obeys strict urban one-way
-        # dual carriageways (avoiding wrong-way turns on divided roads like Sarabhai Road) and avoids back-alleys.
-        # If the CAR route utilizes a restricted expressway (e.g. NE 1) where motorcycles are prohibited,
-        # it falls back to native MOTORCYCLE costing (e.g. NH 48 corridor).
+        # Motorcycles are routed with CAR costing first. The tile build tags single-lane
+        # one-way tertiary/residential roads as `oneway:motorcycle=no`, which also catches
+        # carriageways of divided roads (e.g. Sarabhai Road), so native motorcycle costing
+        # rides them the wrong way. Car costing keeps the legal direction (U-turn at the
+        # divider). Only when the car route uses an expressway where motorcycles are
+        # prohibited (e.g. NE 1) do we switch to native MOTORCYCLE costing.
         is_motorcycle = request.profile == VehicleProfileType.MOTORCYCLE
         query_profile = VehicleProfileType.CAR if is_motorcycle else request.profile
 
@@ -1267,19 +1330,7 @@ class RoutingService(BaseGISService):
 
                 alternatives_list = selected_alts
 
-        primary_flag, primary_badge = self._assign_route_flags(
-            objective=request.objective,
-            alternatives=alternatives_list,
-            primary_dist_m=total_dist_m,
-        )
-
-        ascent_m, descent_m, steep_warn = None, None, None
-        if getattr(request, "elevation", False):
-            ascent_m, descent_m, steep_warn = await self._compute_elevation_summary(
-                overview_polyline
-            )
-
-        return RouteDirectionsResponse(
+        response = RouteDirectionsResponse(
             summary=summary_text,
             total_distance_meters=round(total_dist_m, 1),
             total_duration_seconds=round(total_dur_s, 1),
@@ -1288,14 +1339,19 @@ class RoutingService(BaseGISService):
             legs=parsed_legs,
             cost_overlay=cost_overlay,
             engine_used=engine_label,
-            route_flag=primary_flag,
-            badge=primary_badge,
             pudo_routing_applied=False,
             alternatives=alternatives_list,
-            ascent_meters=ascent_m,
-            descent_meters=descent_m,
-            steep_grade_warning=steep_warn,
         )
+        self._rank_and_flag_routes(response, request.objective)
+
+        if getattr(request, "elevation", False):
+            (
+                response.ascent_meters,
+                response.descent_meters,
+                response.steep_grade_warning,
+            ) = await self._compute_elevation_summary(response.overview_polyline)
+
+        return response
 
     def _parse_osrm_route_data(
         self,
@@ -1315,7 +1371,8 @@ class RoutingService(BaseGISService):
     ]:
         """Parse raw OSRM route dictionary into standard routing geometry, legs, and metrics."""
         total_dist_m = float(route_data.get("distance", 0.0))
-        total_dur_s = float(route_data.get("duration", 0.0))
+        dur_factor = self._duration_factor(request.profile)
+        total_dur_s = float(route_data.get("duration", 0.0)) * dur_factor
         geojson_geom = route_data.get("geometry", {})
         coords_list = geojson_geom.get("coordinates", [])
 
@@ -1345,7 +1402,7 @@ class RoutingService(BaseGISService):
                     RouteStep(
                         instruction=f"{man_obj.get('type', 'proceed')} on {s.get('name', 'road')}",
                         distance_meters=float(s.get("distance", 0.0)),
-                        duration_seconds=float(s.get("duration", 0.0)),
+                        duration_seconds=float(s.get("duration", 0.0)) * dur_factor,
                         maneuver=maneuver,
                         name=s.get("name") or None,
                         ref=s.get("ref") or None,
@@ -1363,7 +1420,7 @@ class RoutingService(BaseGISService):
             parsed_legs.append(
                 RouteLeg(
                     distance_meters=float(leg_obj.get("distance", 0.0)),
-                    duration_seconds=float(leg_obj.get("duration", 0.0)),
+                    duration_seconds=float(leg_obj.get("duration", 0.0)) * dur_factor,
                     start_location=start_c,
                     end_location=end_c,
                     leg_type=leg_type,
@@ -1493,19 +1550,7 @@ class RoutingService(BaseGISService):
                         )
                     )
 
-        primary_flag, primary_badge = self._assign_route_flags(
-            objective=request.objective,
-            alternatives=alternatives_list,
-            primary_dist_m=total_dist_m,
-        )
-
-        ascent_m, descent_m, steep_warn = None, None, None
-        if getattr(request, "elevation", False):
-            ascent_m, descent_m, steep_warn = await self._compute_elevation_summary(
-                overview_polyline
-            )
-
-        return RouteDirectionsResponse(
+        response = RouteDirectionsResponse(
             summary=summary_text,
             total_distance_meters=round(total_dist_m, 1),
             total_duration_seconds=round(total_dur_s, 1),
@@ -1514,14 +1559,19 @@ class RoutingService(BaseGISService):
             legs=parsed_legs,
             cost_overlay=cost_overlay,
             engine_used=engine_label,
-            route_flag=primary_flag,
-            badge=primary_badge,
             pudo_routing_applied=False,
             alternatives=alternatives_list,
-            ascent_meters=ascent_m,
-            descent_meters=descent_m,
-            steep_grade_warning=steep_warn,
         )
+        self._rank_and_flag_routes(response, request.objective)
+
+        if getattr(request, "elevation", False):
+            (
+                response.ascent_meters,
+                response.descent_meters,
+                response.steep_grade_warning,
+            ) = await self._compute_elevation_summary(response.overview_polyline)
+
+        return response
 
     async def _handle_dual_coordinate_pudo(
         self,
@@ -1652,11 +1702,6 @@ class RoutingService(BaseGISService):
                     )
                 )
 
-        primary_flag, primary_badge = self._assign_route_flags(
-            objective=request.objective,
-            alternatives=composite_alternatives,
-        )
-
         composite_response = RouteDirectionsResponse(
             summary=f"Dual-PUDO route to gate ({pudo.curb_entry_point.lat:.4f}, {pudo.curb_entry_point.lng:.4f}) and dock",
             total_distance_meters=round(combined_distance, 1),
@@ -1669,11 +1714,10 @@ class RoutingService(BaseGISService):
             legs=all_legs,
             cost_overlay=cost_overlay,
             engine_used=f"{leg1_response.engine_used}+{leg2_response.engine_used}",
-            route_flag=primary_flag,
-            badge=primary_badge,
             pudo_routing_applied=True,
             alternatives=composite_alternatives,
         )
+        self._rank_and_flag_routes(composite_response, request.objective)
 
         # Cache composite response
         try:
@@ -1734,6 +1778,12 @@ class RoutingService(BaseGISService):
                 response = await self._matrix_with_osrm(
                     request, engine_label="osrm_fallback"
                 )
+
+        dur_factor = self._duration_factor(request.profile)
+        if dur_factor != 1.0:
+            for row in response.matrix:
+                for cell in row:
+                    cell.duration_seconds = round(cell.duration_seconds * dur_factor, 1)
 
         # Cache matrix (TTL 600s)
         try:

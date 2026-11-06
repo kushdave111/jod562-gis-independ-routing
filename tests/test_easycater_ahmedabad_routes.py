@@ -659,7 +659,8 @@ async def test_vadapav_to_easycater_alternative_routes_reach_destination(
 ):
     """Verify reverse route (Tasty Vadapav -> Easycater HQ) generates valid alternatives
 
-    that strictly reach Easycater HQ and discover the shorter 1.17km corridor.
+    that strictly reach Easycater HQ, matching Google Maps (~1.0 km: south on
+    New IPCL Road, Race Course Road, Sarabhai Road) with no U-turn at the start.
     """
     req = RouteDirectionsRequest(
         origin=TASTY_VADAPAV,
@@ -670,8 +671,13 @@ async def test_vadapav_to_easycater_alternative_routes_reach_destination(
     )
     resp = await routing_service.calculate_directions(req)
 
-    # 1. Primary route validation
-    assert 1200.0 <= resp.total_distance_meters <= 1400.0
+    # 1. Primary route validation (quickest route is promoted to primary)
+    assert 900.0 <= resp.total_distance_meters <= 1400.0
+    first_step = resp.legs[0].steps[0].instruction
+    assert "south" in first_step.lower(), first_step
+    assert not any(
+        "u-turn" in s.instruction.lower() for leg in resp.legs for s in leg.steps
+    )
     assert "Sarabhai" in resp.summary or "Race Course" in resp.summary
 
     # 2. Check destination reachability on primary
@@ -691,17 +697,29 @@ async def test_vadapav_to_easycater_alternative_routes_reach_destination(
         assert abs(alt_end[1] - dest_pt[1]) < 0.0005
         assert abs(alt_end[0] - dest_pt[0]) < 0.0005
 
-    # 4. Shortest alternative corridor (~1.17 km)
-    shortest_alt = min(resp.alternatives, key=lambda a: a.total_distance_meters)
-    assert 1100.0 <= shortest_alt.total_distance_meters <= 1250.0
-    assert shortest_alt.badge == "SHORTEST"
+    # 4. The short corridor (~1.0 km, Google Maps parity) is found
+    all_dists = [resp.total_distance_meters] + [
+        a.total_distance_meters for a in resp.alternatives
+    ]
+    assert 900.0 <= min(all_dists) <= 1100.0
+
+    # 5. The FASTEST flag sits on the quickest route
+    all_routes = [resp, *resp.alternatives]
+    fastest = [r for r in all_routes if r.route_flag == "fastest"]
+    assert len(fastest) == 1
+    assert fastest[0].total_duration_seconds == min(
+        r.total_duration_seconds for r in all_routes
+    )
 
 
 @pytest.mark.asyncio
 async def test_vadapav_easycater_car_and_motorcycle_parity(
     routing_service: RoutingService,
 ):
-    """Verify Car and Motorcycle have identical primary urban routing between Vadapav and Easycater."""
+    """Car and Motorcycle use their own costing but follow the same legal street sequence
+
+    (no wrong-way turns on divided roads like Sarabhai Road for motorcycles).
+    """
     req_car = RouteDirectionsRequest(
         origin=TASTY_VADAPAV,
         destination=EASYCATER_HQ,
@@ -716,10 +734,10 @@ async def test_vadapav_easycater_car_and_motorcycle_parity(
     resp_car = await routing_service.calculate_directions(req_car)
     resp_moto = await routing_service.calculate_directions(req_moto)
 
-    assert abs(resp_car.total_distance_meters - resp_moto.total_distance_meters) < 50.0
-    assert (
-        resp_car.legs[0].steps[0].instruction == resp_moto.legs[0].steps[0].instruction
-    )
+    assert abs(resp_car.total_distance_meters - resp_moto.total_distance_meters) < 250.0
+    car_streets = [s.name for leg in resp_car.legs for s in leg.steps if s.name]
+    moto_streets = [s.name for leg in resp_moto.legs for s in leg.steps if s.name]
+    assert car_streets == moto_streets
 
 
 # ==============================================================================

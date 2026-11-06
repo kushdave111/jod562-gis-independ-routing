@@ -1996,6 +1996,8 @@ def test_route_flags_assignment_fastest():
     flag, badge = RoutingService._assign_route_flags(
         objective=OptimizationObjective.FASTEST,
         alternatives=alts,
+        primary_dist_m=120000.0,
+        primary_dur_s=5500.0,
     )
     assert flag == "fastest"
     assert badge == "FASTEST"
@@ -2039,6 +2041,8 @@ def test_route_flags_assignment_shortest():
     flag, badge = RoutingService._assign_route_flags(
         objective=OptimizationObjective.SHORTEST,
         alternatives=alts,
+        primary_dist_m=120000.0,
+        primary_dur_s=6000.0,
     )
     assert flag == "shortest"
     assert badge == "SHORTEST"
@@ -2264,3 +2268,238 @@ async def test_bypass_continuity_stitching():
     assert len(stitched["legs"][0]["maneuvers"]) == 2
     assert stitched["legs"][0]["maneuvers"][0]["instruction"] == "Drive on SH3"
     assert "NH48" in stitched["legs"][0]["maneuvers"][1]["street_names"]
+
+
+def _alt(dist_m: float, dur_s: float, name: str = "alt") -> RouteAlternative:
+    return RouteAlternative(
+        summary=f"Alternative route via {name}",
+        total_distance_meters=dist_m,
+        total_duration_seconds=dur_s,
+        delta_distance_meters=0.0,
+        delta_duration_seconds=0.0,
+        overview_polyline=f"poly-{name}",
+        geojson={"type": "LineString", "coordinates": []},
+        legs=[],
+    )
+
+
+def _valhalla_trip(length_km: float, time_s: float, shape: list[list[float]]) -> dict:
+    return {
+        "summary": {"length": length_km, "time": time_s},
+        "legs": [
+            {
+                "shape": encode_polyline6(shape),
+                "summary": {"length": length_km, "time": time_s},
+                "maneuvers": [
+                    {
+                        "type": 1,
+                        "instruction": "Head east",
+                        "length": length_km,
+                        "time": time_s,
+                        "begin_shape_index": 0,
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def test_promote_quicker_alternative_to_primary():
+    """Engines rank by cost, not time: a quicker alternative becomes the FASTEST primary."""
+    resp = RouteDirectionsResponse(
+        summary="Route via Race Course Road",
+        total_distance_meters=8815.0,
+        total_duration_seconds=642.0,
+        overview_polyline="poly-primary",
+        geojson={"type": "LineString", "coordinates": []},
+        alternatives=[
+            _alt(8454.0, 618.0, "RC Dutt Road"),
+            _alt(8837.0, 696.0, "Bagikhana"),
+        ],
+    )
+
+    RoutingService._rank_and_flag_routes(resp, OptimizationObjective.FASTEST)
+
+    assert resp.summary == "Route via RC Dutt Road"
+    assert resp.total_duration_seconds == 618.0
+    assert resp.route_flag == "fastest"
+    assert resp.badge == "FASTEST"
+    assert len(resp.alternatives) == 2
+    demoted = next(
+        a for a in resp.alternatives if a.overview_polyline == "poly-primary"
+    )
+    assert demoted.summary == "Alternative route via Race Course Road"
+    assert demoted.delta_duration_seconds == 24.0
+    assert demoted.delta_distance_meters == 361.0
+    assert all(a.route_flag != "fastest" for a in resp.alternatives)
+    assert all(a.delta_duration_seconds > 0 for a in resp.alternatives)
+
+
+def test_fastest_flag_always_on_lowest_duration_for_eco_objective():
+    """With ECO objective the primary stays eco-route, but FASTEST marks the quickest route."""
+    alts = [_alt(9000.0, 500.0, "a"), _alt(7000.0, 700.0, "b")]
+    flag, badge = RoutingService._assign_route_flags(
+        objective=OptimizationObjective.ECO,
+        alternatives=alts,
+        primary_dist_m=8000.0,
+        primary_dur_s=600.0,
+    )
+    assert (flag, badge) == ("eco-route", "ECO-ROUTE")
+    assert alts[0].route_flag == "fastest"
+    assert alts[1].route_flag == "shortest"
+
+
+def test_single_route_is_fastest():
+    flag, badge = RoutingService._assign_route_flags(
+        objective=OptimizationObjective.FASTEST,
+        alternatives=[],
+        primary_dist_m=1000.0,
+        primary_dur_s=100.0,
+    )
+    assert (flag, badge) == ("fastest", "FASTEST")
+
+
+@pytest.mark.parametrize(
+    ("costing", "profile", "expected"),
+    [
+        ("motorcycle", None, VehicleProfileType.MOTORCYCLE),
+        ("bus", None, VehicleProfileType.BUS),
+        ("auto", None, VehicleProfileType.CAR),
+        ("auto", VehicleProfileType.BUS, VehicleProfileType.BUS),
+        ("motorcycle", VehicleProfileType.TRUCK, VehicleProfileType.TRUCK),
+    ],
+)
+def test_costing_field_sets_profile(costing, profile, expected):
+    """`costing` drives the profile when profile is left at the CAR default."""
+    kwargs = {"costing": costing}
+    if profile is not None:
+        kwargs["profile"] = profile
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lat=22.32, lng=73.165),
+        destination=Coordinate(lat=22.295, lng=73.205),
+        **kwargs,
+    )
+    assert req.profile == expected
+    matrix_req = DistanceMatrixRequest(
+        origins=[Coordinate(lat=22.32, lng=73.165)],
+        destinations=[Coordinate(lat=22.295, lng=73.205)],
+        **kwargs,
+    )
+    assert matrix_req.profile == expected
+
+
+def _service_with_trip(trip: dict) -> tuple[RoutingService, AsyncMock]:
+    mock_redis = AsyncMock()
+    mock_redis.get.return_value = None
+    mock_valhalla = AsyncMock(spec=ValhallaClient)
+    mock_valhalla.route.return_value = {"trip": trip}
+    service = RoutingService(
+        db=AsyncMock(),
+        redis=mock_redis,
+        valhalla_client=mock_valhalla,
+        osrm_client=AsyncMock(spec=OSRMClient),
+    )
+    return service, mock_valhalla
+
+
+@pytest.mark.asyncio
+async def test_motorcycle_city_route_uses_car_costing():
+    """City motorcycle routes use CAR costing so divided roads are not ridden wrong-way."""
+    trip = _valhalla_trip(1.0, 100.0, [[73.165, 22.32], [73.175, 22.32]])
+    service, mock_valhalla = _service_with_trip(trip)
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lat=22.32, lng=73.165),
+        destination=Coordinate(lat=22.32, lng=73.175),
+        profile=VehicleProfileType.MOTORCYCLE,
+        alternatives=False,
+    )
+    await service.calculate_directions(req)
+
+    mock_valhalla.route.assert_awaited_once()
+    profile_used = mock_valhalla.route.await_args.kwargs["profile"]
+    assert profile_used == VehicleProfileType.CAR
+
+
+@pytest.mark.asyncio
+async def test_motorcycle_switches_to_native_costing_on_expressway():
+    """If the car route uses an expressway (no motorcycles), re-route with MOTORCYCLE costing."""
+    trip = _valhalla_trip(1.0, 100.0, [[73.165, 22.32], [73.175, 22.32]])
+    trip["legs"][0]["maneuvers"][0]["street_names"] = ["NE 1"]
+    service, mock_valhalla = _service_with_trip(trip)
+    req = RouteDirectionsRequest(
+        origin=Coordinate(lat=22.32, lng=73.165),
+        destination=Coordinate(lat=22.32, lng=73.175),
+        profile=VehicleProfileType.MOTORCYCLE,
+        alternatives=False,
+    )
+    await service.calculate_directions(req)
+
+    profiles = [c.kwargs["profile"] for c in mock_valhalla.route.await_args_list]
+    assert profiles == [VehicleProfileType.CAR, VehicleProfileType.MOTORCYCLE]
+
+
+@pytest.mark.asyncio
+async def test_bus_durations_scaled_by_factor():
+    """Valhalla bus costing reuses car speeds, so bus times are scaled consistently."""
+    from jod562_gis_backend.core.config import settings
+
+    trip = _valhalla_trip(1.0, 100.0, [[73.165, 22.32], [73.175, 22.32]])
+    factor = settings.ROUTING_BUS_DURATION_FACTOR
+    assert factor > 1.0
+
+    car_service, _ = _service_with_trip(trip)
+    bus_service, _ = _service_with_trip(trip)
+    base = {
+        "origin": Coordinate(lat=22.32, lng=73.165),
+        "destination": Coordinate(lat=22.32, lng=73.175),
+        "alternatives": False,
+    }
+    car = await car_service.calculate_directions(
+        RouteDirectionsRequest(profile=VehicleProfileType.CAR, **base)
+    )
+    bus = await bus_service.calculate_directions(
+        RouteDirectionsRequest(profile=VehicleProfileType.BUS, **base)
+    )
+
+    assert car.total_duration_seconds == 100.0
+    assert bus.total_duration_seconds == pytest.approx(100.0 * factor, abs=0.1)
+    assert bus.legs[0].duration_seconds == pytest.approx(100.0 * factor, abs=0.1)
+    bus_step = bus.legs[0].steps[0]
+    assert bus_step.duration_seconds == pytest.approx(100.0 * factor, abs=0.1)
+    assert bus_step.speed_kmh == pytest.approx(36.0 / factor, abs=0.1)
+
+
+def test_bus_costing_has_lower_top_speed_than_car():
+    client = ValhallaClient()
+    bus_opts = client.build_costing_options(VehicleProfileType.BUS)["bus"]
+    car_opts = client.build_costing_options(VehicleProfileType.CAR)["auto"]
+    assert bus_opts["top_speed"] == 80
+    assert car_opts["top_speed"] == 120
+
+
+def test_snap_radius_covers_same_road_carriageways_only():
+    """Snap to the nearest road plus its other carriageway, not to other nearby lanes."""
+    from jod562_gis_backend.clients.valhalla import _snap_radius_from_locate
+
+    def edge(dist: float, *names: str) -> dict:
+        return {"distance": dist, "edge_info": {"names": list(names)}}
+
+    # Tasty Vadapav: both New IPCL carriageways (10.7 m, 23.4 m) are candidates
+    vadapav = {
+        "edges": [
+            edge(10.7, "New IPCL Road"),
+            edge(23.4, "New IPCL Road"),
+            edge(27.5, "Shreeji Elora Road"),
+        ]
+    }
+    assert _snap_radius_from_locate(vadapav) == 27  # ceil(23.4) + 3
+
+    # Easycater: own access road (9.6 m) only, not K10 Grand (24.2 m)
+    easycater = {
+        "edges": [edge(9.6, "Ozone Complex Internal Road"), edge(24.2, "K10 Grand")]
+    }
+    assert _snap_radius_from_locate(easycater) == 13
+
+    # Unnamed nearest road and empty results
+    assert _snap_radius_from_locate({"edges": [edge(5.2), edge(8.0, "X")]}) == 9
+    assert _snap_radius_from_locate({"edges": []}) is None
