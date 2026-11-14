@@ -13,6 +13,11 @@ logger = logging.getLogger(__name__)
 _pools: dict[asyncio.AbstractEventLoop | None, ConnectionPool] = {}
 _clients: dict[asyncio.AbstractEventLoop | None, Redis] = {}
 
+# Separate pool for blocking stream readers (no health_check_interval — it
+# cancels the blocking xreadgroup call and causes "Connection closed" storms).
+_stream_pool: ConnectionPool | None = None
+_stream_client: Redis | None = None
+
 
 def get_redis_pool() -> ConnectionPool:
     try:
@@ -23,7 +28,7 @@ def get_redis_pool() -> ConnectionPool:
     if loop not in _pools or _pools[loop] is None:
         _pools[loop] = ConnectionPool.from_url(
             settings.REDIS_URL,
-            max_connections=50,
+            max_connections=settings.REDIS_MAX_CONNECTIONS,
             decode_responses=True,
             health_check_interval=30,
             socket_keepalive=True,
@@ -47,7 +52,34 @@ def get_redis_client() -> Redis:
     return _clients[loop]
 
 
+def get_stream_redis_client() -> Redis:
+    """Return a Redis client on a pool without health_check_interval.
+
+    health_check_interval sends a background PING that cancels the asyncio
+    waiter inside blocking xreadgroup calls, producing spurious
+    'Connection closed by server' errors. Stream consumers must use this
+    client instead of the shared one.
+    """
+    global _stream_pool, _stream_client
+    if _stream_pool is None:
+        _stream_pool = ConnectionPool.from_url(
+            settings.REDIS_URL,
+            max_connections=10,
+            decode_responses=True,
+            health_check_interval=0,  # disabled — no background PINGs on blocking conn
+            socket_keepalive=True,
+            socket_connect_timeout=5,
+            socket_timeout=None,  # unlimited — lets xreadgroup block naturally
+            retry_on_timeout=False,
+            retry_on_error=[],  # handle reconnect in worker loop, not here
+        )
+    if _stream_client is None:
+        _stream_client = Redis(connection_pool=_stream_pool)
+    return _stream_client
+
+
 async def close_redis() -> None:
+    global _stream_pool, _stream_client
     for loop, pool in list(_pools.items()):
         if pool is not None:
             try:
@@ -56,3 +88,10 @@ async def close_redis() -> None:
                 logger.warning("Error disconnecting Redis pool: %s", e)
     _pools.clear()
     _clients.clear()
+    if _stream_pool is not None:
+        try:
+            await _stream_pool.disconnect(inuse_connections=True)
+        except (RedisError, OSError) as e:
+            logger.warning("Error disconnecting Redis stream pool: %s", e)
+        _stream_pool = None
+        _stream_client = None

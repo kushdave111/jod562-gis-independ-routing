@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = Field(default="")
     DATABASE_READ_URL: str | None = None
     REDIS_URL: str = Field(default="")
+    REDIS_MAX_CONNECTIONS: int = 200
 
     # Auth & JWT Configuration
     AUTH_JWKS_URL: str | None = None

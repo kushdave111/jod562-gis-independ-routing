@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from jod562_gis_backend.auth.api_key import ApiKeyContext
 from jod562_gis_backend.core.config import settings
+from jod562_gis_backend.db.redis import get_stream_redis_client
 from jod562_gis_backend.db.tenant import ensure_org_schema, sanitize_schema_name
 from jod562_gis_backend.models.api_key import ApiKey
 from jod562_gis_backend.models.enterprise import Enterprise
@@ -280,21 +281,28 @@ async def _key_replication_worker_loop(
     group_name = settings.KEY_REPLICATION_CONSUMER_GROUP
     consumer_name = settings.KEY_REPLICATION_CONSUMER_NAME
 
+    # Use a dedicated client without health_check_interval for blocking reads.
+    # The shared pool's background PING cancels xreadgroup's asyncio waiter,
+    # producing spurious "Connection closed by server" errors every ~30s.
+    stream_redis = get_stream_redis_client()
+
     # Ensure stream and consumer group exist
-    await ensure_stream_group(redis)
+    await ensure_stream_group(stream_redis)
 
     logger.info("Started Redis Streams key replication worker (%s)", group_name)
 
+    _backoff = 1.0
     while not _stop_event.is_set():
         try:
             # Read new messages from the stream
-            response = await redis.xreadgroup(
+            response = await stream_redis.xreadgroup(
                 groupname=group_name,
                 consumername=consumer_name,
                 streams={stream_name: ">"},
                 count=settings.KEY_REPLICATION_BATCH_SIZE,
                 block=settings.KEY_REPLICATION_BLOCK_MS,
             )
+            _backoff = 1.0  # reset on success
 
             if not response or not isinstance(response, list):
                 await asyncio.sleep(0.1)
@@ -333,7 +341,7 @@ async def _key_replication_worker_loop(
                         async with session_factory() as session:
                             try:
                                 await replicate_key_data(session, redis, msg_data)
-                                await redis.xack(stream_name, group_name, msg_id)
+                                await stream_redis.xack(stream_name, group_name, msg_id)
                                 logger.debug(
                                     "Processed and acknowledged stream key event %s",
                                     msg_id,
@@ -346,7 +354,7 @@ async def _key_replication_worker_loop(
                                 )
                     else:
                         # Malformed or unrecognized message, ack to avoid blocking consumer
-                        await redis.xack(stream_name, group_name, msg_id)
+                        await stream_redis.xack(stream_name, group_name, msg_id)
 
         except asyncio.CancelledError:
             break
@@ -359,10 +367,11 @@ async def _key_replication_worker_loop(
                     group_name,
                     stream_name,
                 )
-                await ensure_stream_group(redis)
+                await ensure_stream_group(stream_redis)
             else:
                 logger.warning("Error in key replication worker loop: %s", e)
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(min(_backoff, 30.0))
+            _backoff = min(_backoff * 2, 30.0)
 
     logger.info("Stopped Redis Streams key replication worker (%s)", group_name)
 
