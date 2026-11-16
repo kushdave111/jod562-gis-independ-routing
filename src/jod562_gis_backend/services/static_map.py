@@ -115,12 +115,12 @@ COLOR_MAP: dict[str, str] = {
 
 THEME_PALETTES: dict[str, dict[str, Any]] = {
     "light": {
-        "bg": (248, 249, 250),
+        "bg": (250, 248, 245),  # Warm off-white #FAF8F5
         "grid": (226, 232, 240),
         "water": (191, 219, 254),
         "park": (220, 252, 231),
-        "road_secondary": (226, 232, 240),
-        "road_primary": (251, 191, 36),
+        "road_secondary": (120, 124, 130),  # Dark casing #787C82
+        "road_primary": (230, 222, 201),  # Pale sand #E6DEC9
         "border": (203, 213, 225),
         "text": (30, 41, 59),
         "badge_bg": (255, 255, 255, 220),

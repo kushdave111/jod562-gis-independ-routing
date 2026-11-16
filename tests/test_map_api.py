@@ -731,6 +731,7 @@ async def test_martin_circuit_breaker_trips_to_open_after_threshold():
 
     cb = get_martin_circuit_breaker()
     cb.reset()
+    cb.failure_threshold = 3
 
     with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
         mock_get.side_effect = httpx.ReadTimeout("Timeout 1")
@@ -774,6 +775,7 @@ async def test_martin_circuit_breaker_half_open_probe_and_recovery():
 
     cb = get_martin_circuit_breaker()
     cb.reset()
+    cb.failure_threshold = 3
 
     # Artificially trip to OPEN with expired cooldown
     cb.state = CircuitBreakerState.OPEN
@@ -806,6 +808,7 @@ async def test_single_flight_tile_deduplication():
 
     cb = get_martin_circuit_breaker()
     cb.reset()
+    cb.failure_threshold = 3
 
     with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
 
