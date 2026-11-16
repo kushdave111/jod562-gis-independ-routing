@@ -8,6 +8,7 @@ from jod562_gis_backend.api.v1.endpoints import (
     places,
     roads,
     routing,
+    search_export,
     timezone,
 )
 
@@ -19,5 +20,6 @@ __all__ = [
     "places",
     "roads",
     "routing",
+    "search_export",
     "timezone",
 ]
