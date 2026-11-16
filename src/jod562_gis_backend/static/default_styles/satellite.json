@@ -200,8 +200,8 @@
       "type": "symbol",
       "source": "jod562",
       "source-layer": "places_name",
-      "minzoom": 11,
-      "maxzoom": 15,
+      "minzoom": 10,
+      "maxzoom": 24,
       "filter": [
         "in",
         "feature",
@@ -209,20 +209,24 @@
         "LOCALITY NAME",
         "Level 3",
         "NEIGHBOURHOOD",
-        "WARD"
+        "WARD",
+        "SUBURB"
       ],
       "layout": {
         "text-field": [
-          "coalesce",
+          "upcase",
           [
-            "get",
-            "text"
-          ],
-          [
-            "get",
-            "roman"
-          ],
-          ""
+            "coalesce",
+            [
+              "get",
+              "text"
+            ],
+            [
+              "get",
+              "roman"
+            ],
+            ""
+          ]
         ],
         "text-font": [
           "Klokantech Noto Sans Regular"
@@ -235,23 +239,115 @@
           [
             "zoom"
           ],
+          10,
+          9.5,
           11,
+          10.5,
+          12,
+          11.5,
           13,
-          13,
-          15,
-          15,
-          16
+          13.5,
+          14,
+          16.0,
+          16,
+          20.0,
+          18,
+          24.0
         ],
-        "text-letter-spacing": 0.08,
+        "text-letter-spacing": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          10,
+          0.05,
+          13,
+          0.1,
+          16,
+          0.15
+        ],
         "text-max-width": 8,
-        "text-optional": true,
-        "text-padding": 4,
-        "symbol-avoid-edges": true
+        "text-padding": 1,
+        "text-transform": "uppercase",
+        "text-ignore-placement": true,
+        "symbol-avoid-edges": false,
+        "symbol-sort-key": [
+          "match",
+          [
+            "coalesce",
+            [
+              "get",
+              "text"
+            ],
+            [
+              "get",
+              "roman"
+            ],
+            ""
+          ],
+          [
+            "Alkapuri",
+            "Sayajigunj",
+            "Akota",
+            "Gorwa",
+            "Vadiwadi",
+            "Manjalpur",
+            "Karelibaug",
+            "Fatehgunj",
+            "Gotri",
+            "Subhanpura",
+            "Makarpura",
+            "Ellora Park",
+            "New Alkapuri",
+            "Atladara",
+            "Tandalja",
+            "New Sama",
+            "Sama",
+            "Harani",
+            "Harni",
+            "Warasiya",
+            "Warasia",
+            "Pratap Nagar",
+            "Chhani",
+            "Sevasi",
+            "Bhayli",
+            "Bhaili",
+            "Bapod",
+            "Undera",
+            "Vasna",
+            "Wasna",
+            "Dandia Bazar",
+            "Salatwada",
+            "Fatehpura",
+            "Kishanwadi",
+            "Waghodia",
+            "Laxmipura",
+            "Vadsar",
+            "Diwalipura",
+            "Jetalpur",
+            "Nizampura",
+            "Lalbaug",
+            "Tarsali",
+            "Maneja",
+            "Danteshwar",
+            "Kapurai",
+            "BIDC Gorwa Estate",
+            "Panchvati",
+            "Sayaji Nagar"
+          ],
+          0,
+          1
+        ]
       },
       "paint": {
-        "text-color": "#64748b",
-        "text-halo-color": "#ffffff",
-        "text-halo-width": 1.5
+        "text-color": "#ffffff",
+        "text-halo-color": "#000000",
+        "text-halo-width": 3.0,
+        "text-halo-blur": 1.0,
+        "text-opacity": 0.95
       }
     },
     {

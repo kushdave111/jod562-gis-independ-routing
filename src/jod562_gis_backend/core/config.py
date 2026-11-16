@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = Field(default="")
     DATABASE_READ_URL: str | None = None
     REDIS_URL: str = Field(default="")
+    REDIS_MAX_CONNECTIONS: int = 200
 
     # Auth & JWT Configuration
     AUTH_JWKS_URL: str | None = None
@@ -184,6 +185,16 @@ class Settings(BaseSettings):
     PLACES_DETAILS_CACHE_TTL_SECONDS: int = 86400  # 24 hours
     VROOM_URL: str | None = None
     VROOM_TIMEOUT_SECONDS: float = 30.0
+
+    # Search Export (feed for the application backend's Typesense index)
+    SEARCH_EXPORT_DEFAULT_PAGE_SIZE: int = 1000
+    SEARCH_EXPORT_MAX_PAGE_SIZE: int = 5000
+    # Each export page must finish within this time, so a bad query can never hog the DB
+    SEARCH_EXPORT_STATEMENT_TIMEOUT_MS: int = 30000
+    # Refreshing the derived road / bus stop views (nightly) may take longer
+    SEARCH_VIEW_REFRESH_TIMEOUT_MS: int = 900000
+    # How far (in degrees, ~3 km) to look for the nearest area name of a place
+    SEARCH_EXPORT_LOCALITY_RADIUS_DEG: float = 0.03
 
     # Usage Tracking & Billing Sync
     APP_TEAM_WEBHOOK_ENDPOINT: str | None = None

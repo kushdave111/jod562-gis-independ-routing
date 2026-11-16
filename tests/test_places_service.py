@@ -692,6 +692,31 @@ def test_poi_response_handles_json_and_array_edge_cases():
     assert resp6.emails is None
 
 
+def test_poi_response_handles_none_name():
+    """Verify POIResponse tolerates None for name and place_name when DB POI has no name."""
+    data = {
+        "id": 103,
+        "name": None,
+        "place_name": None,
+        "location": {"lat": 22.3, "lng": 73.1},
+    }
+    resp = POIResponse.model_validate(data)
+    assert resp.id == 103
+    assert resp.name is None
+    assert resp.place_name is None
+
+    # Test when name is None but place_name is provided
+    data2 = {
+        "id": 104,
+        "name": None,
+        "place_name": "Unnamed Clinic",
+        "location": {"lat": 22.3, "lng": 73.1},
+    }
+    resp2 = POIResponse.model_validate(data2)
+    assert resp2.name == "Unnamed Clinic"
+    assert resp2.place_name == "Unnamed Clinic"
+
+
 @pytest.mark.asyncio
 async def test_autocomplete_chips_from_secondary_address():
     """Verify autocomplete service derives prediction chips from address when address matches query."""
