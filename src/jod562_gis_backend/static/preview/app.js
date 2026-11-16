@@ -463,13 +463,13 @@
           'line-cap': 'round'
         },
         paint: {
-          'line-color': '#0284c7',
+          'line-color': '#5B21B6',
           'line-width': 8,
           'line-opacity': 0.4
         }
       });
 
-      // Route main polyline
+      // Route main polyline (Brand Route Violet #7C3AED)
       map.addLayer({
         id: 'route-line-core',
         type: 'line',
@@ -479,8 +479,8 @@
           'line-cap': 'round'
         },
         paint: {
-          'line-color': '#38bdf8',
-          'line-width': 4,
+          'line-color': '#7C3AED',
+          'line-width': 5,
           'line-opacity': 0.95
         }
       });
@@ -1832,6 +1832,29 @@
       refreshMapSource();
       showToast('Map source refreshed');
     });
+
+    // Vadodara QA Quick-Jump Bookmarks (Alkapuri, Vadiwadi, Sayajigunj)
+    const btnAlkapuri = document.getElementById('btn-jump-alkapuri');
+    if (btnAlkapuri) {
+      btnAlkapuri.addEventListener('click', () => {
+        if (map) map.flyTo({ center: [73.1705, 22.3106], zoom: 16, essential: true });
+        showToast('Jumped to Alkapuri, Vadodara');
+      });
+    }
+    const btnVadiwadi = document.getElementById('btn-jump-vadiwadi');
+    if (btnVadiwadi) {
+      btnVadiwadi.addEventListener('click', () => {
+        if (map) map.flyTo({ center: [73.1662, 22.3168], zoom: 16, essential: true });
+        showToast('Jumped to Vadiwadi, Vadodara');
+      });
+    }
+    const btnSayajigunj = document.getElementById('btn-jump-sayajigunj');
+    if (btnSayajigunj) {
+      btnSayajigunj.addEventListener('click', () => {
+        if (map) map.flyTo({ center: [73.1860, 22.3100], zoom: 16, essential: true });
+        showToast('Jumped to Sayajigunj, Vadodara');
+      });
+    }
 
     // Layer toggles
     const layerMapping = {
