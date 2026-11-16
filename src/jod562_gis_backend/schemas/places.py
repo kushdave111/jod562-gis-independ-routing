@@ -75,8 +75,8 @@ class POIResponse(BaseModel):
     id: int
     state_code: str | None = "IN"
     place_id: str | int | None = None
-    name: str = Field(
-        ...,
+    name: str | None = Field(
+        None,
         validation_alias=AliasChoices("name", "place_name"),
         description="Name of the place of interest",
     )
@@ -202,26 +202,46 @@ class POIResponse(BaseModel):
             self.place_name = self.name
         elif not self.name and self.place_name:
             self.name = self.place_name
+        elif self.name is None:
+            self.name = self.place_name
+        elif self.place_name is None:
+            self.place_name = self.name
 
         if not self.category_group and self.category:
             self.category_group = self.category
         elif not self.category and self.category_group:
             self.category = self.category_group
+        elif self.category is None:
+            self.category = self.category_group
+        elif self.category_group is None:
+            self.category_group = self.category
 
         if not self.place_type and self.type:
             self.place_type = self.type
         elif not self.type and self.place_type:
             self.type = self.place_type
+        elif self.type is None:
+            self.type = self.place_type
+        elif self.place_type is None:
+            self.place_type = self.type
 
         if not self.full_address and self.address:
             self.full_address = self.address
         elif not self.address and self.full_address:
             self.address = self.full_address
+        elif self.address is None:
+            self.address = self.full_address
+        elif self.full_address is None:
+            self.full_address = self.address
 
         if not self.contact_number and self.phone:
             self.contact_number = self.phone
         elif not self.phone and self.contact_number:
             self.phone = self.contact_number
+        elif self.phone is None:
+            self.phone = self.contact_number
+        elif self.contact_number is None:
+            self.contact_number = self.phone
 
         return self
 

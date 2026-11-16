@@ -966,7 +966,7 @@
         [
           ">=",
           "area_sq_m",
-          20000000
+          10000000
         ]
       ],
       "layout": {
@@ -985,15 +985,15 @@
           8,
           10,
           12,
-          11,
+          12,
           15,
-          12
+          13
         ],
-        "text-padding": 4,
+        "text-padding": 3,
         "symbol-placement": "point",
         "text-anchor": "center",
-        "text-max-width": 6,
-        "symbol-avoid-edges": true
+        "text-max-width": 10,
+        "symbol-avoid-edges": false
       },
       "paint": {
         "text-color": "#0284c7",
@@ -1007,7 +1007,7 @@
       "type": "symbol",
       "source": "jod562",
       "source-layer": "waterbody_polygon",
-      "minzoom": 11,
+      "minzoom": 10,
       "maxzoom": 24,
       "filter": [
         "all",
@@ -1046,7 +1046,7 @@
         [
           ">=",
           "area_sq_m",
-          500000
+          1000000
         ]
       ],
       "layout": {
@@ -1062,18 +1062,98 @@
           [
             "zoom"
           ],
-          8,
           10,
+          10,
+          14,
           12,
-          11,
-          15,
-          12
+          18,
+          14
         ],
-        "text-padding": 4,
+        "text-padding": 3,
         "symbol-placement": "point",
         "text-anchor": "center",
-        "text-max-width": 6,
-        "symbol-avoid-edges": true
+        "text-max-width": 10,
+        "symbol-avoid-edges": false
+      },
+      "paint": {
+        "text-color": "#0284c7",
+        "text-halo-color": "#ffffff",
+        "text-halo-width": 1.5,
+        "text-halo-blur": 0.5
+      }
+    },
+    {
+      "id": "waterbodies-label-local",
+      "type": "symbol",
+      "source": "jod562",
+      "source-layer": "waterbody_polygon",
+      "minzoom": 12,
+      "maxzoom": 24,
+      "filter": [
+        "all",
+        [
+          "has",
+          "name"
+        ],
+        [
+          "!=",
+          "name",
+          ""
+        ],
+        [
+          "!in",
+          "fclass",
+          "riverbank"
+        ],
+        [
+          "!in",
+          "name",
+          "lake",
+          "Lake",
+          "reservoir",
+          "Reservoir",
+          "water",
+          "Water",
+          "pond",
+          "Pond",
+          "talav",
+          "Talav",
+          "talab",
+          "Talab",
+          "nadi",
+          "Nadi"
+        ],
+        [
+          ">=",
+          "area_sq_m",
+          50000
+        ]
+      ],
+      "layout": {
+        "text-field": "{name}",
+        "text-font": [
+          "Open Sans Italic"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          12,
+          9,
+          16,
+          11,
+          20,
+          13
+        ],
+        "text-padding": 2,
+        "symbol-placement": "point",
+        "text-anchor": "center",
+        "text-max-width": 10,
+        "symbol-avoid-edges": false
       },
       "paint": {
         "text-color": "#0284c7",
@@ -1302,8 +1382,8 @@
       "type": "symbol",
       "source": "jod562",
       "source-layer": "places_name",
-      "minzoom": 11,
-      "maxzoom": 15,
+      "minzoom": 10,
+      "maxzoom": 24,
       "filter": [
         "in",
         "feature",
@@ -1311,20 +1391,24 @@
         "LOCALITY NAME",
         "Level 3",
         "NEIGHBOURHOOD",
-        "WARD"
+        "WARD",
+        "SUBURB"
       ],
       "layout": {
         "text-field": [
-          "coalesce",
+          "upcase",
           [
-            "get",
-            "text"
-          ],
-          [
-            "get",
-            "roman"
-          ],
-          ""
+            "coalesce",
+            [
+              "get",
+              "text"
+            ],
+            [
+              "get",
+              "roman"
+            ],
+            ""
+          ]
         ],
         "text-font": [
           "Klokantech Noto Sans Regular"
@@ -1337,24 +1421,115 @@
           [
             "zoom"
           ],
+          10,
+          9.5,
           11,
+          10.5,
+          12,
+          11.5,
           13,
-          13,
-          15,
-          15,
-          16
+          13.5,
+          14,
+          16.0,
+          16,
+          20.0,
+          18,
+          24.0
         ],
-        "text-letter-spacing": 0.08,
+        "text-letter-spacing": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          10,
+          0.05,
+          13,
+          0.1,
+          16,
+          0.15
+        ],
         "text-max-width": 8,
-        "text-optional": true,
-        "text-padding": 4,
-        "symbol-avoid-edges": true
+        "text-padding": 1,
+        "text-transform": "uppercase",
+        "text-ignore-placement": true,
+        "symbol-avoid-edges": false,
+        "symbol-sort-key": [
+          "match",
+          [
+            "coalesce",
+            [
+              "get",
+              "text"
+            ],
+            [
+              "get",
+              "roman"
+            ],
+            ""
+          ],
+          [
+            "Alkapuri",
+            "Sayajigunj",
+            "Akota",
+            "Gorwa",
+            "Vadiwadi",
+            "Manjalpur",
+            "Karelibaug",
+            "Fatehgunj",
+            "Gotri",
+            "Subhanpura",
+            "Makarpura",
+            "Ellora Park",
+            "New Alkapuri",
+            "Atladara",
+            "Tandalja",
+            "New Sama",
+            "Sama",
+            "Harani",
+            "Harni",
+            "Warasiya",
+            "Warasia",
+            "Pratap Nagar",
+            "Chhani",
+            "Sevasi",
+            "Bhayli",
+            "Bhaili",
+            "Bapod",
+            "Undera",
+            "Vasna",
+            "Wasna",
+            "Dandia Bazar",
+            "Salatwada",
+            "Fatehpura",
+            "Kishanwadi",
+            "Waghodia",
+            "Laxmipura",
+            "Vadsar",
+            "Diwalipura",
+            "Jetalpur",
+            "Nizampura",
+            "Lalbaug",
+            "Tarsali",
+            "Maneja",
+            "Danteshwar",
+            "Kapurai",
+            "BIDC Gorwa Estate",
+            "Panchvati",
+            "Sayaji Nagar"
+          ],
+          0,
+          1
+        ]
       },
       "paint": {
-        "text-color": "#64748b",
+        "text-color": "#475569",
         "text-halo-color": "#ffffff",
-        "text-halo-width": 1.5,
-        "text-halo-blur": 0.5
+        "text-halo-width": 2.5,
+        "text-halo-blur": 1.0,
+        "text-opacity": 0.9
       }
     },
     {
@@ -1471,8 +1646,7 @@
         "in",
         "feature",
         "VILLAGE",
-        "HAMLET",
-        "LOCALITY NAME"
+        "HAMLET"
       ],
       "layout": {
         "text-field": [
@@ -2312,10 +2486,7 @@
         "symbol-avoid-edges": true
       },
       "paint": {
-        "icon-opacity": 0.85,
-        "text-halo-color": "#FFFFFF",
-        "text-halo-width": 1.8,
-        "text-halo-blur": 0.5
+        "icon-opacity": 0.85
       }
     },
     {
