@@ -35,6 +35,7 @@ from jod562_gis_backend.models.places import (
     PoiBuilding,
     PointOfInterest,
 )
+from jod562_gis_backend.models.survey import SurveyPlace, SurveySyncEvent
 from jod562_gis_backend.models.transportation import (
     BusStopDownbound,
     BusStopUpbound,
@@ -69,6 +70,8 @@ __all__ = [
     "RoadNetwork",
     "StateBoundary",
     "SubDistrict",
+    "SurveyPlace",
+    "SurveySyncEvent",
     "Task",
     "TransportArea",
     "Trip",

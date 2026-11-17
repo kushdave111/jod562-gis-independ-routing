@@ -10,6 +10,7 @@ from jod562_gis_backend.api.v1.endpoints import (
     roads,
     routing,
     static_map,
+    survey,
     timezone,
     user_vehicles,
     vehicle_catalog,
@@ -87,6 +88,12 @@ api_v1_router.include_router(
     internal.router,
     prefix="/internal",
     tags=["Internal Operations & Replication"],
+)
+
+api_v1_router.include_router(
+    survey.router,
+    prefix="/internal/survey",
+    tags=["Internal Survey & Map Publishing"],
 )
 
 __all__ = ["api_v1_router"]
