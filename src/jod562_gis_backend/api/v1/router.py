@@ -11,6 +11,7 @@ from jod562_gis_backend.api.v1.endpoints import (
     routing,
     search_export,
     static_map,
+    survey,
     timezone,
     user_vehicles,
     vehicle_catalog,
@@ -91,6 +92,9 @@ api_v1_router.include_router(
 )
 
 api_v1_router.include_router(
+    survey.router,
+    prefix="/internal/survey",
+    tags=["Internal Survey & Map Publishing"],
     search_export.router,
     prefix="/internal/search-export",
     tags=["Internal: Search Export"],
