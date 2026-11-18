@@ -9,6 +9,7 @@ from jod562_gis_backend.api.v1.endpoints import (
     places,
     roads,
     routing,
+    search_export,
     static_map,
     survey,
     timezone,
@@ -94,6 +95,9 @@ api_v1_router.include_router(
     survey.router,
     prefix="/internal/survey",
     tags=["Internal Survey & Map Publishing"],
+    search_export.router,
+    prefix="/internal/search-export",
+    tags=["Internal: Search Export"],
 )
 
 __all__ = ["api_v1_router"]
