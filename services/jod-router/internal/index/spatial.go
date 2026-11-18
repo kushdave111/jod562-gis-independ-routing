@@ -35,6 +35,9 @@ func RoadClassWeight(roadClass, roadName string) float64 {
 		}
 		return 1.80
 	case "service", "living_street", "alley":
+		if roadName != "" && roadName != "Unnamed Road" {
+			return 1.25
+		}
 		return 2.50
 	case "track", "footway", "pedestrian", "path":
 		return 4.00

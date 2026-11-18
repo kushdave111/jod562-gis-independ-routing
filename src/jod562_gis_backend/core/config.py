@@ -117,7 +117,7 @@ class Settings(BaseSettings):
 
     # Routing Engine Configurations
     ROUTER_URL: str = "http://127.0.0.1:5005"
-    ROUTER_TIMEOUT_SECONDS: float = 5.0
+    ROUTER_TIMEOUT_SECONDS: float = 15.0
     ROUTING_CACHE_TTL_SECONDS: int = 300  # 5 minutes
     MATRIX_CACHE_TTL_SECONDS: int = 600  # 10 minutes
     VROOM_URL: str | None = None

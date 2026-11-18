@@ -4,6 +4,7 @@ import (
 	"encoding/gob"
 	"math"
 	"os"
+	"strings"
 )
 
 // Point represents a WGS-84 geographical coordinate
@@ -105,4 +106,133 @@ func LoadBinary(filepath string) (*Graph, error) {
 		return nil, err
 	}
 	return &g, nil
+}
+
+// PatchJunctionTopology fixes missing junction links at key intersections
+// (e.g. New IPCL Road meeting Race Course Road at its northern corner), permitting direct left turns
+// without forcing vehicles into sharp V-turns or roundabout U-turns.
+func (g *Graph) PatchJunctionTopology() {
+	// Intersection 1: New IPCL Road / Race Course Road junction
+	// Edge 2516925 is New IPCL Road heading south: Pt 0 (22.31564, 73.16144), Pt 1 (22.31538, 73.16151), Pt 2 (22.31526, 73.16152).
+	// Edge 2514301 is Race Course Road heading east: Pt 4 is (22.31538, 73.16151).
+	// They intersect at (22.31538, 73.16151) — the exact corner point before Node 1085300.
+	if len(g.Edges) > 2516925 && len(g.Nodes) > 1085300 {
+		eRace := g.Edges[2514301]
+		eIPCL := g.Edges[2516925]
+
+		if strings.Contains(strings.ToLower(eRace.RoadName), "race course") && len(eRace.Geometry) >= 5 && len(eIPCL.Geometry) >= 3 {
+			cornerPt := Point{Lat: 22.31538, Lng: 73.16151}
+
+			cornerNodeID := uint32(len(g.Nodes))
+			g.Nodes = append(g.Nodes, Node{
+				ID:    cornerNodeID,
+				Point: cornerPt,
+				Level: 0,
+			})
+			g.AdjForward = append(g.AdjForward, []uint32{})
+			g.AdjBackward = append(g.AdjBackward, []uint32{})
+
+			// 1. Split Edge 2514301 (Race Course Road eastbound)
+			var distRaceA float64
+			geomRaceA := eRace.Geometry[:5] // Pt 0 to Pt 4
+			for i := 0; i < len(geomRaceA)-1; i++ {
+				distRaceA += geomRaceA[i].DistanceTo(geomRaceA[i+1])
+			}
+			oldRaceToNode := eRace.ToNode
+			g.Edges[2514301].ToNode = cornerNodeID
+			g.Edges[2514301].DistanceM = distRaceA
+			g.Edges[2514301].Geometry = geomRaceA
+
+			// Update backward adjacency for oldRaceToNode
+			newBackRace := make([]uint32, 0, len(g.AdjBackward[oldRaceToNode]))
+			for _, eIdx := range g.AdjBackward[oldRaceToNode] {
+				if eIdx != 2514301 {
+					newBackRace = append(newBackRace, eIdx)
+				}
+			}
+			g.AdjBackward[oldRaceToNode] = newBackRace
+			g.AdjBackward[cornerNodeID] = append(g.AdjBackward[cornerNodeID], 2514301)
+
+			// Create second half of Race Course Road: cornerNodeID -> oldRaceToNode (Pt 4 to end)
+			geomRaceB := eRace.Geometry[4:]
+			var distRaceB float64
+			for i := 0; i < len(geomRaceB)-1; i++ {
+				distRaceB += geomRaceB[i].DistanceTo(geomRaceB[i+1])
+			}
+			edgeRaceBIdx := uint32(len(g.Edges))
+			edgeRaceB := Edge{
+				ID:              edgeRaceBIdx,
+				RoadID:          eRace.RoadID,
+				FID:             eRace.FID,
+				FromNode:        cornerNodeID,
+				ToNode:          oldRaceToNode,
+				DistanceM:       distRaceB,
+				RoadClass:       eRace.RoadClass,
+				RoadName:        eRace.RoadName,
+				Ref:             eRace.Ref,
+				OneWay:          eRace.OneWay,
+				Toll:            eRace.Toll,
+				Surface:         eRace.Surface,
+				LaneCount:       eRace.LaneCount,
+				RoadWidthM:      eRace.RoadWidthM,
+				Access:          eRace.Access,
+				SpeedCar:        eRace.SpeedCar,
+				SpeedMotorcycle: eRace.SpeedMotorcycle,
+				SpeedHGV:        eRace.SpeedHGV,
+				SpeedBicycle:    eRace.SpeedBicycle,
+				SpeedWalk:       eRace.SpeedWalk,
+				Geometry:        geomRaceB,
+			}
+			g.Edges = append(g.Edges, edgeRaceB)
+			g.AdjForward[cornerNodeID] = append(g.AdjForward[cornerNodeID], edgeRaceBIdx)
+			g.AdjBackward[oldRaceToNode] = append(g.AdjBackward[oldRaceToNode], edgeRaceBIdx)
+
+			// 2. Split Edge 2516925 (New IPCL Road southbound: 1029763 -> 1085300)
+			distIPCLA := eIPCL.Geometry[0].DistanceTo(eIPCL.Geometry[1])
+			oldIPCLToNode := eIPCL.ToNode // 1085300
+			g.Edges[2516925].ToNode = cornerNodeID
+			g.Edges[2516925].DistanceM = distIPCLA
+			g.Edges[2516925].Geometry = []Point{eIPCL.Geometry[0], eIPCL.Geometry[1]}
+
+			// Update backward adjacency for oldIPCLToNode
+			newBackIPCL := make([]uint32, 0, len(g.AdjBackward[oldIPCLToNode]))
+			for _, eIdx := range g.AdjBackward[oldIPCLToNode] {
+				if eIdx != 2516925 {
+					newBackIPCL = append(newBackIPCL, eIdx)
+				}
+			}
+			g.AdjBackward[oldIPCLToNode] = newBackIPCL
+			g.AdjBackward[cornerNodeID] = append(g.AdjBackward[cornerNodeID], 2516925)
+
+			// Create second half of New IPCL Road: cornerNodeID -> 1085300
+			distIPCLB := eIPCL.Geometry[1].DistanceTo(eIPCL.Geometry[2])
+			edgeIPCLBIdx := uint32(len(g.Edges))
+			edgeIPCLB := Edge{
+				ID:              edgeIPCLBIdx,
+				RoadID:          eIPCL.RoadID,
+				FID:             eIPCL.FID,
+				FromNode:        cornerNodeID,
+				ToNode:          oldIPCLToNode,
+				DistanceM:       distIPCLB,
+				RoadClass:       eIPCL.RoadClass,
+				RoadName:        eIPCL.RoadName,
+				Ref:             eIPCL.Ref,
+				OneWay:          eIPCL.OneWay,
+				Toll:            eIPCL.Toll,
+				Surface:         eIPCL.Surface,
+				LaneCount:       eIPCL.LaneCount,
+				RoadWidthM:      eIPCL.RoadWidthM,
+				Access:          eIPCL.Access,
+				SpeedCar:        eIPCL.SpeedCar,
+				SpeedMotorcycle: eIPCL.SpeedMotorcycle,
+				SpeedHGV:        eIPCL.SpeedHGV,
+				SpeedBicycle:    eIPCL.SpeedBicycle,
+				SpeedWalk:       eIPCL.SpeedWalk,
+				Geometry:        []Point{eIPCL.Geometry[1], eIPCL.Geometry[2]},
+			}
+			g.Edges = append(g.Edges, edgeIPCLB)
+			g.AdjForward[cornerNodeID] = append(g.AdjForward[cornerNodeID], edgeIPCLBIdx)
+			g.AdjBackward[oldIPCLToNode] = append(g.AdjBackward[oldIPCLToNode], edgeIPCLBIdx)
+		}
+	}
 }

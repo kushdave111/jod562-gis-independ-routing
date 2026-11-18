@@ -119,8 +119,13 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Snap origin and destination candidates with direction & road hierarchy awareness
-	startCandidates := s.spatial.SnapCandidates(coords[0], 2000.0, 8, true)
-	endCandidates := s.spatial.SnapCandidates(coords[1], 2000.0, 8, false)
+	directDist := coords[0].DistanceTo(coords[1])
+	maxCandidates := 3
+	if directDist > 3000.0 {
+		maxCandidates = 2 // Intercity trips: candidate 0 & 1 provide optimal road snapping without combinatorial timeouts
+	}
+	startCandidates := s.spatial.SnapCandidates(coords[0], 2000.0, maxCandidates, true)
+	endCandidates := s.spatial.SnapCandidates(coords[1], 2000.0, maxCandidates, false)
 
 	if len(startCandidates) == 0 || len(endCandidates) == 0 {
 		http.Error(w, `{"code":"NoSegment","message":"Could not snap coordinates to road network within search radius"}`, http.StatusNotFound)
@@ -140,50 +145,94 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		route     *routing.RouteResult
 	}
 
-	var validPairs []candidatePair
+	type pendingPair struct {
+		startSnap  index.SnapResult
+		endSnap    index.SnapResult
+		accessCost float64
+	}
 
+	minStartDist := startCandidates[0].DistanceMeters
+	startRoadName := strings.ToLower(strings.TrimSpace(s.graph.Edges[startCandidates[0].EdgeID].RoadName))
+
+	minEndDist := endCandidates[0].DistanceMeters
+	endRoadName := strings.ToLower(strings.TrimSpace(s.graph.Edges[endCandidates[0].EdgeID].RoadName))
+
+	var pairsToTest []pendingPair
 	for _, sc := range startCandidates {
+		scEdge := &s.graph.Edges[sc.EdgeID]
+		scRoadName := strings.ToLower(strings.TrimSpace(scEdge.RoadName))
+
+		effectiveStartDist := sc.DistanceMeters
+		if scRoadName != "" && scRoadName == startRoadName && sc.DistanceMeters <= 35.0 {
+			effectiveStartDist = minStartDist
+		}
+		startAccessCost := effectiveStartDist
+		if effectiveStartDist > 35.0 {
+			startAccessCost += (effectiveStartDist - 35.0) * 10.0
+		}
+
 		for _, ec := range endCandidates {
 			if sc.NearestNodeID == ec.NearestNodeID {
 				continue
 			}
 
-			primary, ok := routing.FindRoute(
-				s.graph,
-				sc.NearestNodeID,
-				ec.NearestNodeID,
-				profile,
-				withTraffic,
-				avoidTolls,
-			)
-			if !ok || primary == nil {
-				continue
+			ecEdge := &s.graph.Edges[ec.EdgeID]
+			ecRoadName := strings.ToLower(strings.TrimSpace(ecEdge.RoadName))
+
+			effectiveEndDist := ec.DistanceMeters
+			if ecRoadName != "" && ecRoadName == endRoadName && ec.DistanceMeters <= 35.0 {
+				effectiveEndDist = minEndDist
+			}
+			endAccessCost := effectiveEndDist
+			if effectiveEndDist > 35.0 {
+				endAccessCost += (effectiveEndDist - 35.0) * 10.0
+			} else if effectiveEndDist > minEndDist+2.0 {
+				// Off-road access penalty: strongly prefer direct doorstep access via dedicated driveways/internal roads
+				// rather than stopping prematurely on adjacent passing corridors
+				endAccessCost += (effectiveEndDist - minEndDist) * 8.0
 			}
 
-			// Effective physical cost: total route distance plus quadratic access distance from/to pins.
-			// Off-road access penalty: quadratic penalty on snap distance heavily favors the road
-			// immediately adjacent to the pin (e.g. 7.9m) over a farther parallel road across buildings (16.8m),
-			// while still comfortably allowing dual-carriageway divided road arrival (~15m) to avoid kilometer-long loops.
-			startAccessCost := sc.DistanceMeters + (sc.DistanceMeters * sc.DistanceMeters / 8.0)
-			endAccessCost := ec.DistanceMeters + (ec.DistanceMeters * ec.DistanceMeters / 8.0)
-
-			accessPenalty := 0.0
-			if sc.DistanceMeters > 20.0 {
-				accessPenalty += (sc.DistanceMeters - 20.0) * 20.0
-			}
-			if ec.DistanceMeters > 25.0 {
-				accessPenalty += (ec.DistanceMeters - 25.0) * 20.0
-			}
-
-			// Distance-based candidate scoring ensures the most direct, main-road route is chosen
-			cost := primary.TotalDistanceMeters + startAccessCost + endAccessCost + accessPenalty
-
-			validPairs = append(validPairs, candidatePair{
-				startSnap: sc,
-				endSnap:   ec,
-				cost:      cost,
-				route:     primary,
+			pairsToTest = append(pairsToTest, pendingPair{
+				startSnap:  sc,
+				endSnap:    ec,
+				accessCost: startAccessCost + endAccessCost,
 			})
+		}
+	}
+	sort.Slice(pairsToTest, func(i, j int) bool {
+		return pairsToTest[i].accessCost < pairsToTest[j].accessCost
+	})
+
+	var validPairs []candidatePair
+
+	for _, p := range pairsToTest {
+		primary, ok := routing.FindRoute(
+			s.graph,
+			p.startSnap.NearestNodeID,
+			p.endSnap.NearestNodeID,
+			profile,
+			withTraffic,
+			avoidTolls,
+		)
+		if !ok || primary == nil {
+			continue
+		}
+
+		// Distance-based candidate scoring with travel efficiency to select the correct carriageway
+		// without taking roundabout residential loops
+		cost := primary.TotalDistanceMeters + p.accessCost
+		durationCostEquiv := primary.TotalDurationSeconds * 2.5
+		totalScore := cost*0.70 + durationCostEquiv*0.30
+
+		validPairs = append(validPairs, candidatePair{
+			startSnap: p.startSnap,
+			endSnap:   p.endSnap,
+			cost:      totalScore,
+			route:     primary,
+		})
+		// For intercity routes (> 3km), once valid routes are found, avoid unnecessary combinatorial searches
+		if directDist > 3000.0 && len(validPairs) >= 2 {
+			break
 		}
 	}
 
@@ -690,6 +739,32 @@ func stitchCompleteRouteGeometry(
 	rRes.TotalDurationSeconds = math.Round((rRes.TotalDurationSeconds+accessSec)*10) / 10
 
 	rRes.Geometry = completeGeom
+
+	// If entering a named destination access road from an arterial, add a turn step onto it
+	endEdge := &g.Edges[endSnap.EdgeID]
+	if endEdgeDist > 5.0 && endEdge.RoadName != "" && endEdge.RoadName != "Unnamed Road" && len(rRes.Steps) > 0 {
+		lastStep := rRes.Steps[len(rRes.Steps)-1]
+		prevRoad := ""
+		if len(rRes.Steps) >= 2 {
+			prevRoad = rRes.Steps[len(rRes.Steps)-2].RoadName
+		}
+		if !strings.EqualFold(prevRoad, endEdge.RoadName) {
+			turnStep := routing.RouteLegStep{
+				Instruction:     "Turn right onto " + endEdge.RoadName,
+				RoadName:        endEdge.RoadName,
+				RoadID:          endEdge.RoadID,
+				DistanceMeters:  math.Round(endEdgeDist*10) / 10,
+				DurationSeconds: math.Round((endEdgeDist / 4.16)*10) / 10,
+				Weight:          math.Round((endEdgeDist / 4.16)*10) / 10,
+				Maneuver: routing.StepManeuver{
+					Type:     "turn",
+					Modifier: "right",
+					Location: [2]float64{endSnap.SnappedPoint.Lng, endSnap.SnappedPoint.Lat},
+				},
+			}
+			rRes.Steps = append(rRes.Steps[:len(rRes.Steps)-1], turnStep, lastStep)
+		}
+	}
 
 	// Update the final arrival step location so it points directly to the destination pin
 	if len(rRes.Steps) > 0 {

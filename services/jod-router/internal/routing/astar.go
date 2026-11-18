@@ -92,6 +92,18 @@ func (pq *priorityQueue) Pop() any {
 	return item
 }
 
+// isExpresswayEdge checks whether an edge belongs to an access-controlled expressway (e.g. NE-1, NE-4)
+func isExpresswayEdge(edge *graph.Edge) bool {
+	if edge.RoadClass == "expressway" || edge.RoadClass == "motorway" {
+		return true
+	}
+	rName := strings.ToLower(edge.RoadName)
+	rRef := strings.ToLower(edge.Ref)
+	return strings.Contains(rName, "expressway") ||
+		strings.Contains(rRef, "ne-1") || strings.Contains(rRef, "ne 1") ||
+		strings.Contains(rRef, "ne4") || strings.Contains(rRef, "ne-4")
+}
+
 // ComputeEdgeCost determines the traversal duration (seconds) with vehicle and traffic rules
 func ComputeEdgeCost(edge *graph.Edge, profile VehicleProfile, withTraffic, avoidTolls bool) float64 {
 	if avoidTolls && edge.Toll {
@@ -104,8 +116,8 @@ func ComputeEdgeCost(edge *graph.Edge, profile VehicleProfile, withTraffic, avoi
 		speedKMH = float64(edge.SpeedCar)
 	case ProfileMotorcycle:
 		speedKMH = float64(edge.SpeedMotorcycle)
-		// Statutory Gujarat rule: 2-wheelers banned on expressways
-		if edge.RoadClass == "expressway" || edge.RoadClass == "motorway" {
+		// Statutory Gujarat rule: 2-wheelers banned on expressways (NE-1, NE-4)
+		if isExpresswayEdge(edge) {
 			return math.MaxFloat64
 		}
 	case ProfileTruck:
@@ -119,12 +131,12 @@ func ComputeEdgeCost(edge *graph.Edge, profile VehicleProfile, withTraffic, avoi
 		}
 	case ProfileBicycle:
 		speedKMH = float64(edge.SpeedBicycle)
-		if edge.RoadClass == "motorway" || edge.RoadClass == "expressway" {
+		if isExpresswayEdge(edge) {
 			return math.MaxFloat64
 		}
 	case ProfileWalk:
 		speedKMH = float64(edge.SpeedWalk)
-		if edge.SpeedWalk == 0 || edge.RoadClass == "motorway" || edge.RoadClass == "expressway" {
+		if edge.SpeedWalk == 0 || isExpresswayEdge(edge) {
 			return math.MaxFloat64
 		}
 	}
@@ -185,7 +197,8 @@ func ComputeEdgeWeight(
 		speedKMH = float64(edge.SpeedCar)
 	case ProfileMotorcycle:
 		speedKMH = float64(edge.SpeedMotorcycle)
-		if edge.RoadClass == "expressway" || edge.RoadClass == "motorway" {
+		// Statutory Gujarat rule: 2-wheelers banned on expressways (NE-1, NE-4)
+		if isExpresswayEdge(edge) {
 			return math.MaxFloat64
 		}
 	case ProfileTruck:
@@ -198,12 +211,12 @@ func ComputeEdgeWeight(
 		}
 	case ProfileBicycle:
 		speedKMH = float64(edge.SpeedBicycle)
-		if edge.RoadClass == "motorway" || edge.RoadClass == "expressway" {
+		if isExpresswayEdge(edge) {
 			return math.MaxFloat64
 		}
 	case ProfileWalk:
 		speedKMH = float64(edge.SpeedWalk)
-		if edge.SpeedWalk == 0 || edge.RoadClass == "motorway" || edge.RoadClass == "expressway" {
+		if edge.SpeedWalk == 0 || isExpresswayEdge(edge) {
 			return math.MaxFloat64
 		}
 	}
@@ -220,6 +233,20 @@ func ComputeEdgeWeight(
 		if isFlyover && profile != ProfileWalk && profile != ProfileBicycle {
 			// Flyover bonus: prefer elevated unobstructed straight corridor over surface detours
 			weight *= 0.90
+		}
+		if profile == ProfileCar || profile == ProfileTruck {
+			if isExpresswayEdge(edge) || edge.RoadClass == "motorway" || edge.RoadClass == "expressway" {
+				// Expressway priority: prefer continuous high-grade expressway corridor from nearest interchange
+				weight *= 0.88
+			} else if edge.RoadClass == "trunk" || edge.RoadClass == "primary" {
+				weight *= 0.95
+			} else if edge.RoadClass == "service" || edge.RoadClass == "track" {
+				// Strongly discourage service alleys and access tracks for cars/trucks
+				weight *= 2.50
+			} else if edge.RoadClass == "unclassified" || (edge.RoadName == "" && edge.RoadClass == "residential") {
+				// Discourage narrow rural tracks & unnamed backroad shortcuts over main road network
+				weight *= 1.25
+			}
 		}
 	} else {
 		// ObjectiveFastest
@@ -611,6 +638,36 @@ func computeRouteSummary(allEdges []uint32, g *graph.Graph) string {
 	return "via Road Network"
 }
 
+// buildCorridorPenalties creates edge penalties for alternative route computation,
+// protecting terminal departure and arrival convergence zones (~150m-250m) and short junction links (< 25m)
+// so that alternative routes branch onto genuine distinct corridors while remaining on clean, straight main road lines
+// without bizarre micro-detours or crossroad kinks near intersections.
+func buildCorridorPenalties(routes []*RouteResult, g *graph.Graph, penaltyFactor float64) map[uint32]float64 {
+	penalties := make(map[uint32]float64)
+	for _, r := range routes {
+		if r == nil || len(r.EdgeIndices) == 0 {
+			continue
+		}
+		totalDist := r.TotalDistanceMeters
+		startProtectDist := math.Min(150.0, totalDist*0.15)
+		endProtectDist := math.Min(250.0, totalDist*0.20)
+
+		var cumulDist float64
+		for _, eIdx := range r.EdgeIndices {
+			edge := &g.Edges[eIdx]
+			edgeDist := edge.DistanceM
+			distFromEnd := totalDist - (cumulDist + edgeDist)
+
+			isProtected := cumulDist < startProtectDist || distFromEnd < endProtectDist || edgeDist < 25.0
+			if !isProtected {
+				penalties[edge.ID] = penaltyFactor
+			}
+			cumulDist += edgeDist
+		}
+	}
+	return penalties
+}
+
 // FindAlternativeRoutes computes up to maxRoutes distinct options:
 // Route 1 (Primary): Shortest physical distance
 // Route 2 (Alt 1): Fastest ETA (with corridor penalization if identical to Route 1)
@@ -647,20 +704,13 @@ func FindAlternativeRoutes(
 		maxAllowedDist = r1.TotalDistanceMeters * 1.50
 	}
 
-	// 2. Route 2: Fastest Route (Travel Time)
-	r2, ok2 := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveFastest, nil)
-	// If r2 is too similar to r1 (>= 80% overlap), penalize r1 edges to force a distinct fast corridor
-	if ok2 && RouteSimilarity(r1, r2, g) >= 0.80 {
-		penalties := make(map[uint32]float64, len(r1.EdgeIndices))
-		for _, eIdx := range r1.EdgeIndices {
-			penalties[g.Edges[eIdx].ID] = 1.8
-		}
-		r2Penalized, ok2P := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveFastest, penalties)
-		if ok2P && RouteSimilarity(r1, r2Penalized, g) < 0.85 {
-			r2 = r2Penalized
-		}
+	// 2. Route 2: Shortest Alternative Corridor (penalize r1 edges outside departure/arrival zones)
+	penalties2 := buildCorridorPenalties([]*RouteResult{r1}, g, 2.0)
+	r2, ok2 := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveShortest, penalties2)
+	if !ok2 {
+		r2, ok2 = FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveFastest, penalties2)
 	}
-	if ok2 && RouteSimilarity(r1, r2, g) < 0.95 && r2.TotalDistanceMeters <= maxAllowedDist {
+	if ok2 && RouteSimilarity(r1, r2, g) < 0.90 && r2.TotalDistanceMeters <= maxAllowedDist {
 		routes = append(routes, r2)
 	}
 
@@ -668,16 +718,11 @@ func FindAlternativeRoutes(
 		return routes
 	}
 
-	// 3. Route 3: Alternative Corridor (Penalize edges from all existing routes)
-	penalties3 := make(map[uint32]float64)
-	for _, r := range routes {
-		for _, eIdx := range r.EdgeIndices {
-			penalties3[g.Edges[eIdx].ID] = 2.4
-		}
-	}
-	r3, ok3 := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveFastest, penalties3)
+	// 3. Route 3: Third Shortest Alternative Corridor (penalize r1 and r2 edges outside departure/arrival zones)
+	penalties3 := buildCorridorPenalties(routes, g, 2.6)
+	r3, ok3 := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveShortest, penalties3)
 	if !ok3 {
-		r3, ok3 = FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveShortest, penalties3)
+		r3, ok3 = FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveFastest, penalties3)
 	}
 
 	if ok3 && r3.TotalDistanceMeters <= maxAllowedDist {
@@ -691,11 +736,11 @@ func FindAlternativeRoutes(
 		if distinct {
 			routes = append(routes, r3)
 		} else {
-			// Try with higher penalty (3.5x)
-			for k := range penalties3 {
-				penalties3[k] = 3.5
+			penalties3Higher := buildCorridorPenalties(routes, g, 3.6)
+			r3Higher, ok3H := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveShortest, penalties3Higher)
+			if !ok3H {
+				r3Higher, ok3H = FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveFastest, penalties3Higher)
 			}
-			r3Higher, ok3H := FindRouteWithObjective(g, startNodeID, endNodeID, profile, withTraffic, avoidTolls, ObjectiveFastest, penalties3)
 			if ok3H && r3Higher.TotalDistanceMeters <= maxAllowedDist {
 				distinctH := true
 				for _, existing := range routes {

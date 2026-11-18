@@ -79,6 +79,58 @@
   <!-- Fullscreen Interactive Map Canvas -->
   <main id="map-container">
     <div id="map" data-engine="maplibregl"></div>
+
+    <!-- Google Maps Style Turn-by-Turn Live Navigation HUD -->
+    <div id="nav-hud-top" class="nav-hud-top" style="display: none;">
+      <div class="nav-maneuver-icon-box" id="nav-maneuver-icon">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="19" x2="12" y2="5"></line>
+          <polyline points="5 12 12 5 19 12"></polyline>
+        </svg>
+      </div>
+      <div class="nav-instruction-box">
+        <div class="nav-instruction-dist" id="nav-instruction-dist">In 100 m</div>
+        <div class="nav-instruction-text" id="nav-instruction-text">Depart toward road</div>
+      </div>
+      <button id="nav-btn-close-hud" class="nav-btn-close" title="Exit Navigation">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+
+    <div id="nav-hud-bottom" class="nav-hud-bottom" style="display: none;">
+      <div class="nav-hud-metrics">
+        <div class="nav-metric-main">
+          <span id="nav-metric-time" class="nav-metric-time">-- min</span>
+          <span class="nav-metric-dot">•</span>
+          <span id="nav-metric-distance" class="nav-metric-dist">-- km</span>
+        </div>
+        <div class="nav-metric-sub">
+          <span id="nav-metric-eta" class="nav-metric-eta">ETA --:--</span>
+          <span class="nav-metric-speed" id="nav-metric-speed">45 km/h</span>
+        </div>
+      </div>
+      <div class="nav-hud-controls">
+        <button id="nav-btn-play-pause" class="nav-ctrl-btn" title="Pause / Resume">
+          <svg id="nav-icon-pause" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+          <svg id="nav-icon-play" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="display:none;"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+        </button>
+        <div class="nav-speed-pills">
+          <button class="nav-speed-pill active" data-speed="1">1x</button>
+          <button class="nav-speed-pill" data-speed="2">2x</button>
+          <button class="nav-speed-pill" data-speed="4">4x</button>
+        </div>
+        <button id="nav-btn-mode-gps" class="nav-ctrl-btn" title="Toggle Live GPS Tracking">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"></circle><line x1="12" y1="1" x2="12" y2="5"></line><line x1="12" y1="19" x2="12" y2="23"></line><line x1="1" y1="12" x2="5" y2="12"></line><line x1="19" y1="12" x2="23" y2="12"></line></svg>
+          <span style="font-size: 10px; font-weight: 700; margin-left: 3px;">GPS</span>
+        </button>
+        <button id="nav-btn-recenter" class="nav-ctrl-btn" title="Re-center Vehicle">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19 12a7 7 0 0 0-7-7M5 12a7 7 0 0 0 7 7"></path></svg>
+        </button>
+        <button id="nav-btn-exit" class="nav-ctrl-btn nav-btn-danger" title="Stop Navigation">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>
+        </button>
+      </div>
+    </div>
   </main>
 
   <!-- Floating Glass Studio Island -->
@@ -288,7 +340,13 @@
           </div>
 
           <div class="steps-section">
-            <div class="steps-header">Turn-by-Turn Guidance</div>
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+              <div class="steps-header" style="margin-bottom: 0;">Turn-by-Turn Guidance</div>
+              <button id="btn-start-nav" class="pill-btn nav-start-btn" style="padding: 4px 10px; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; background: #0284c7; color: #fff; border-color: #38bdf8;">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                <span>Start Nav</span>
+              </button>
+            </div>
             <div id="steps-container" class="steps-scroll"></div>
           </div>
         </div>

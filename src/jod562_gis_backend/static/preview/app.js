@@ -48,6 +48,23 @@
   const elResEngine = document.getElementById('res-engine');
   const elResCostLine = document.getElementById('res-cost-line');
   const elStepsContainer = document.getElementById('steps-container');
+  const elBtnStartNav = document.getElementById('btn-start-nav');
+  const elNavHudTop = document.getElementById('nav-hud-top');
+  const elNavHudBottom = document.getElementById('nav-hud-bottom');
+  const elNavManeuverIcon = document.getElementById('nav-maneuver-icon');
+  const elNavInstructionDist = document.getElementById('nav-instruction-dist');
+  const elNavInstructionText = document.getElementById('nav-instruction-text');
+  const elNavBtnCloseHud = document.getElementById('nav-btn-close-hud');
+  const elNavMetricTime = document.getElementById('nav-metric-time');
+  const elNavMetricDist = document.getElementById('nav-metric-distance');
+  const elNavMetricEta = document.getElementById('nav-metric-eta');
+  const elNavMetricSpeed = document.getElementById('nav-metric-speed');
+  const elNavBtnPlayPause = document.getElementById('nav-btn-play-pause');
+  const elNavIconPause = document.getElementById('nav-icon-pause');
+  const elNavIconPlay = document.getElementById('nav-icon-play');
+  const elNavBtnModeGps = document.getElementById('nav-btn-mode-gps');
+  const elNavBtnRecenter = document.getElementById('nav-btn-recenter');
+  const elNavBtnExit = document.getElementById('nav-btn-exit');
   const elBtnToggleInspectRoad = document.getElementById('btn-toggle-inspect-road');
   const elSnapResultCard = document.getElementById('snap-result-card');
   const elSnapName = document.getElementById('snap-name');
@@ -212,7 +229,7 @@
       if (currentRouteGeoJson && map.getSource('route-line-source')) {
         map.getSource('route-line-source').setData({
           type: 'FeatureCollection',
-          features: [{ type: 'Feature', geometry: currentRouteGeoJson, properties: {} }]
+          features: buildRouteFeatures(currentRouteGeoJson.coordinates || [], true, selectedRouteIdx)
         });
       }
     });
@@ -262,6 +279,13 @@
 
     map.on('click', handleMapClick);
 
+    map.on('dragstart', () => {
+      if (isNavActive) {
+        isCameraLocked = false;
+        if (elNavBtnRecenter) elNavBtnRecenter.classList.add('active');
+      }
+    });
+
     map.on('error', (e) => {
       console.warn('MapLibre error/fallback:', e);
       if (elSelectStyleUrl.value === '/v1/tiles/style.json' && (!e.error || e.error.status === 404)) {
@@ -270,6 +294,123 @@
         map.setStyle(getMapStyleDefinition('osm-raster'));
       }
     });
+  }
+
+  // --- Route Geometry Helpers for Dotted Walking Access ---
+  function coordDistMeters(c1, c2) {
+    if (!c1 || !c2) return 0;
+    const R = 6371000;
+    const dLat = (c2[1] - c1[1]) * Math.PI / 180;
+    const dLng = (c2[0] - c1[0]) * Math.PI / 180;
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+              Math.cos(c1[1] * Math.PI / 180) * Math.cos(c2[1] * Math.PI / 180) *
+              Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function calculateBearing(c1, c2) {
+    if (!c1 || !c2) return 0;
+    const lat1 = c1[1] * Math.PI / 180;
+    const lat2 = c2[1] * Math.PI / 180;
+    const dLng = (c2[0] - c1[0]) * Math.PI / 180;
+    const y = Math.sin(dLng) * Math.cos(lat2);
+    const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+    const brng = Math.atan2(y, x) * 180 / Math.PI;
+    return (brng + 360) % 360;
+  }
+
+  function getManeuverIconSvg(modifier, type) {
+    const mod = (modifier || '').toLowerCase();
+    const t = (type || '').toLowerCase();
+
+    if (t === 'arrive' || t.includes('dest')) {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>`;
+    }
+    if (mod.includes('uturn') || mod.includes('u-turn')) {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 10v6a4 4 0 0 0 8 0v-9"></path><polyline points="14 10 17 7 20 10"></polyline></svg>`;
+    }
+    if (mod.includes('sharp_right') || mod === 'sharp right') {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 7 21 7 21 12"></polyline><path d="M3 17a9 9 0 0 1 18-10"></path></svg>`;
+    }
+    if (mod.includes('sharp_left') || mod === 'sharp left') {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 7 3 7 3 12"></polyline><path d="M21 17a9 9 0 0 0-18-10"></path></svg>`;
+    }
+    if (mod.includes('slight_right') || mod === 'slight right') {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="16" y2="7"></line><polyline points="10 6 17 6 18 13"></polyline></svg>`;
+    }
+    if (mod.includes('slight_left') || mod === 'slight left') {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="8" y2="7"></line><polyline points="14 6 7 6 6 13"></polyline></svg>`;
+    }
+    if (mod.includes('right')) {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 6 21 6 21 12"></polyline><path d="M5 20v-7a7 7 0 0 1 7-7h9"></path></svg>`;
+    }
+    if (mod.includes('left')) {
+      return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 3 6 3 12"></polyline><path d="M19 20v-7a7 7 0 0 0-7-7H3"></path></svg>`;
+    }
+    return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>`;
+  }
+
+  function buildRouteFeatures(coords, isPrimary = true, routeIndex = 0, summary = '') {
+    if (!coords || coords.length < 2) return [];
+    const features = [];
+    let driveStartIdx = 0;
+    let driveEndIdx = coords.length - 1;
+
+    // Start walking segment (from origin pin inside building to road)
+    if (coords.length >= 3 && coordDistMeters(coords[0], coords[1]) > 1.5) {
+      driveStartIdx = 1;
+      features.push({
+        type: 'Feature',
+        geometry: {
+          type: 'LineString',
+          coordinates: [coords[0], coords[1]]
+        },
+        properties: {
+          segment: 'walk',
+          role: 'start-walk',
+          isPrimary,
+          routeIndex,
+          summary
+        }
+      });
+    }
+
+    // End walking segment (from road to destination pin inside building)
+    if (coords.length >= 4 && coordDistMeters(coords[coords.length - 2], coords[coords.length - 1]) > 1.5) {
+      driveEndIdx = coords.length - 2;
+      features.push({
+        type: 'Feature',
+        geometry: {
+          type: 'LineString',
+          coordinates: [coords[coords.length - 2], coords[coords.length - 1]]
+        },
+        properties: {
+          segment: 'walk',
+          role: 'end-walk',
+          isPrimary,
+          routeIndex,
+          summary
+        }
+      });
+    }
+
+    // Solid driving route along road network
+    features.push({
+      type: 'Feature',
+      geometry: {
+        type: 'LineString',
+        coordinates: coords.slice(driveStartIdx, driveEndIdx + 1)
+      },
+      properties: {
+        segment: 'drive',
+        isPrimary,
+        routeIndex,
+        summary,
+        active: isPrimary
+      }
+    });
+
+    return features;
   }
 
   // --- Route GeoJSON Layers ---
@@ -284,10 +425,12 @@
         }
       });
 
+      // Alt routes driving casing
       map.addLayer({
         id: 'alt-routes-casing',
         type: 'line',
         source: 'alt-routes-source',
+        filter: ['!=', ['get', 'segment'], 'walk'],
         layout: {
           'line-join': 'round',
           'line-cap': 'round'
@@ -299,10 +442,12 @@
         }
       });
 
+      // Alt routes driving core
       map.addLayer({
         id: 'alt-routes-core',
         type: 'line',
         source: 'alt-routes-source',
+        filter: ['!=', ['get', 'segment'], 'walk'],
         layout: {
           'line-join': 'round',
           'line-cap': 'round'
@@ -310,6 +455,24 @@
         paint: {
           'line-color': '#94a3b8',
           'line-width': 4,
+          'line-opacity': 0.75
+        }
+      });
+
+      // Alt routes dotted walking access
+      map.addLayer({
+        id: 'alt-routes-walk',
+        type: 'line',
+        source: 'alt-routes-source',
+        filter: ['==', ['get', 'segment'], 'walk'],
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round'
+        },
+        paint: {
+          'line-color': '#94a3b8',
+          'line-width': 3,
+          'line-dasharray': [1.5, 2],
           'line-opacity': 0.75
         }
       });
@@ -341,11 +504,12 @@
         }
       });
 
-      // Route casing glow
+      // Route casing glow (driving)
       map.addLayer({
         id: 'route-line-casing',
         type: 'line',
         source: 'route-line-source',
+        filter: ['!=', ['get', 'segment'], 'walk'],
         layout: {
           'line-join': 'round',
           'line-cap': 'round'
@@ -357,11 +521,12 @@
         }
       });
 
-      // Route main polyline
+      // Route main polyline (driving)
       map.addLayer({
         id: 'route-line-core',
         type: 'line',
         source: 'route-line-source',
+        filter: ['!=', ['get', 'segment'], 'walk'],
         layout: {
           'line-join': 'round',
           'line-cap': 'round'
@@ -372,6 +537,67 @@
           'line-opacity': 0.95
         }
       });
+
+      // Dotted walking access casing
+      map.addLayer({
+        id: 'route-walk-casing',
+        type: 'line',
+        source: 'route-line-source',
+        filter: ['==', ['get', 'segment'], 'walk'],
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round'
+        },
+        paint: {
+          'line-color': '#0284c7',
+          'line-width': 7,
+          'line-opacity': 0.3
+        }
+      });
+
+      // Dotted walking access core (dashed line)
+      map.addLayer({
+        id: 'route-walk-core',
+        type: 'line',
+        source: 'route-line-source',
+        filter: ['==', ['get', 'segment'], 'walk'],
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round'
+        },
+        paint: {
+          'line-color': '#38bdf8',
+          'line-width': 4,
+          'line-dasharray': [1.5, 2],
+          'line-opacity': 0.95
+        }
+      });
+
+      // Traveled route layer (dimmed path behind the moving vehicle)
+      if (!map.getSource('route-traveled-source')) {
+        map.addSource('route-traveled-source', {
+          type: 'geojson',
+          data: {
+            type: 'FeatureCollection',
+            features: []
+          }
+        });
+
+        map.addLayer({
+          id: 'route-traveled-core',
+          type: 'line',
+          source: 'route-traveled-source',
+          layout: {
+            'line-join': 'round',
+            'line-cap': 'round'
+          },
+          paint: {
+            'line-color': '#64748b',
+            'line-width': 4.5,
+            'line-opacity': 0.5
+          }
+        }, 'route-line-casing');
+      }
     }
   }
 
@@ -539,9 +765,16 @@
     elBtnCalcRoute.disabled = true;
     calculatedRoutes = [];
     selectedRouteIdx = 0;
+    stopNavigation();
 
     if (map && map.getSource('route-line-source')) {
       map.getSource('route-line-source').setData({
+        type: 'FeatureCollection',
+        features: []
+      });
+    }
+    if (map && map.getSource('route-traveled-source')) {
+      map.getSource('route-traveled-source').setData({
         type: 'FeatureCollection',
         features: []
       });
@@ -747,15 +980,10 @@
     // Primary / Active Route
     if (route.geojson && map.getSource('route-line-source')) {
       currentRouteGeoJson = route.geojson;
+      const primaryFeatures = buildRouteFeatures(route.geojson.coordinates || [], true, index, route.summary || '');
       map.getSource('route-line-source').setData({
         type: 'FeatureCollection',
-        features: [
-          {
-            type: 'Feature',
-            geometry: route.geojson,
-            properties: { active: true }
-          }
-        ]
+        features: primaryFeatures
       });
     }
 
@@ -763,15 +991,9 @@
     if (map.getSource('alt-routes-source')) {
       const altFeatures = [];
       calculatedRoutes.forEach((r, idx) => {
-        if (idx !== index && r.geojson) {
-          altFeatures.push({
-            type: 'Feature',
-            geometry: r.geojson,
-            properties: {
-              routeIndex: idx,
-              summary: r.summary || ''
-            }
-          });
+        if (idx !== index && r.geojson && r.geojson.coordinates) {
+          const feats = buildRouteFeatures(r.geojson.coordinates, false, idx, r.summary || '');
+          altFeatures.push(...feats);
         }
       });
       map.getSource('alt-routes-source').setData({
@@ -790,6 +1012,488 @@
       });
       map.fitBounds(bounds, { padding: 80, duration: 600 });
     }
+  }
+
+  // ==========================================================================
+  // Google Maps Style Turn-by-Turn Live Navigation Engine
+  // ==========================================================================
+  let isNavActive = false;
+  let isNavPaused = false;
+  let isNavGpsMode = false;
+  let navSpeedMultiplier = 1;
+  let navCurrentDist = 0;
+  let navTotalDist = 0;
+  let navCumulDists = [];
+  let navCoords = [];
+  let navSteps = [];
+  let navPuckMarker = null;
+  let navPuckBodyEl = null;
+  let navAnimFrameId = null;
+  let navLastTimestamp = 0;
+  let navWatchId = null;
+  let isCameraLocked = true;
+  let currentNavBearing = 0;
+  let navActiveStepIdx = -1;
+
+  function startNavigation() {
+    if (!calculatedRoutes || calculatedRoutes.length === 0) {
+      showToast('Please calculate a route first', true);
+      return;
+    }
+
+    const route = calculatedRoutes[selectedRouteIdx] || calculatedRoutes[0];
+    if (!route || !route.geojson || !route.geojson.coordinates || route.geojson.coordinates.length < 2) {
+      showToast('No valid route geometry available', true);
+      return;
+    }
+
+    stopNavigation();
+
+    navCoords = route.geojson.coordinates;
+    navCumulDists = [0];
+    for (let i = 1; i < navCoords.length; i++) {
+      navCumulDists.push(navCumulDists[i - 1] + coordDistMeters(navCoords[i - 1], navCoords[i]));
+    }
+    navTotalDist = navCumulDists[navCumulDists.length - 1];
+
+    if (navTotalDist <= 1) {
+      showToast('Route distance is too short for navigation', true);
+      return;
+    }
+
+    navSteps = [];
+    let accStepDist = 0;
+    (route.legs || []).forEach((leg) => {
+      (leg.steps || []).forEach((st) => {
+        const stepDist = Number(st.distance_meters || 0);
+        accStepDist += stepDist;
+        navSteps.push({
+          instruction: st.instruction || 'Continue',
+          distance: stepDist,
+          targetDist: accStepDist,
+          maneuver: st.maneuver || { type: 'continue', modifier: 'straight' }
+        });
+      });
+    });
+
+    if (navSteps.length === 0) {
+      navSteps.push({
+        instruction: 'Follow route to destination',
+        distance: navTotalDist,
+        targetDist: navTotalDist,
+        maneuver: { type: 'depart', modifier: 'straight' }
+      });
+    }
+
+    isNavActive = true;
+    isNavPaused = false;
+    isNavGpsMode = false;
+    navSpeedMultiplier = 1;
+    navCurrentDist = 0;
+    isCameraLocked = true;
+    navActiveStepIdx = -1;
+
+    // Create Vehicle Marker Puck
+    const puckContainer = document.createElement('div');
+    puckContainer.className = 'nav-puck-container';
+    puckContainer.innerHTML = `
+      <div class="nav-puck-pulse"></div>
+      <div class="nav-puck-body" id="nav-puck-body">
+        <div class="nav-puck-arrow"></div>
+      </div>
+    `;
+    navPuckBodyEl = puckContainer.querySelector('.nav-puck-body');
+
+    navPuckMarker = new maplibregl.Marker({ element: puckContainer, anchor: 'center' })
+      .setLngLat(navCoords[0])
+      .addTo(map);
+
+    currentNavBearing = calculateBearing(navCoords[0], navCoords[1]);
+    if (navPuckBodyEl) {
+      navPuckBodyEl.style.transform = `rotate(${Math.round(currentNavBearing)}deg)`;
+    }
+
+    // Show HUDs
+    if (elNavHudTop) elNavHudTop.style.display = 'flex';
+    if (elNavHudBottom) elNavHudBottom.style.display = 'flex';
+    if (elNavBtnModeGps) elNavBtnModeGps.classList.remove('active');
+    if (elNavBtnRecenter) elNavBtnRecenter.classList.remove('active');
+    if (elNavIconPause) elNavIconPause.style.display = 'block';
+    if (elNavIconPlay) elNavIconPlay.style.display = 'none';
+
+    document.querySelectorAll('.nav-speed-pill').forEach((pill) => {
+      pill.classList.toggle('active', pill.getAttribute('data-speed') === '1');
+    });
+
+    // 3D Perspective Google Maps follow
+    map.easeTo({
+      center: navCoords[0],
+      bearing: currentNavBearing,
+      pitch: 55,
+      zoom: 18.2,
+      duration: 800
+    });
+
+    // Hide inactive alt routes for clarity during navigation
+    if (map.getLayer('alt-routes-casing')) map.setLayoutProperty('alt-routes-casing', 'visibility', 'none');
+    if (map.getLayer('alt-routes-core')) map.setLayoutProperty('alt-routes-core', 'visibility', 'none');
+    if (map.getLayer('alt-routes-walk')) map.setLayoutProperty('alt-routes-walk', 'visibility', 'none');
+
+    // Initial state update
+    updateNavStateAtDistance(0);
+
+    // Start simulation loop
+    navLastTimestamp = performance.now();
+    navAnimFrameId = requestAnimationFrame(navSimulationLoop);
+
+    showToast('Navigation started');
+  }
+
+  function navSimulationLoop(timestamp) {
+    if (!isNavActive || isNavGpsMode) return;
+
+    if (!isNavPaused) {
+      const dt = Math.min(100, Math.max(0, timestamp - navLastTimestamp));
+      navLastTimestamp = timestamp;
+
+      // Base speed: 12.5 m/s (~45 km/h) * multiplier
+      const speedMps = 12.5 * navSpeedMultiplier;
+      navCurrentDist += speedMps * (dt / 1000);
+
+      if (navCurrentDist >= navTotalDist) {
+        navCurrentDist = navTotalDist;
+        updateNavStateAtDistance(navCurrentDist);
+        showToast('You have arrived at your destination!');
+        setTimeout(() => {
+          if (isNavActive) stopNavigation();
+        }, 2500);
+        return;
+      }
+
+      updateNavStateAtDistance(navCurrentDist);
+    } else {
+      navLastTimestamp = timestamp;
+    }
+
+    navAnimFrameId = requestAnimationFrame(navSimulationLoop);
+  }
+
+  function updateNavStateAtDistance(dist) {
+    if (!navCoords || navCoords.length < 2) return;
+
+    let segIdx = 0;
+    while (segIdx < navCumulDists.length - 2 && navCumulDists[segIdx + 1] <= dist) {
+      segIdx++;
+    }
+
+    const segStartDist = navCumulDists[segIdx];
+    const segEndDist = navCumulDists[segIdx + 1] || (segStartDist + 0.001);
+    const segLen = Math.max(0.001, segEndDist - segStartDist);
+    const t = Math.max(0, Math.min(1, (dist - segStartDist) / segLen));
+
+    const p0 = navCoords[segIdx];
+    const p1 = navCoords[segIdx + 1];
+
+    const curLng = p0[0] + t * (p1[0] - p0[0]);
+    const curLat = p0[1] + t * (p1[1] - p0[1]);
+    const curCoord = [curLng, curLat];
+
+    currentNavBearing = calculateBearing(p0, p1);
+
+    if (navPuckMarker) {
+      navPuckMarker.setLngLat(curCoord);
+    }
+    if (navPuckBodyEl) {
+      navPuckBodyEl.style.transform = `rotate(${Math.round(currentNavBearing)}deg)`;
+    }
+
+    if (isCameraLocked && map) {
+      map.easeTo({
+        center: curCoord,
+        bearing: currentNavBearing,
+        pitch: 55,
+        zoom: 18.2,
+        duration: 100
+      });
+    }
+
+    // Traveled line behind vehicle (gray)
+    const traveledCoords = [...navCoords.slice(0, segIdx + 1), curCoord];
+    if (map && map.getSource('route-traveled-source')) {
+      map.getSource('route-traveled-source').setData({
+        type: 'FeatureCollection',
+        features: [{
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: traveledCoords },
+          properties: {}
+        }]
+      });
+    }
+
+    // Remaining line ahead of vehicle (vibrant blue & dotted walking)
+    const remainingCoords = [curCoord, ...navCoords.slice(segIdx + 1)];
+    if (map && map.getSource('route-line-source')) {
+      const remainingFeatures = buildRouteFeatures(remainingCoords, true, selectedRouteIdx, '');
+      map.getSource('route-line-source').setData({
+        type: 'FeatureCollection',
+        features: remainingFeatures
+      });
+    }
+
+    updateStepGuidance(dist);
+    updateNavMetrics(dist);
+  }
+
+  function updateStepGuidance(dist) {
+    if (!navSteps || navSteps.length === 0) return;
+
+    let stepIdx = 0;
+    while (stepIdx < navSteps.length - 1 && dist >= navSteps[stepIdx].targetDist) {
+      stepIdx++;
+    }
+
+    const currentStep = navSteps[stepIdx];
+    const distToManeuver = Math.max(0, currentStep.targetDist - dist);
+
+    if (elNavInstructionDist) {
+      const distStr = distToManeuver > 1000
+        ? `${(distToManeuver / 1000).toFixed(1)} km`
+        : `${Math.round(distToManeuver)} m`;
+      elNavInstructionDist.textContent = distToManeuver <= 5 ? 'Now' : `In ${distStr}`;
+    }
+
+    if (elNavInstructionText) {
+      elNavInstructionText.textContent = currentStep.instruction;
+    }
+
+    if (elNavManeuverIcon) {
+      elNavManeuverIcon.innerHTML = getManeuverIconSvg(
+        currentStep.maneuver.modifier,
+        currentStep.maneuver.type
+      );
+    }
+
+    if (stepIdx !== navActiveStepIdx) {
+      navActiveStepIdx = stepIdx;
+      const stepItems = elStepsContainer.querySelectorAll('.step-item');
+      stepItems.forEach((el, idx) => {
+        if (idx === stepIdx) {
+          el.classList.add('step-active');
+          el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } else {
+          el.classList.remove('step-active');
+        }
+      });
+    }
+  }
+
+  function updateNavMetrics(dist) {
+    const remainingMeters = Math.max(0, navTotalDist - dist);
+    const speedMps = isNavGpsMode ? 12.5 : (12.5 * navSpeedMultiplier);
+    const remainingSeconds = Math.round(remainingMeters / speedMps);
+
+    if (elNavMetricTime) {
+      const remMin = Math.round(remainingSeconds / 60);
+      elNavMetricTime.textContent = remMin <= 0 ? '< 1 min' : `${remMin} min`;
+    }
+
+    if (elNavMetricDist) {
+      const distStr = remainingMeters > 1000
+        ? `${(remainingMeters / 1000).toFixed(1)} km`
+        : `${Math.round(remainingMeters)} m`;
+      elNavMetricDist.textContent = distStr;
+    }
+
+    if (elNavMetricEta) {
+      const etaDate = new Date(Date.now() + remainingSeconds * 1000);
+      const hours = etaDate.getHours();
+      const minutes = etaDate.getMinutes();
+      const ampm = hours >= 12 ? 'PM' : 'AM';
+      const formattedHours = hours % 12 === 0 ? 12 : hours % 12;
+      const formattedMinutes = minutes < 10 ? `0${minutes}` : minutes;
+      elNavMetricEta.textContent = `ETA ${formattedHours}:${formattedMinutes} ${ampm}`;
+    }
+
+    if (elNavMetricSpeed) {
+      const speedKmh = Math.round(speedMps * 3.6);
+      elNavMetricSpeed.textContent = `${speedKmh} km/h`;
+    }
+  }
+
+  function snapGpsToRoute(lng, lat) {
+    if (!navCoords || navCoords.length < 2) return;
+
+    let bestDist = Infinity;
+    let bestSegIdx = 0;
+    let bestT = 0;
+
+    for (let i = 0; i < navCoords.length - 1; i++) {
+      const p1 = navCoords[i];
+      const p2 = navCoords[i + 1];
+
+      const dx = p2[0] - p1[0];
+      const dy = p2[1] - p1[1];
+      const segLenSq = dx * dx + dy * dy;
+
+      let t = 0;
+      if (segLenSq > 1e-12) {
+        t = ((lng - p1[0]) * dx + (lat - p1[1]) * dy) / segLenSq;
+        t = Math.max(0, Math.min(1, t));
+      }
+
+      const projLng = p1[0] + t * dx;
+      const projLat = p1[1] + t * dy;
+      const distToSeg = coordDistMeters([lng, lat], [projLng, projLat]);
+
+      if (distToSeg < bestDist) {
+        bestDist = distToSeg;
+        bestSegIdx = i;
+        bestT = t;
+      }
+    }
+
+    const segStartDist = navCumulDists[bestSegIdx];
+    const segEndDist = navCumulDists[bestSegIdx + 1] || segStartDist;
+    const snappedRouteDist = segStartDist + bestT * (segEndDist - segStartDist);
+
+    navCurrentDist = snappedRouteDist;
+    updateNavStateAtDistance(navCurrentDist);
+  }
+
+  function toggleNavPlayPause() {
+    if (!isNavActive) return;
+    isNavPaused = !isNavPaused;
+
+    if (elNavIconPause) elNavIconPause.style.display = isNavPaused ? 'none' : 'block';
+    if (elNavIconPlay) elNavIconPlay.style.display = isNavPaused ? 'block' : 'none';
+
+    if (!isNavPaused) {
+      navLastTimestamp = performance.now();
+      showToast('Resumed');
+    } else {
+      showToast('Paused');
+    }
+  }
+
+  function setNavSpeedMultiplier(mult) {
+    navSpeedMultiplier = mult;
+    document.querySelectorAll('.nav-speed-pill').forEach((pill) => {
+      pill.classList.toggle('active', Number(pill.getAttribute('data-speed')) === mult);
+    });
+    updateNavMetrics(navCurrentDist);
+    showToast(`Simulation speed: ${mult}x`);
+  }
+
+  function toggleNavGpsMode() {
+    if (!isNavActive) return;
+
+    isNavGpsMode = !isNavGpsMode;
+    if (elNavBtnModeGps) elNavBtnModeGps.classList.toggle('active', isNavGpsMode);
+
+    if (isNavGpsMode) {
+      if (navAnimFrameId) {
+        cancelAnimationFrame(navAnimFrameId);
+        navAnimFrameId = null;
+      }
+      if ('geolocation' in navigator) {
+        navWatchId = navigator.geolocation.watchPosition(
+          (pos) => {
+            snapGpsToRoute(pos.coords.longitude, pos.coords.latitude);
+          },
+          (err) => {
+            console.warn('GPS watch error:', err);
+            showToast('GPS unavailable, using route simulation', true);
+            toggleNavGpsMode();
+          },
+          { enableHighAccuracy: true, maximumAge: 1000 }
+        );
+        showToast('Live GPS Tracking Enabled');
+      } else {
+        showToast('Geolocation not supported in browser', true);
+        isNavGpsMode = false;
+        if (elNavBtnModeGps) elNavBtnModeGps.classList.remove('active');
+      }
+    } else {
+      if (navWatchId !== null) {
+        navigator.geolocation.clearWatch(navWatchId);
+        navWatchId = null;
+      }
+      navLastTimestamp = performance.now();
+      navAnimFrameId = requestAnimationFrame(navSimulationLoop);
+      showToast('Switched to Route Simulation');
+    }
+  }
+
+  function recenterNavCamera() {
+    isCameraLocked = true;
+    if (elNavBtnRecenter) elNavBtnRecenter.classList.remove('active');
+    if (navPuckMarker) {
+      map.easeTo({
+        center: navPuckMarker.getLngLat(),
+        bearing: currentNavBearing,
+        pitch: 55,
+        zoom: 18.2,
+        duration: 500
+      });
+      showToast('Camera re-centered on vehicle');
+    }
+  }
+
+  function stopNavigation() {
+    if (!isNavActive) return;
+    isNavActive = false;
+    isNavPaused = false;
+    isNavGpsMode = false;
+
+    if (navAnimFrameId) {
+      cancelAnimationFrame(navAnimFrameId);
+      navAnimFrameId = null;
+    }
+
+    if (navWatchId !== null) {
+      navigator.geolocation.clearWatch(navWatchId);
+      navWatchId = null;
+    }
+
+    if (navPuckMarker) {
+      navPuckMarker.remove();
+      navPuckMarker = null;
+      navPuckBodyEl = null;
+    }
+
+    if (elNavHudTop) elNavHudTop.style.display = 'none';
+    if (elNavHudBottom) elNavHudBottom.style.display = 'none';
+
+    if (map && map.getSource('route-traveled-source')) {
+      map.getSource('route-traveled-source').setData({
+        type: 'FeatureCollection',
+        features: []
+      });
+    }
+
+    if (currentRouteGeoJson && map && map.getSource('route-line-source')) {
+      map.getSource('route-line-source').setData({
+        type: 'FeatureCollection',
+        features: buildRouteFeatures(currentRouteGeoJson.coordinates || [], true, selectedRouteIdx, '')
+      });
+    }
+
+    if (map && map.getLayer('alt-routes-casing')) map.setLayoutProperty('alt-routes-casing', 'visibility', 'visible');
+    if (map && map.getLayer('alt-routes-core')) map.setLayoutProperty('alt-routes-core', 'visibility', 'visible');
+    if (map && map.getLayer('alt-routes-walk')) map.setLayoutProperty('alt-routes-walk', 'visibility', 'visible');
+
+    if (elStepsContainer) {
+      elStepsContainer.querySelectorAll('.step-item').forEach(el => el.classList.remove('step-active'));
+    }
+
+    if (map) {
+      map.easeTo({
+        pitch: 0,
+        bearing: 0,
+        duration: 600
+      });
+    }
+    showToast('Navigation exited');
   }
 
   // --- Road Snapping ---
@@ -863,7 +1567,7 @@
           if (currentRouteGeoJson && map.getSource('route-line-source')) {
             map.getSource('route-line-source').setData({
               type: 'FeatureCollection',
-              features: [{ type: 'Feature', geometry: currentRouteGeoJson, properties: {} }]
+              features: buildRouteFeatures(currentRouteGeoJson.coordinates || [], true, selectedRouteIdx)
             });
           }
         });
@@ -929,6 +1633,9 @@
         document.querySelectorAll('.profile-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         selectedProfile = btn.getAttribute('data-profile');
+        if (originCoord && destCoord) {
+          calculateRoute();
+        }
       });
     });
 
@@ -980,6 +1687,32 @@
         showToast(`Auth test error: ${err.message}`, true);
       }
     });
+
+    // Google Maps Style Live Navigation Listeners
+    if (elBtnStartNav) {
+      elBtnStartNav.addEventListener('click', startNavigation);
+    }
+    if (elNavBtnCloseHud) {
+      elNavBtnCloseHud.addEventListener('click', stopNavigation);
+    }
+    if (elNavBtnExit) {
+      elNavBtnExit.addEventListener('click', stopNavigation);
+    }
+    if (elNavBtnPlayPause) {
+      elNavBtnPlayPause.addEventListener('click', toggleNavPlayPause);
+    }
+    document.querySelectorAll('.nav-speed-pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        const mult = Number(pill.getAttribute('data-speed')) || 1;
+        setNavSpeedMultiplier(mult);
+      });
+    });
+    if (elNavBtnModeGps) {
+      elNavBtnModeGps.addEventListener('click', toggleNavGpsMode);
+    }
+    if (elNavBtnRecenter) {
+      elNavBtnRecenter.addEventListener('click', recenterNavCamera);
+    }
   }
 
   // --- Initialization ---

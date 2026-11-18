@@ -87,6 +87,9 @@ func main() {
 		}
 	}
 
+	// Step 1.5: Patch missing median crossovers at major intersections
+	g.PatchJunctionTopology()
+
 	// Step 2: Build Spatial Index
 	log.Printf("[Startup] Building spatial R-Tree index for %d road segments...", len(g.Edges))
 	startIndex := time.Now()
