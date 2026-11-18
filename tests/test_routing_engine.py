@@ -531,9 +531,10 @@ async def test_routing_service_valhalla_corridor_divergence_alternative_fallback
     )
 
     call_count = 0
+    divergence_count = 0
 
     def mock_route_side_effect(*args, **kwargs):
-        nonlocal call_count
+        nonlocal call_count, divergence_count
         call_count += 1
         if not kwargs.get("exclude_polygons"):
             # Primary call: returns 2.0 km route, 0 native alternates
@@ -562,7 +563,8 @@ async def test_routing_service_valhalla_corridor_divergence_alternative_fallback
             }
         else:
             # Divergence calls: first returns practical route (2.88 km), subsequent returns excessive detour (6.5 km)
-            if call_count == 2:
+            divergence_count += 1
+            if divergence_count == 1:
                 return {
                     "trip": {
                         "summary": {"length": 2.88, "time": 354.0},

@@ -2107,12 +2107,24 @@ async def test_phase_2_task_and_trip_lifecycle_api():
     mock_db = make_mock_session()
 
     driver_id = uuid.uuid4()
+    vehicle_id = uuid.uuid4()
+    mock_vehicle = Vehicle(
+        id=vehicle_id,
+        plate_number="GJ-01-AB-1234",
+        vehicle_class="4W",
+        status="available",
+        is_active=True,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
     mock_driver = Driver(
         id=driver_id,
         name="Auto Driver",
         phone="+919876543211",
         license_number="LIC-AUTO",
         status="available",
+        current_vehicle_id=vehicle_id,
+        vehicle=mock_vehicle,
         metadata_json={},
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
@@ -2164,6 +2176,10 @@ async def test_phase_2_task_and_trip_lifecycle_api():
         elif "FROM drivers" in stmt_str:
             res.scalar_one_or_none.return_value = mock_driver
             res.scalars.return_value.all.return_value = [mock_driver]
+        elif "FROM vehicles" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_vehicle
+            res.scalars.return_value.all.return_value = [mock_vehicle]
+            res.scalars.return_value.first.return_value = mock_vehicle
         elif "FROM trips" in stmt_str and "trips.id =" in stmt_str:
             res.scalar_one_or_none.return_value = mock_trip
             res.scalars.return_value.all.return_value = [mock_trip]
@@ -2468,6 +2484,10 @@ async def test_phase_3_webhooks_events_tracking_analytics_api():
         elif "FROM drivers" in stmt_str:
             res.scalar_one_or_none.return_value = mock_driver
             res.scalars.return_value.all.return_value = [mock_driver]
+        elif "FROM vehicles" in stmt_str:
+            res.scalar_one_or_none.return_value = mock_vehicle
+            res.scalars.return_value.all.return_value = [mock_vehicle]
+            res.scalars.return_value.first.return_value = mock_vehicle
         elif "FROM vehicles" in stmt_str:
             res.scalar_one_or_none.return_value = mock_vehicle
             res.scalars.return_value.all.return_value = [mock_vehicle]

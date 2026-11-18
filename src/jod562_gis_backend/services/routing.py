@@ -19,7 +19,7 @@ from jod562_gis_backend.clients.valhalla import (
     get_valhalla_client,
 )
 from jod562_gis_backend.core.config import settings
-from jod562_gis_backend.core.exceptions import UpstreamServiceError
+from jod562_gis_backend.core.exceptions import BadRequestError, UpstreamServiceError
 from jod562_gis_backend.repositories.road_networks import RoadNetworkRepository
 from jod562_gis_backend.schemas.common import Coordinate
 from jod562_gis_backend.schemas.routing import (
@@ -50,6 +50,9 @@ from jod562_gis_backend.services.base import BaseGISService
 from jod562_gis_backend.services.cost_engine import CostOverlayEngine
 
 logger = logging.getLogger(__name__)
+
+# Maximum allowed road network snapping distance in meters (10 km)
+MAX_ALLOWED_SNAP_DISTANCE_METERS: float = 10000.0
 
 
 def calculate_bearing(p1: Sequence[float], p2: Sequence[float]) -> float:
@@ -276,6 +279,12 @@ class RoutingService(BaseGISService):
                     logger.error(
                         "Valhalla truck routing failed. Strict safety guard active: Refusing OSRM fallback for commercial trucks."
                     )
+                    err_msg = str(exc)
+                    if "No suitable edges near location" in err_msg or "171" in err_msg:
+                        raise BadRequestError(
+                            "Valhalla truck routing unavailable: coordinates are outside routing coverage area. Fallback to OSRM is prohibited for heavy commercial vehicles.",
+                            error_code="COORDINATES_OUTSIDE_COVERAGE",
+                        ) from exc
                     raise UpstreamServiceError(
                         "Valhalla truck routing unavailable and fallback to OSRM is prohibited for heavy commercial vehicles."
                     ) from exc
@@ -770,10 +779,10 @@ class RoutingService(BaseGISService):
             return False
 
         # Relevance & Detour caps (Google Maps parity):
-        # Discard excessive circular detours: cap alternatives to at most 1.30x distance of primary route
-        # and at most 1.30x duration (or +3 minutes for short trips)
-        max_dist = primary_dist_m * 1.30
-        max_dur = max(primary_dur_s * 1.30, primary_dur_s + 180.0)
+        # Discard excessive circular detours: cap alternatives to at most 1.50x distance of primary route
+        # and at most 1.50x duration (or +5 minutes for short trips)
+        max_dist = max(primary_dist_m * 1.50, primary_dist_m + 1000.0)
+        max_dur = max(primary_dur_s * 1.50, primary_dur_s + 300.0)
 
         return alt_dist_m <= max_dist and alt_dur_s <= max_dur
 
@@ -1494,6 +1503,22 @@ class RoutingService(BaseGISService):
             raise UpstreamServiceError(
                 "OSRM returned no route paths for the requested coordinates."
             )
+
+        # Check waypoint snapping distance to detect out-of-coverage requests
+        waypoints = data.get("waypoints", [])
+        for idx, wp in enumerate(waypoints):
+            snap_dist = float(wp.get("distance", 0.0) or 0.0)
+            if snap_dist > MAX_ALLOWED_SNAP_DISTANCE_METERS:
+                orig_coord = coordinates[idx] if idx < len(coordinates) else None
+                orig_str = (
+                    f"[{orig_coord.lng}, {orig_coord.lat}]"
+                    if orig_coord
+                    else f"at waypoint #{idx + 1}"
+                )
+                raise BadRequestError(
+                    f"Requested coordinate {orig_str} is {round(snap_dist / 1000.0, 1)} km from the nearest road network. Coordinates are outside routing coverage.",
+                    error_code="COORDINATES_OUTSIDE_COVERAGE",
+                )
 
         (
             summary_text,

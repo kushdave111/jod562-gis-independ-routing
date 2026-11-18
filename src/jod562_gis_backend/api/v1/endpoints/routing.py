@@ -451,4 +451,37 @@ async def websocket_navigation(
             pass
 
 
+@router.get("/coverage", summary="List routing coverage areas and capabilities")
+async def get_routing_coverage(request: Request) -> dict:
+    """Return active routing coverage regions, engines, and max snapping tolerance."""
+    coverage_data = {
+        "all_india": False,
+        "supported_regions": [
+            "Gujarat",
+            "Dadra and Nagar Haveli and Daman and Diu",
+        ],
+        "max_snap_distance_meters": 10000.0,
+        "engines": {
+            "valhalla": {
+                "status": "active",
+                "commercial_truck_routing": True,
+                "supported_profiles": [
+                    "car",
+                    "truck",
+                    "motorcycle",
+                    "bicycle",
+                    "pedestrian",
+                ],
+            },
+            "osrm": {
+                "status": "active",
+                "commercial_truck_routing": False,
+                "supported_profiles": ["car"],
+            },
+        },
+    }
+    request_id = getattr(request.state, "request_id", None)
+    return success_response(coverage_data, request_id=request_id).model_dump()
+
+
 __all__ = ["router"]

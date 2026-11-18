@@ -68,11 +68,11 @@ async def match_dispatch_drivers(
         pickup_lat = req.pickup_latitude
         pickup_lng = req.pickup_longitude
 
-    # 2. Query available drivers from database
+    # 2. Query available drivers from database (must have an active assigned vehicle)
     stmt = (
         select(Driver)
         .options(selectinload(Driver.vehicle))
-        .where(Driver.status == "available")
+        .where(Driver.status == "available", Driver.current_vehicle_id.isnot(None))
     )
     res = await session.execute(stmt)
     available_drivers = list(res.scalars().all())
