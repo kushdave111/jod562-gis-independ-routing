@@ -95,6 +95,9 @@ api_v1_router.include_router(
     survey.router,
     prefix="/internal/survey",
     tags=["Internal Survey & Map Publishing"],
+)
+
+api_v1_router.include_router(
     search_export.router,
     prefix="/internal/search-export",
     tags=["Internal: Search Export"],
