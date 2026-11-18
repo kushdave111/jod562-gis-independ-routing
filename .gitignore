@@ -161,3 +161,4 @@ certbot/
 # Map Tile Databases & Local Cache
 *.mbtiles
 data/
+docs/survey-api/*
