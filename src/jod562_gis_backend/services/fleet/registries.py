@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from jod562_gis_backend.core.exceptions import ConflictError, NotFoundError
+from jod562_gis_backend.db.base import fetch_scalar_first, fetch_scalars_all
 from jod562_gis_backend.db.pagination import paginate_query
 from jod562_gis_backend.models.fleet import (
     Driver,
@@ -39,6 +40,10 @@ from jod562_gis_backend.schemas.fleet import (
 )
 from jod562_gis_backend.services.fleet.audit import record_audit_log
 from jod562_gis_backend.services.fleet.dispatch import haversine_distance_meters
+from jod562_gis_backend.services.fleet.phone_utils import (
+    get_phone_lookup_variants,
+    normalize_phone_number,
+)
 from jod562_gis_backend.services.fleet.telemetry import sync_driver_redis_state
 from jod562_gis_backend.services.fleet.webhooks import dispatch_webhook_event
 
@@ -68,6 +73,47 @@ def _dispatch_bg_webhook(
 # ==========================================
 # Driver Registry Operations
 # ==========================================
+async def _assert_driver_uniqueness(
+    session: AsyncSession,
+    phone: str,
+    metadata_json: dict[str, Any] | None = None,
+    exclude_driver_id: uuid.UUID | None = None,
+) -> str:
+    """Normalize phone and verify uniqueness of phone (and optional email in metadata_json)."""
+    norm_phone = normalize_phone_number(phone)
+    phone_variants = get_phone_lookup_variants(norm_phone)
+
+    # 1. Check duplicate phone
+    stmt = select(Driver.id).where(Driver.phone.in_(phone_variants))
+    if exclude_driver_id:
+        stmt = stmt.where(Driver.id != exclude_driver_id)
+    res = await session.execute(stmt)
+    if fetch_scalar_first(res):
+        raise ConflictError(
+            "A driver with this phone number already exists.",
+            error_code="DRIVER_PHONE_EXISTS",
+        )
+
+    # 2. Check duplicate email in metadata_json (if provided)
+    if metadata_json and isinstance(metadata_json, dict):
+        email = metadata_json.get("email")
+        if email and isinstance(email, str) and email.strip():
+            norm_email = email.strip().lower()
+            email_stmt = select(Driver.id).where(
+                func.lower(Driver.metadata_json.op("->>")("email")) == norm_email
+            )
+            if exclude_driver_id:
+                email_stmt = email_stmt.where(Driver.id != exclude_driver_id)
+            email_res = await session.execute(email_stmt)
+            if fetch_scalar_first(email_res):
+                raise ConflictError(
+                    "A driver with this email already exists.",
+                    error_code="DRIVER_EMAIL_EXISTS",
+                )
+
+    return norm_phone
+
+
 async def create_driver(
     session: AsyncSession,
     data: DriverCreate,
@@ -76,9 +122,15 @@ async def create_driver(
     org_id: str | None = None,
 ) -> Driver:
     """Create a new driver under the organization schema."""
+    norm_phone = await _assert_driver_uniqueness(
+        session=session,
+        phone=data.phone,
+        metadata_json=data.metadata_json,
+    )
+
     driver = Driver(
         name=data.name,
-        phone=data.phone,
+        phone=norm_phone,
         license_number=data.license_number,
         status=data.status,
         metadata_json=data.metadata_json or {},
@@ -114,26 +166,60 @@ async def create_drivers_batch(
     actor_role: str | None = None,
     org_id: str | None = None,
 ) -> list[Driver]:
-    phones = [d.phone.strip() for d in data.drivers]
-    if len(phones) != len(set(phones)):
+    norm_phones = [normalize_phone_number(d.phone) for d in data.drivers]
+    if len(norm_phones) != len(set(norm_phones)):
         raise ConflictError(
-            "Duplicate driver phone numbers detected within incoming batch"
+            "Duplicate driver phone numbers detected within incoming batch",
+            error_code="DRIVER_PHONE_EXISTS",
         )
 
-    # Check for existing phones in DB
-    stmt = select(Driver.phone).where(Driver.phone.in_(phones))
+    # Check batch emails for duplicates within batch
+    batch_emails = [
+        (d.metadata_json.get("email").strip().lower())
+        for d in data.drivers
+        if d.metadata_json
+        and isinstance(d.metadata_json, dict)
+        and d.metadata_json.get("email")
+        and isinstance(d.metadata_json.get("email"), str)
+        and d.metadata_json.get("email").strip()
+    ]
+    if len(batch_emails) != len(set(batch_emails)):
+        raise ConflictError(
+            "Duplicate driver email addresses detected within incoming batch",
+            error_code="DRIVER_EMAIL_EXISTS",
+        )
+
+    # Check for existing phones in DB (including variants)
+    all_variants: set[str] = set()
+    for p in norm_phones:
+        all_variants.update(get_phone_lookup_variants(p))
+    stmt = select(Driver.phone).where(Driver.phone.in_(all_variants))
     res = await session.execute(stmt)
-    existing = list(res.scalars().all())
+    existing = fetch_scalars_all(res)
     if existing:
         raise ConflictError(
-            f"Drivers with phone numbers {existing} already exist in this organization"
+            f"Drivers with phone numbers {existing} already exist in this organization",
+            error_code="DRIVER_PHONE_EXISTS",
         )
 
+    # Check for existing emails in DB
+    if batch_emails:
+        email_stmt = select(Driver.metadata_json.op("->>")("email")).where(
+            func.lower(Driver.metadata_json.op("->>")("email")).in_(batch_emails)
+        )
+        email_res = await session.execute(email_stmt)
+        existing_emails = fetch_scalars_all(email_res)
+        if existing_emails:
+            raise ConflictError(
+                f"Drivers with email addresses {existing_emails} already exist in this organization",
+                error_code="DRIVER_EMAIL_EXISTS",
+            )
+
     created_drivers: list[Driver] = []
-    for item in data.drivers:
+    for item, norm_p in zip(data.drivers, norm_phones, strict=True):
         driver = Driver(
             name=item.name,
-            phone=item.phone.strip(),
+            phone=norm_p,
             license_number=item.license_number.strip(),
             status=item.status,
             metadata_json=item.metadata_json or {},
@@ -214,10 +300,29 @@ async def update_driver(
     driver = await get_driver(session, driver_id)
     old_state = {"status": driver.status, "name": driver.name, "phone": driver.phone}
 
+    norm_phone: str | None = None
+    if data.phone is not None or (
+        data.metadata_json is not None
+        and isinstance(data.metadata_json, dict)
+        and "email" in data.metadata_json
+    ):
+        check_phone = data.phone if data.phone is not None else driver.phone
+        check_meta = (
+            data.metadata_json
+            if data.metadata_json is not None
+            else driver.metadata_json
+        )
+        norm_phone = await _assert_driver_uniqueness(
+            session=session,
+            phone=check_phone,
+            metadata_json=check_meta,
+            exclude_driver_id=driver_id,
+        )
+
     if data.name is not None:
         driver.name = data.name
     if data.phone is not None:
-        driver.phone = data.phone
+        driver.phone = norm_phone or data.phone
     if data.license_number is not None:
         driver.license_number = data.license_number
     if data.status is not None:
@@ -276,8 +381,15 @@ async def replace_driver(
     driver = await get_driver(session, driver_id)
     old_state = {"status": driver.status, "name": driver.name, "phone": driver.phone}
 
+    norm_phone = await _assert_driver_uniqueness(
+        session=session,
+        phone=data.phone,
+        metadata_json=data.metadata_json,
+        exclude_driver_id=driver_id,
+    )
+
     driver.name = data.name
-    driver.phone = data.phone
+    driver.phone = norm_phone
     driver.license_number = data.license_number
     driver.status = data.status
     driver.metadata_json = data.metadata_json or {}
@@ -1221,8 +1333,15 @@ async def assign_vehicle_tasks(
         task.assigned_vehicle_id = vehicle.id
         if paired_driver:
             task.assigned_driver_id = paired_driver.id
-        if task.status == "created":
-            task.status = "assigned"
+            if task.status == "created":
+                task.status = "assigned"
+                trip = Trip(
+                    task_id=task.id,
+                    driver_id=paired_driver.id,
+                    vehicle_id=vehicle.id,
+                    status="initiated",
+                )
+                session.add(trip)
 
         await record_audit_log(
             session,

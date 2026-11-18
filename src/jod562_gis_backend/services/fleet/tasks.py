@@ -14,6 +14,7 @@ from jod562_gis_backend.core.exceptions import (
     ConflictError,
     NotFoundError,
 )
+from jod562_gis_backend.db.base import fetch_scalar_first
 from jod562_gis_backend.db.pagination import paginate_query
 from jod562_gis_backend.models.fleet import (
     AuditLog,
@@ -46,7 +47,7 @@ from jod562_gis_backend.services.fleet.dispatch import (
     haversine_distance_meters,
     match_dispatch_drivers,
 )
-from jod562_gis_backend.services.fleet.registries import get_driver
+from jod562_gis_backend.services.fleet.registries import get_driver, get_vehicle
 from jod562_gis_backend.services.fleet.telemetry import sync_driver_redis_state
 from jod562_gis_backend.services.fleet.webhooks import dispatch_webhook_event
 
@@ -323,7 +324,7 @@ async def transition_task_status(
         if not req.driver_id:
             raise BadRequestError("Transition to 'assigned' requires 'driver_id'")
 
-        # Restore previous driver availability on reassignment
+        # Restore previous driver availability and cancel old initiated trips on reassignment
         if is_reassignment and task.assigned_driver_id:
             try:
                 prev_driver = await get_driver(session, task.assigned_driver_id)
@@ -342,8 +343,36 @@ async def transition_task_status(
             except Exception:  # noqa: BLE001
                 pass
 
+            try:
+                old_trips_stmt = select(Trip).where(
+                    Trip.task_id == task.id, Trip.status == "initiated"
+                )
+                old_trips_res = await session.execute(old_trips_stmt)
+                for old_t in old_trips_res.scalars().all():
+                    old_t.status = "cancelled"
+                    old_t.end_time = datetime.now(UTC)
+            except Exception as e:  # noqa: BLE001
+                logger.debug(
+                    "Failed cancelling old initiated trips on reassignment: %s", e
+                )
+
         driver = await get_driver(session, req.driver_id)
         assigned_vehicle_id = req.vehicle_id or driver.current_vehicle_id
+
+        if not assigned_vehicle_id:
+            raise BadRequestError(
+                f"Cannot assign task to driver '{driver.name}': driver has no assigned vehicle. "
+                "Pair a vehicle with the driver or supply 'vehicle_id'.",
+                error_code="DRIVER_HAS_NO_VEHICLE",
+            )
+
+        if req.vehicle_id:
+            vehicle = await get_vehicle(session, req.vehicle_id)
+            if not vehicle.is_active:
+                raise ConflictError(
+                    f"Vehicle with ID {req.vehicle_id} is inactive",
+                    error_code="VEHICLE_INACTIVE",
+                )
 
         task.assigned_driver_id = driver.id
         task.assigned_vehicle_id = assigned_vehicle_id
@@ -399,6 +428,13 @@ async def transition_task_status(
     # 2. assigned -> en_route
     # -------------------------------------------------------------
     elif old_status == "assigned" and target_status == "en_route":
+        if not task.assigned_vehicle_id:
+            raise BadRequestError(
+                "Cannot transition task to 'en_route': task has no assigned vehicle. "
+                "Please assign a vehicle to the task before starting the trip.",
+                error_code="TASK_VEHICLE_REQUIRED",
+            )
+
         task.status = "en_route"
         # Update trip status
         stmt = (
@@ -407,11 +443,44 @@ async def transition_task_status(
             .order_by(desc(Trip.created_at))
         )
         trip_res = await session.execute(stmt)
-        active_trip = trip_res.scalar_one_or_none()
+        active_trip = fetch_scalar_first(trip_res)
         if active_trip:
             active_trip.status = "in_progress"
             if not active_trip.start_time:
                 active_trip.start_time = datetime.now(UTC)
+        else:
+            # Auto-create active trip on the fly so driver can proceed
+            trip = Trip(
+                task_id=task.id,
+                driver_id=task.assigned_driver_id,
+                vehicle_id=task.assigned_vehicle_id,
+                status="in_progress",
+                start_time=datetime.now(UTC),
+            )
+            session.add(trip)
+            await session.flush()
+
+            waypoint_pickup = TripWaypoint(
+                trip_id=trip.id,
+                task_id=task.id,
+                sequence_order=1,
+                waypoint_type="pickup",
+                latitude=task.pickup_latitude,
+                longitude=task.pickup_longitude,
+                address=task.pickup_address,
+                status="pending",
+            )
+            waypoint_dropoff = TripWaypoint(
+                trip_id=trip.id,
+                task_id=task.id,
+                sequence_order=2,
+                waypoint_type="dropoff",
+                latitude=task.dropoff_latitude,
+                longitude=task.dropoff_longitude,
+                address=task.dropoff_address,
+                status="pending",
+            )
+            session.add_all([waypoint_pickup, waypoint_dropoff])
 
     # -------------------------------------------------------------
     # 3. en_route / assigned -> completed
@@ -454,7 +523,7 @@ async def transition_task_status(
                     .order_by(desc(Trip.created_at))
                 )
                 trip_res = await session.execute(trip_stmt)
-                active_trip_bc = trip_res.scalar_one_or_none()
+                active_trip_bc = fetch_scalar_first(trip_res)
                 if active_trip_bc:
                     bc_stmt = (
                         select(TripBreadcrumb)
@@ -463,7 +532,7 @@ async def transition_task_status(
                         .limit(1)
                     )
                     bc_res = await session.execute(bc_stmt)
-                    latest_bc = bc_res.scalar_one_or_none()
+                    latest_bc = fetch_scalar_first(bc_res)
                     if latest_bc:
                         curr_lat = float(latest_bc.latitude)
                         curr_lng = float(latest_bc.longitude)
@@ -515,7 +584,7 @@ async def transition_task_status(
             .order_by(desc(Trip.created_at))
         )
         trip_res = await session.execute(stmt)
-        active_trip = trip_res.scalar_one_or_none()
+        active_trip = fetch_scalar_first(trip_res)
         if active_trip:
             active_trip.status = "completed"
             if not active_trip.start_time:
@@ -555,7 +624,7 @@ async def transition_task_status(
             .order_by(desc(Trip.created_at))
         )
         trip_res = await session.execute(stmt)
-        active_trip = trip_res.scalar_one_or_none()
+        active_trip = fetch_scalar_first(trip_res)
         if active_trip:
             active_trip.status = "cancelled"
             active_trip.end_time = datetime.now(UTC)
