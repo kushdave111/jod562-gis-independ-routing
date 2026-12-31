@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from jod562_gis_backend.api.deps import DbSessionDep, RedisDep
 from jod562_gis_backend.clients.jod_router import JODRouterClient
+from jod562_gis_backend.routing_engine import NativePythonRouter, get_native_router
+from jod562_gis_backend.routing_engine.profiles import get_ist_time
 from jod562_gis_backend.utils.polyline import decode_polyline6, encode_polyline6
 from jod562_gis_backend.core.config import settings
 from jod562_gis_backend.core.exceptions import UpstreamServiceError
@@ -58,10 +60,12 @@ class RoutingService(BaseGISService):
         db: AsyncSession,
         redis: Redis,
         router_client: JODRouterClient | None = None,
+        native_router: NativePythonRouter | None = None,
     ) -> None:
         super().__init__(db=db, redis=redis)
         self.road_repo = RoadNetworkRepository(db)
-        self.router = router_client or JODRouterClient()
+        self.router = router_client
+        self.native_router = native_router or get_native_router()
 
     def classify_engine(
         self,
@@ -81,8 +85,11 @@ class RoutingService(BaseGISService):
 
         multi-modal profiles, Dual-Coordinate PUDO, and cost overlays.
         """
-        # 1. Redis Cache Check
+        # 1. Redis Cache Check (scope traffic-enabled routes by 15-min IST bucket)
         cache_payload = request.model_dump(mode="json")
+        if request.traffic:
+            now_ist = get_ist_time()
+            cache_payload["_ist_bucket"] = (now_ist.hour * 4) + (now_ist.minute // 15)
         cache_key = f"route:{hashlib.sha256(json.dumps(cache_payload, sort_keys=True).encode()).hexdigest()}"
         cached_bytes = await self.redis.get(cache_key)
         if cached_bytes:
@@ -253,6 +260,55 @@ class RoutingService(BaseGISService):
             cost_overlay,
         )
 
+    async def _fetch_live_traffic_map(
+        self,
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, float]]:
+        """Batch-fetch active traffic:live:* entries from Redis for Dijkstra & ETA fusion."""
+        traffic_map: dict[str, dict[str, Any]] = {}
+        live_speeds: dict[str, float] = {}
+        if not self.redis:
+            return traffic_map, live_speeds
+        try:
+            keys: list[Any] = []
+            cursor: int = 0
+            for _ in range(4):
+                scan_res = await self.redis.scan(
+                    cursor=cursor, match="traffic:live:*", count=500
+                )
+                if not (isinstance(scan_res, tuple) and len(scan_res) == 2):
+                    return traffic_map, live_speeds
+                next_cursor, batch = scan_res
+                if batch:
+                    keys.extend(batch)
+                cursor = int(next_cursor)
+                if cursor == 0 or len(keys) >= 2000:
+                    break
+
+            if not keys:
+                return traffic_map, live_speeds
+
+            vals = await self.redis.mget(keys)
+            if not isinstance(vals, (list, tuple)):
+                return traffic_map, live_speeds
+
+            for k, raw in zip(keys, vals):
+                if not raw:
+                    continue
+                k_str = k.decode("utf-8") if isinstance(k, bytes) else str(k)
+                rid = k_str.removeprefix("traffic:live:")
+                try:
+                    data = json.loads(raw)
+                except Exception:
+                    continue
+                if isinstance(data, dict):
+                    traffic_map[rid] = data
+                    spd = data.get("live_speed_kmh")
+                    if spd is not None and float(spd) > 0.0:
+                        live_speeds[rid] = float(spd)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Redis live traffic scan skipped: %s", exc)
+        return traffic_map, live_speeds
+
     async def _route_with_jod_router(
         self,
         coordinates: list[Coordinate],
@@ -262,14 +318,47 @@ class RoutingService(BaseGISService):
     ) -> RouteDirectionsResponse:
         """Route calculation and response formatting via JOD Router."""
         router_alternatives = request.max_alternatives if request.alternatives else False
-        data = await self.router.route(
-            coordinates=coordinates,
-            profile=request.profile,
-            alternatives=router_alternatives,
-            steps=True,
-            geometries="geojson",
-            overview="full",
-        )
+        algo = getattr(request, "algorithm", None)
+        if hasattr(algo, "value"):
+            algo = algo.value
+
+        now_ist = get_ist_time() if request.traffic else None
+        preloaded_traffic: dict[str, dict[str, Any]] = {}
+        live_speeds: dict[str, float] = {}
+        if request.traffic:
+            preloaded_traffic, live_speeds = await self._fetch_live_traffic_map()
+
+        try:
+            data = self.native_router.route(
+                coordinates=coordinates,
+                profile=request.profile,
+                alternatives=router_alternatives,
+                steps=True,
+                geometries="geojson",
+                overview="full",
+                avoid_tolls=request.avoid_tolls,
+                algorithm=str(algo) if algo else None,
+                traffic=request.traffic,
+                now_ist=now_ist,
+                live_road_speeds=live_speeds or None,
+            )
+        except Exception as exc:
+            if self.router:
+                logger.warning(
+                    "Native Python router failed (%s), attempting HTTP router fallback", exc
+                )
+                data = await self.router.route(
+                    coordinates=coordinates,
+                    profile=request.profile,
+                    alternatives=router_alternatives,
+                    steps=True,
+                    geometries="geojson",
+                    overview="full",
+                    algorithm=str(algo) if algo else None,
+                )
+            else:
+                logger.error("Native Python router error: %s", exc)
+                return self._generate_direct_fallback(coordinates, request, leg_type=leg_type)
 
         routes = data.get("routes", [])
         if not routes:
@@ -317,6 +406,8 @@ class RoutingService(BaseGISService):
                         geojson=alt_geojson,
                         legs=alt_legs,
                         cost_overlay=alt_cost,
+                        has_start_walk=alt_route.get("has_start_walk"),
+                        has_end_walk=alt_route.get("has_end_walk"),
                         engine_used=engine_label,
                     )
                 )
@@ -330,8 +421,20 @@ class RoutingService(BaseGISService):
                 total_traffic_delay,
                 traffic_used,
                 traffic_timestamp,
-            ) = await self._apply_traffic_to_legs(parsed_legs)
-            total_dur_s += total_traffic_delay
+            ) = await self._apply_traffic_to_legs(
+                parsed_legs, preloaded_traffic=preloaded_traffic or None
+            )
+            total_dur_s = round(total_dur_s + total_traffic_delay, 1)
+
+            for alt in alternatives_list:
+                alt.legs, alt_delay, alt_applied, alt_ts = await self._apply_traffic_to_legs(
+                    alt.legs, preloaded_traffic=preloaded_traffic or None
+                )
+                alt.total_duration_seconds = round(alt.total_duration_seconds + alt_delay, 1)
+                alt.delta_duration_seconds = round(alt.total_duration_seconds - total_dur_s, 1)
+                if alt_applied:
+                    traffic_used = True
+                    traffic_timestamp = traffic_timestamp or alt_ts
 
         return RouteDirectionsResponse(
             summary=summary_text,
@@ -341,6 +444,8 @@ class RoutingService(BaseGISService):
             geojson=geojson_geom,
             legs=parsed_legs,
             cost_overlay=cost_overlay,
+            has_start_walk=routes[0].get("has_start_walk"),
+            has_end_walk=routes[0].get("has_end_walk"),
             engine_used=engine_label,
             pudo_routing_applied=False,
             alternatives=alternatives_list,
@@ -508,8 +613,10 @@ class RoutingService(BaseGISService):
         request: DistanceMatrixRequest,
     ) -> DistanceMatrixResponse:
         """Compute an N x M travel time and distance matrix via JOD Router."""
-        # Cache check
+        # Cache check (scope by 15-min IST bucket for time-of-day ETA)
+        now_ist = get_ist_time()
         cache_payload = request.model_dump(mode="json")
+        cache_payload["_ist_bucket"] = (now_ist.hour * 4) + (now_ist.minute // 15)
         cache_key = f"matrix:{hashlib.sha256(json.dumps(cache_payload, sort_keys=True).encode()).hexdigest()}"
         cached_bytes = await self.redis.get(cache_key)
         if cached_bytes:
@@ -544,12 +651,32 @@ class RoutingService(BaseGISService):
         source_indices = list(range(len(request.origins)))
         dest_indices = list(range(len(request.origins), len(all_coords)))
 
-        data = await self.router.table(
-            coordinates=all_coords,
-            sources=source_indices,
-            destinations=dest_indices,
-            profile=request.profile,
-        )
+        now_ist = get_ist_time()
+        _, live_speeds = await self._fetch_live_traffic_map()
+        try:
+            data = self.native_router.table(
+                coordinates=all_coords,
+                sources=source_indices,
+                destinations=dest_indices,
+                profile=request.profile,
+                traffic=True,
+                now_ist=now_ist,
+                live_road_speeds=live_speeds or None,
+            )
+        except Exception as exc:
+            if self.router:
+                logger.warning(
+                    "Native Python matrix failed (%s), attempting HTTP router fallback", exc
+                )
+                data = await self.router.table(
+                    coordinates=all_coords,
+                    sources=source_indices,
+                    destinations=dest_indices,
+                    profile=request.profile,
+                )
+            else:
+                logger.error("Native Python matrix error: %s", exc)
+                raise
 
         durations = data.get("durations", [])
         distances = data.get("distances", [])
@@ -676,7 +803,9 @@ class RoutingService(BaseGISService):
         )
 
     async def _apply_traffic_to_legs(
-        self, legs: list[RouteLeg]
+        self,
+        legs: list[RouteLeg],
+        preloaded_traffic: dict[str, dict[str, Any]] | None = None,
     ) -> tuple[list[RouteLeg], float, bool, datetime | None]:
         """Fuse live traffic speeds onto route legs and adjust segment durations and ETAs via ultra-fast batch Redis MGET."""
         traffic_applied = False
@@ -684,19 +813,20 @@ class RoutingService(BaseGISService):
         now = datetime.now(UTC)
 
         all_road_ids = {s.road_id for leg in legs for s in leg.steps if s.road_id}
-        traffic_map: dict[str, dict[str, Any]] = {}
+        traffic_map: dict[str, dict[str, Any]] = dict(preloaded_traffic) if preloaded_traffic else {}
 
-        if all_road_ids and self.redis:
+        missing_rids = [rid for rid in all_road_ids if rid not in traffic_map]
+        if missing_rids and self.redis:
             try:
-                rids = list(all_road_ids)
-                keys = [f"traffic:live:{rid}" for rid in rids]
+                keys = [f"traffic:live:{rid}" for rid in missing_rids]
                 cached_vals = await self.redis.mget(keys)
-                for rid, val in zip(rids, cached_vals):
-                    if val:
-                        try:
-                            traffic_map[rid] = json.loads(val)
-                        except Exception:
-                            pass
+                if isinstance(cached_vals, (list, tuple)):
+                    for rid, val in zip(missing_rids, cached_vals):
+                        if val:
+                            try:
+                                traffic_map[rid] = json.loads(val)
+                            except Exception:
+                                pass
             except Exception as exc:
                 logger.debug("Redis batch traffic fetch error: %s", exc)
 
@@ -713,6 +843,7 @@ class RoutingService(BaseGISService):
                         step.congestion_level = str(
                             live_data.get("congestion_level", "free")
                         )
+                        traffic_applied = True
 
                         if traffic_speed > 0 and step.distance_meters > 0:
                             traffic_duration_sec = (
@@ -725,7 +856,6 @@ class RoutingService(BaseGISService):
                                 step.duration_seconds = round(traffic_duration_sec, 1)
                                 leg_delay += step_delay
                                 total_traffic_delay += step_delay
-                                traffic_applied = True
                 except Exception as exc:
                     logger.debug("Could not fuse traffic for step: %s", exc)
 

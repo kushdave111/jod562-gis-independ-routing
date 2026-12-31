@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"math"
 	"testing"
 
 	"jod-router/internal/graph"
@@ -93,6 +94,33 @@ func TestBidirectionalAStar(t *testing.T) {
 	}
 	if len(routes[0].EdgeIndices) == 0 {
 		t.Errorf("Expected route 0 to have EdgeIndices recorded")
+	}
+
+	// 5. Test Dijkstra Algorithms explicitly
+	// 5a. Bidirectional Dijkstra
+	routeBiDijk, foundBi := FindRouteWithObjectiveAndAlgorithm(g, 0, 2, ProfileCar, false, false, ObjectiveFastest, nil, AlgorithmBidirectionalDijkstra)
+	if !foundBi || routeBiDijk.TotalDistanceMeters <= 0 {
+		t.Errorf("Bidirectional Dijkstra failed to find path")
+	}
+
+	// 5b. Unidirectional Dijkstra
+	routeUniDijk, foundUni := FindRouteWithObjectiveAndAlgorithm(g, 0, 2, ProfileCar, false, false, ObjectiveFastest, nil, AlgorithmDijkstra)
+	if !foundUni || routeUniDijk.TotalDistanceMeters <= 0 {
+		t.Errorf("Unidirectional Dijkstra failed to find path")
+	}
+
+	// 5c. Bidirectional A*
+	routeAStar, foundAStar := FindRouteWithObjectiveAndAlgorithm(g, 0, 2, ProfileCar, false, false, ObjectiveFastest, nil, AlgorithmAStar)
+	if !foundAStar || routeAStar.TotalDistanceMeters <= 0 {
+		t.Errorf("Bidirectional A* failed to find path")
+	}
+
+	// Verify all algorithms agree on the optimal shortest route
+	if math.Abs(routeBiDijk.TotalDistanceMeters-routeUniDijk.TotalDistanceMeters) > 0.001 {
+		t.Errorf("Bi-Dijkstra and Uni-Dijkstra distance mismatch: %f vs %f", routeBiDijk.TotalDistanceMeters, routeUniDijk.TotalDistanceMeters)
+	}
+	if math.Abs(routeBiDijk.TotalDistanceMeters-routeAStar.TotalDistanceMeters) > 0.001 {
+		t.Errorf("Bi-Dijkstra and A* distance mismatch: %f vs %f", routeBiDijk.TotalDistanceMeters, routeAStar.TotalDistanceMeters)
 	}
 }
 

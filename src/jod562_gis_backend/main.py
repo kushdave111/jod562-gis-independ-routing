@@ -2,9 +2,11 @@ import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 
 from jod562_gis_backend.api.system import system_router
@@ -57,6 +59,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     redis = get_redis_client()
     start_scheduler(redis, AsyncSessionLocal)
     start_key_replication_worker(redis, AsyncSessionLocal)
+
+    # Pre-warm Native Python Dijkstra Routing Engine
+    try:
+        from jod562_gis_backend.routing_engine import get_native_router
+
+        get_native_router()
+        logger.info("Native Python Dijkstra Routing Engine pre-warmed successfully.")
+    except Exception as exc:
+        logger.warning("Failed to pre-warm native routing engine: %s", exc)
+
     try:
         synced = await sync_all_org_schemas(engine)
         if synced:
@@ -98,7 +110,20 @@ def create_app() -> FastAPI:
 
     static_dir = Path(__file__).resolve().parent / "static"
     if static_dir.is_dir():
-        app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+        class PreviewNoCacheStaticFiles(StaticFiles):
+            """Static file server disabling browser caching for preview UI assets."""
+
+            async def get_response(self, path: str, scope: Any) -> Response:
+                response = await super().get_response(path, scope)
+                norm_path = path.replace("\\", "/").lstrip("/")
+                if norm_path == "preview" or norm_path.startswith("preview/"):
+                    response.headers["Cache-Control"] = (
+                        "no-store, no-cache, must-revalidate, max-age=0"
+                    )
+                return response
+
+        app.mount("/static", PreviewNoCacheStaticFiles(directory=static_dir), name="static")
 
     app.include_router(system_router)
     app.include_router(api_v1_router, prefix=settings.API_V1_PREFIX)

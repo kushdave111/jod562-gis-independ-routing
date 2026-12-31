@@ -137,4 +137,8 @@ async def favicon() -> Response:
 
 @system_router.get("/preview", response_class=FileResponse, include_in_schema=False)
 async def preview_root() -> FileResponse:
-    return FileResponse(PREVIEW_HTML_PATH, media_type="text/html")
+    return FileResponse(
+        PREVIEW_HTML_PATH,
+        media_type="text/html",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )

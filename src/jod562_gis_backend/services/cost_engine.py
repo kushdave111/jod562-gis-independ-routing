@@ -28,6 +28,13 @@ DEFAULT_FUEL_ECONOMIES: dict[VehicleProfileType, dict[FuelType, float]] = {
         FuelType.DIESEL: 45.0,
         FuelType.CNG: 50.0,
     },
+    VehicleProfileType.AUTO: {
+        FuelType.CNG: 30.0,
+        FuelType.PETROL: 28.0,
+        FuelType.ELECTRIC: 18.0,
+        FuelType.DIESEL: 30.0,
+        FuelType.HYBRID: 32.0,
+    },
     VehicleProfileType.CAR: {
         FuelType.PETROL: 14.0,
         FuelType.DIESEL: 18.0,
@@ -81,6 +88,7 @@ TRUCK_GVW_FUEL_ECONOMY: dict[str, float] = {
 FASTAG_TOLL_RATE_PER_KM: dict[VehicleProfileType, float] = {
     VehicleProfileType.CAR: 1.85,
     VehicleProfileType.MOTORCYCLE: 0.0,  # 2-wheelers exempt on most Indian toll highways
+    VehicleProfileType.AUTO: 0.0,  # 3-wheelers banned on expressways / exempt at standard highway booths
     VehicleProfileType.TRUCK: 5.50,
     VehicleProfileType.BUS: 5.80,
     VehicleProfileType.BICYCLE: 0.0,
@@ -181,6 +189,8 @@ class CostOverlayEngine:
         if resolved_fuel_type is None:
             if profile in (VehicleProfileType.TRUCK, VehicleProfileType.BUS):
                 resolved_fuel_type = FuelType.DIESEL
+            elif profile == VehicleProfileType.AUTO:
+                resolved_fuel_type = FuelType.CNG
             else:
                 resolved_fuel_type = FuelType.PETROL
 
@@ -237,7 +247,7 @@ class CostOverlayEngine:
             steps = leg.get("steps", [])
             for step in steps:
                 maneuver = step.get("maneuver", {})
-                instruction = step.get("name", "") + " " + maneuver.get("modifier", "")
+                instruction = (step.get("name") or "") + " " + (maneuver.get("modifier") or "")
                 if "toll" in instruction.lower():
                     booth_count += 1
                     toll_distance_m += float(step.get("distance", 0.0))

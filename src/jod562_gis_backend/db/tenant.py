@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import Table, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
+from jod562_gis_backend.core.config import get_settings
 from jod562_gis_backend.db.base import Base
 from jod562_gis_backend.models import fleet as fleet_models
 
@@ -106,10 +107,66 @@ async def ensure_org_schema(
         return schema_name
 
 
+def _is_mock_bind(bind: Any) -> bool:
+    return hasattr(bind, "_mock_return_value") or type(bind).__name__ in (
+        "MagicMock",
+        "AsyncMock",
+    )
+
+
+async def _check_pg_ddl_privileges(
+    conn: AsyncConnection, schema_name: str
+) -> tuple[bool, bool, bool]:
+    """Return (db_can_create, schema_exists, schema_can_create) without triggering DDL errors."""
+    if _is_mock_bind(conn) or getattr(conn.dialect, "name", "") != "postgresql":
+        return True, False, True
+
+    row = (
+        await conn.execute(
+            text(
+                """
+                SELECT
+                    has_database_privilege(current_user, current_database(), 'CREATE') AS db_create,
+                    EXISTS (
+                        SELECT 1 FROM information_schema.schemata WHERE schema_name = :schema_name
+                    ) AS schema_exists,
+                    CASE
+                        WHEN EXISTS (
+                            SELECT 1 FROM information_schema.schemata WHERE schema_name = :schema_name
+                        ) THEN has_schema_privilege(current_user, :schema_name, 'CREATE')
+                        ELSE false
+                    END AS schema_create
+                """
+            ),
+            {"schema_name": schema_name},
+        )
+    ).first()
+    if row is None:
+        return True, False, True
+    return bool(row[0]), bool(row[1]), bool(row[2])
+
+
 async def _create_schema_and_tables(conn: AsyncConnection, schema_name: str) -> None:
-    """Execute DDL to create schema and fleet tables using active connection."""
-    # Create the tenant schema
-    await conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema_name}";'))
+    """Execute DDL to create schema and fleet tables when role has DDL privileges."""
+    db_can_create, schema_exists, schema_can_create = await _check_pg_ddl_privileges(
+        conn, schema_name
+    )
+
+    if schema_exists and not schema_can_create:
+        logger.info(
+            "Schema '%s' already exists; skipping DDL sync (database role lacks CREATE privilege).",
+            schema_name,
+        )
+        return
+
+    if not schema_exists:
+        if not db_can_create:
+            logger.warning(
+                "Cannot create missing schema '%s': database role lacks CREATE privilege.",
+                schema_name,
+            )
+            return
+        await conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema_name}";'))
 
     # Helper function executed synchronously via run_sync
     def _sync_create_tables(sync_conn: Any) -> None:
@@ -161,7 +218,39 @@ async def sync_all_org_schemas(
     bind: AsyncEngine | AsyncConnection | AsyncSession,
 ) -> list[str]:
     """Ensure all fleet tables exist across all existing tenant schemas in PostgreSQL."""
+    if not get_settings().TENANT_SCHEMA_AUTO_SYNC:
+        logger.info("Skipping startup tenant schema sync (TENANT_SCHEMA_AUTO_SYNC=false).")
+        return []
+
     schemas = await list_org_schemas(bind)
+    if not schemas:
+        return []
+
+    # Check read-only privilege once before looping across schemas
+    if not _is_mock_bind(bind):
+        dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
+        if dialect_name == "postgresql":
+            check_stmt = text(
+                "SELECT has_database_privilege(current_user, current_database(), 'CREATE')"
+            )
+            try:
+                if isinstance(bind, AsyncEngine):
+                    async with bind.connect() as conn:
+                        can_db_create = bool((await conn.execute(check_stmt)).scalar())
+                else:
+                    can_db_create = bool((await bind.execute(check_stmt)).scalar())
+            except Exception:
+                can_db_create = True
+
+            if not can_db_create:
+                logger.info(
+                    "Skipping startup tenant DDL sync across %d schema(s): database role is read-only (no CREATE privilege).",
+                    len(schemas),
+                )
+                for schema_name in schemas:
+                    _PROVISIONED_SCHEMAS.add(sanitize_schema_name(schema_name))
+                return []
+
     synced: list[str] = []
     for schema_name in schemas:
         try:

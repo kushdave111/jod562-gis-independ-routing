@@ -60,6 +60,7 @@ class JODRouterClient(BaseHTTPClient):
         geometries: str = "geojson",
         overview: str = "full",
         annotations: bool = True,
+        algorithm: str | None = None,
     ) -> dict[str, Any]:
         """Compute an ultra-low-latency point-to-point route via JOD Router."""
         if len(coordinates) < 2:
@@ -82,6 +83,8 @@ class JODRouterClient(BaseHTTPClient):
             )
         if annotations:
             params["annotations"] = "duration,distance,speed"
+        if algorithm:
+            params["algorithm"] = str(algorithm).lower()
 
         res = await self.get(endpoint, params=params)
         if res.status_code != 200:

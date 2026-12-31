@@ -235,4 +235,110 @@ func (g *Graph) PatchJunctionTopology() {
 			g.AdjBackward[oldIPCLToNode] = append(g.AdjBackward[oldIPCLToNode], edgeIPCLBIdx)
 		}
 	}
+
+	// Enforce statutory clockwise circulation for all traffic circles and roundabouts (India LHT)
+	g.EnforceRoundaboutCirculation()
+}
+
+// EnforceRoundaboutCirculation enforces statutory clockwise circulation for all traffic circles and roundabouts
+// (in left-hand traffic, vehicles circulate clockwise around roundabouts; counter-clockwise edges are illegal wrong-way driving).
+func (g *Graph) EnforceRoundaboutCirculation() {
+	edgesByName := make(map[string][]uint32)
+	for idx := range g.Edges {
+		e := &g.Edges[idx]
+		name := strings.TrimSpace(e.RoadName)
+		if name == "" {
+			continue
+		}
+		lower := strings.ToLower(name)
+		if strings.Contains(lower, "circle") || strings.Contains(lower, "chowk") || strings.Contains(lower, "roundabout") {
+			edgesByName[name] = append(edgesByName[name], uint32(idx))
+		}
+	}
+
+	illegalEdgeSet := make(map[uint32]bool)
+
+	for _, edgeIndices := range edgesByName {
+		if len(edgeIndices) < 4 {
+			continue
+		}
+
+		var sumLat, sumLng float64
+		nodeSet := make(map[uint32]bool)
+		for _, eIdx := range edgeIndices {
+			e := &g.Edges[eIdx]
+			nodeSet[e.FromNode] = true
+			nodeSet[e.ToNode] = true
+		}
+		for nID := range nodeSet {
+			p := g.Nodes[nID].Point
+			sumLat += p.Lat
+			sumLng += p.Lng
+		}
+		centroid := Point{
+			Lat: sumLat / float64(len(nodeSet)),
+			Lng: sumLng / float64(len(nodeSet)),
+		}
+
+		var maxDist, minDist float64
+		minDist = 1e9
+		for nID := range nodeSet {
+			d := g.Nodes[nID].Point.DistanceTo(centroid)
+			if d > maxDist {
+				maxDist = d
+			}
+			if d < minDist {
+				minDist = d
+			}
+		}
+
+		// Circular roundabout with radius between 2m and 120m
+		if maxDist <= 120.0 && minDist >= 2.0 && maxDist/minDist <= 5.0 {
+			var clockwiseCount, counterCount int
+			var illegalList []uint32
+			for _, eIdx := range edgeIndices {
+				e := &g.Edges[eIdx]
+				pFrom := g.Nodes[e.FromNode].Point
+				pTo := g.Nodes[e.ToNode].Point
+				cp := (pFrom.Lng-centroid.Lng)*(pTo.Lat-centroid.Lat) - (pFrom.Lat-centroid.Lat)*(pTo.Lng-centroid.Lng)
+				if cp < -1e-12 {
+					clockwiseCount++
+				} else if cp > 1e-12 {
+					counterCount++
+					illegalList = append(illegalList, eIdx)
+				}
+			}
+
+			if counterCount > 0 && clockwiseCount > 0 {
+				for _, eIdx := range illegalList {
+					illegalEdgeSet[eIdx] = true
+				}
+			}
+		}
+	}
+
+	for eIdx := range illegalEdgeSet {
+		e := &g.Edges[eIdx]
+		from := e.FromNode
+		to := e.ToNode
+
+		newFwd := make([]uint32, 0, len(g.AdjForward[from]))
+		for _, idx := range g.AdjForward[from] {
+			if idx != eIdx {
+				newFwd = append(newFwd, idx)
+			}
+		}
+		g.AdjForward[from] = newFwd
+
+		newBack := make([]uint32, 0, len(g.AdjBackward[to]))
+		for _, idx := range g.AdjBackward[to] {
+			if idx != eIdx {
+				newBack = append(newBack, idx)
+			}
+		}
+		g.AdjBackward[to] = newBack
+
+		e.DistanceM = 1e9
+		e.SpeedCar = 0.001
+	}
 }

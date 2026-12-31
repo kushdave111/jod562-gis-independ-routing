@@ -2,9 +2,40 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from jod562_gis_backend.schemas.common import Coordinate
+
+
+def format_duration_minutes(total_minutes: int) -> str:
+    """Format rounded minutes like Google Maps (using hr/min at >= 60 minutes)."""
+    if total_minutes < 60:
+        return f"{total_minutes} min"
+    if total_minutes >= 1440:
+        days = total_minutes // 1440
+        rem_hours = (total_minutes % 1440) // 60
+        return f"{days} d {rem_hours} hr" if rem_hours > 0 else f"{days} d"
+    hours = total_minutes // 60
+    rem_mins = total_minutes % 60
+    return f"{hours} hr {rem_mins} min" if rem_mins > 0 else f"{hours} hr"
+
+
+def format_duration_text(seconds: float) -> str:
+    """Format a duration in seconds like Google Maps (using hr/min at >= 60 minutes)."""
+    sec = max(0.0, float(seconds or 0.0))
+    total_mins = int(round(sec / 60.0))
+    if sec > 0.0 and total_mins == 0:
+        return "< 1 min"
+    return format_duration_minutes(total_mins)
+
+
+def format_duration_delta_text(delta_seconds: float) -> str:
+    """Format a signed route duration delta (e.g. '+1 hr 15 min', '-5 min')."""
+    delta_mins = int(round(float(delta_seconds or 0.0) / 60.0))
+    if delta_mins == 0:
+        return "0 min"
+    sign = "+" if delta_mins > 0 else "-"
+    return f"{sign}{format_duration_minutes(abs(delta_mins))}"
 
 
 class VehicleProfileType(StrEnum):
@@ -12,6 +43,7 @@ class VehicleProfileType(StrEnum):
 
     CAR = "car"
     MOTORCYCLE = "motorcycle"
+    AUTO = "auto"
     TRUCK = "truck"
     BUS = "bus"
     BICYCLE = "bicycle"
@@ -58,6 +90,14 @@ class EnginePreference(StrEnum):
 
     AUTO = "auto"
     JOD_ROUTER = "jod-router"
+
+
+class RoutingAlgorithm(StrEnum):
+    """Routing algorithm for graph traversal."""
+
+    BIDIRECTIONAL_DIJKSTRA = "bidirectional_dijkstra"
+    DIJKSTRA = "dijkstra"
+    ASTAR = "astar"
 
 
 class TruckAttributes(BaseModel):
@@ -244,6 +284,10 @@ class RouteDirectionsRequest(BaseModel):
     avoid_highways: bool = False
     need_lane_guidance: bool = False
     engine_override: EnginePreference = EnginePreference.AUTO
+    algorithm: RoutingAlgorithm | str = Field(
+        RoutingAlgorithm.BIDIRECTIONAL_DIJKSTRA,
+        description="Graph traversal algorithm: bidirectional_dijkstra (default), dijkstra, or astar",
+    )
     units: Literal["kilometers", "miles"] = "kilometers"
     alternatives: bool = Field(
         default=True,
@@ -269,6 +313,10 @@ class RouteAlternative(BaseModel):
     summary: str = Field(..., description="Short summary of the major roads used")
     total_distance_meters: float = Field(..., ge=0.0)
     total_duration_seconds: float = Field(..., ge=0.0)
+    duration_text: str | None = Field(
+        default=None,
+        description="Human-readable duration (e.g. '45 mins', '1 hrs 53 mins', '1 d 2 hrs')",
+    )
     delta_distance_meters: float = Field(
         ...,
         description="Distance difference relative to primary route in meters (positive if longer, negative if shorter)",
@@ -276,6 +324,10 @@ class RouteAlternative(BaseModel):
     delta_duration_seconds: float = Field(
         ...,
         description="Duration difference relative to primary route in seconds (positive if slower, negative if faster)",
+    )
+    delta_duration_text: str | None = Field(
+        default=None,
+        description="Formatted duration delta relative to primary route (e.g. '+1 hrs 15 mins')",
     )
     overview_polyline: str = Field(
         ..., description="Encoded Polyline6 string representing the full route path"
@@ -286,9 +338,27 @@ class RouteAlternative(BaseModel):
     )
     legs: list[RouteLeg] = Field(default_factory=list)
     cost_overlay: CostOverlaySummary | None = None
+    has_start_walk: bool | None = Field(
+        default=None,
+        description="Whether the start of the route geometry includes an off-road walking connector",
+    )
+    has_end_walk: bool | None = Field(
+        default=None,
+        description="Whether the end of the route geometry includes an off-road walking connector",
+    )
     engine_used: str = Field(
         "jod-router", description="Backing engine that computed the route (jod-router)"
     )
+
+    @model_validator(mode="after")
+    def populate_formatted_durations(self) -> RouteAlternative:
+        if self.duration_text is None:
+            self.duration_text = format_duration_text(self.total_duration_seconds)
+        if self.delta_duration_text is None:
+            self.delta_duration_text = format_duration_delta_text(
+                self.delta_duration_seconds
+            )
+        return self
 
 
 class RouteDirectionsResponse(BaseModel):
@@ -299,6 +369,10 @@ class RouteDirectionsResponse(BaseModel):
     summary: str = Field(..., description="Short summary of the major roads used")
     total_distance_meters: float = Field(..., ge=0.0)
     total_duration_seconds: float = Field(..., ge=0.0)
+    duration_text: str | None = Field(
+        default=None,
+        description="Human-readable duration (e.g. '45 mins', '1 hrs 53 mins', '1 d 2 hrs')",
+    )
     overview_polyline: str = Field(
         ..., description="Encoded Polyline6 string representing the full route path"
     )
@@ -308,6 +382,14 @@ class RouteDirectionsResponse(BaseModel):
     )
     legs: list[RouteLeg] = Field(default_factory=list)
     cost_overlay: CostOverlaySummary | None = None
+    has_start_walk: bool | None = Field(
+        default=None,
+        description="Whether the start of the route geometry includes an off-road walking connector",
+    )
+    has_end_walk: bool | None = Field(
+        default=None,
+        description="Whether the end of the route geometry includes an off-road walking connector",
+    )
     engine_used: str = Field(
         "jod-router", description="Backing engine that computed the route (jod-router)"
     )
@@ -330,6 +412,12 @@ class RouteDirectionsResponse(BaseModel):
         default=0.0,
         description="Total route delay in seconds caused by traffic congestion",
     )
+
+    @model_validator(mode="after")
+    def populate_duration_text(self) -> RouteDirectionsResponse:
+        if self.duration_text is None:
+            self.duration_text = format_duration_text(self.total_duration_seconds)
+        return self
 
 
 class DistanceMatrixRequest(BaseModel):

@@ -102,7 +102,7 @@ class RoadNetworkRepository(BaseRepository):
 
         query = (
             select(TurnRestrictionRulePolygon)
-            .where(TurnRestrictionRulePolygon.status == "active")
+            .where(TurnRestrictionRulePolygon.status.in_(["active", "live"]))
             .where(
                 func.ST_Intersects(TurnRestrictionRulePolygon.geom, buffered_corridor)
             )

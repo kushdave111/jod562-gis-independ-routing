@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     DB_MAX_OVERFLOW: int = 20
     DB_POOL_TIMEOUT: int = 30
     DB_POOL_RECYCLE: int = 1800
+    TENANT_SCHEMA_AUTO_SYNC: bool = True
 
     # Logging Configuration
     LOG_FORMAT: str | None = None

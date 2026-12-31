@@ -35,9 +35,11 @@
   const elBtnSetOrigin = document.getElementById('btn-set-origin');
   const elBtnSetDest = document.getElementById('btn-set-dest');
   const elBtnClearRoute = document.getElementById('btn-clear-route');
+  const elBtnSwapWaypoints = document.getElementById('btn-swap-waypoints');
   const elDispOrigin = document.getElementById('disp-origin');
   const elDispDest = document.getElementById('disp-dest');
   const elSelectEngine = document.getElementById('select-engine');
+  const elSelectAlgorithm = document.getElementById('select-algorithm');
   const elToggleAlternatives = document.getElementById('toggle-alternatives');
   const elBtnCalcRoute = document.getElementById('btn-calc-route');
   const elRouteResultsCard = document.getElementById('route-results-card');
@@ -286,9 +288,23 @@
       }
     });
 
+    let lastTileErrorToastAt = 0;
     map.on('error', (e) => {
       console.warn('MapLibre error/fallback:', e);
-      if (elSelectStyleUrl.value === '/v1/tiles/style.json' && (!e.error || e.error.status === 404)) {
+      const status = e && e.error && e.error.status;
+      if (status && status >= 500) {
+        const now = Date.now();
+        if (now - lastTileErrorToastAt > 5000) {
+          lastTileErrorToastAt = now;
+          showToast(`Vector tile server error (HTTP ${status}) — check PostGIS/DB connection or switch to OpenStreetMap raster in Layers.`, true);
+        }
+        if (elHudStatus) {
+          elHudStatus.textContent = `${status} TILE ERR`;
+          elHudStatus.className = 'hud-val mono';
+        }
+        return;
+      }
+      if (elSelectStyleUrl.value === '/v1/tiles/style.json' && (!e.error || status === 404)) {
         console.info('Switching to raster fallback...');
         elSelectStyleUrl.value = 'osm-raster';
         map.setStyle(getMapStyleDefinition('osm-raster'));
@@ -350,14 +366,23 @@
     return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>`;
   }
 
-  function buildRouteFeatures(coords, isPrimary = true, routeIndex = 0, summary = '') {
+  function buildRouteFeatures(coords, isPrimary = true, routeIndex = 0, summary = '', walkOpts = null) {
     if (!coords || coords.length < 2) return [];
     const features = [];
     let driveStartIdx = 0;
     let driveEndIdx = coords.length - 1;
+    const routeMeta = walkOpts || calculatedRoutes[routeIndex] || {};
+    const hasExplicitStart = typeof routeMeta.has_start_walk === 'boolean';
+    const hasExplicitEnd = typeof routeMeta.has_end_walk === 'boolean';
+    const shouldStartWalk = hasExplicitStart
+      ? routeMeta.has_start_walk
+      : (coords.length >= 3 && coordDistMeters(coords[0], coords[1]) > 1.5);
+    const shouldEndWalk = hasExplicitEnd
+      ? routeMeta.has_end_walk
+      : (coords.length >= 4 && coordDistMeters(coords[coords.length - 2], coords[coords.length - 1]) > 1.5);
 
-    // Start walking segment (from origin pin inside building to road)
-    if (coords.length >= 3 && coordDistMeters(coords[0], coords[1]) > 1.5) {
+    // Start walking segment (only when origin pin is off-road)
+    if (shouldStartWalk && driveEndIdx - driveStartIdx >= 2) {
       driveStartIdx = 1;
       features.push({
         type: 'Feature',
@@ -375,8 +400,8 @@
       });
     }
 
-    // End walking segment (from road to destination pin inside building)
-    if (coords.length >= 4 && coordDistMeters(coords[coords.length - 2], coords[coords.length - 1]) > 1.5) {
+    // End walking segment (only when destination pin is off-road)
+    if (shouldEndWalk && driveEndIdx - driveStartIdx >= 2) {
       driveEndIdx = coords.length - 2;
       features.push({
         type: 'Feature',
@@ -708,61 +733,88 @@
     }
   }
 
+  function syncWaypointUi() {
+    if (originCoord) {
+      elDispOrigin.textContent = `${originCoord.lng.toFixed(5)}, ${originCoord.lat.toFixed(5)}`;
+      if (!originMarker) {
+        const el = document.createElement('div');
+        el.className = 'origin-marker-pin';
+        originMarker = new maplibregl.Marker({ element: el }).setLngLat([originCoord.lng, originCoord.lat]).addTo(map);
+      } else {
+        originMarker.setLngLat([originCoord.lng, originCoord.lat]);
+      }
+    } else {
+      elDispOrigin.textContent = "Click 'Set Origin' to place";
+      if (originMarker) {
+        originMarker.remove();
+        originMarker = null;
+      }
+    }
+
+    if (destCoord) {
+      elDispDest.textContent = `${destCoord.lng.toFixed(5)}, ${destCoord.lat.toFixed(5)}`;
+      if (!destMarker) {
+        const el = document.createElement('div');
+        el.className = 'dest-marker-pin';
+        destMarker = new maplibregl.Marker({ element: el }).setLngLat([destCoord.lng, destCoord.lat]).addTo(map);
+      } else {
+        destMarker.setLngLat([destCoord.lng, destCoord.lat]);
+      }
+    } else {
+      elDispDest.textContent = "Click 'Set Destination' to place";
+      if (destMarker) {
+        destMarker.remove();
+        destMarker = null;
+      }
+    }
+
+    checkCanCalculateRoute();
+  }
+
   function placeOrigin(lng, lat) {
     originCoord = { lng, lat };
-    elDispOrigin.textContent = `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
-
-    if (!originMarker) {
-      const el = document.createElement('div');
-      el.className = 'origin-marker-pin';
-      originMarker = new maplibregl.Marker({ element: el }).setLngLat([lng, lat]).addTo(map);
-    } else {
-      originMarker.setLngLat([lng, lat]);
-    }
-    checkCanCalculateRoute();
+    syncWaypointUi();
     showToast('Origin point set');
   }
 
   function placeDestination(lng, lat) {
     destCoord = { lng, lat };
-    elDispDest.textContent = `${lng.toFixed(5)}, ${lat.toFixed(5)}`;
-
-    if (!destMarker) {
-      const el = document.createElement('div');
-      el.className = 'dest-marker-pin';
-      destMarker = new maplibregl.Marker({ element: el }).setLngLat([lng, lat]).addTo(map);
-    } else {
-      destMarker.setLngLat([lng, lat]);
-    }
-    checkCanCalculateRoute();
+    syncWaypointUi();
     showToast('Destination point set');
+  }
+
+  function swapWaypoints() {
+    if (!originCoord && !destCoord) return;
+    const prevOrigin = originCoord;
+    originCoord = destCoord;
+    destCoord = prevOrigin;
+    stopNavigation();
+    syncWaypointUi();
+    if (originCoord && destCoord) {
+      calculateRoute();
+    } else {
+      showToast('Waypoints reversed');
+    }
   }
 
   function checkCanCalculateRoute() {
     elBtnCalcRoute.disabled = !(originCoord && destCoord);
+    if (elBtnSwapWaypoints) {
+      elBtnSwapWaypoints.disabled = !(originCoord || destCoord);
+    }
   }
 
   function clearRoute() {
     originCoord = null;
     destCoord = null;
-    if (originMarker) {
-      originMarker.remove();
-      originMarker = null;
-    }
-    if (destMarker) {
-      destMarker.remove();
-      destMarker = null;
-    }
+    syncWaypointUi();
     if (snapMarker) {
       snapMarker.remove();
       snapMarker = null;
     }
-    elDispOrigin.textContent = "Click 'Set Origin' to place";
-    elDispDest.textContent = "Click 'Set Destination' to place";
     elRouteResultsCard.style.display = 'none';
     elSnapResultCard.style.display = 'none';
     if (elAltRoutesSection) elAltRoutesSection.style.display = 'none';
-    elBtnCalcRoute.disabled = true;
     calculatedRoutes = [];
     selectedRouteIdx = 0;
     stopNavigation();
@@ -801,6 +853,7 @@
       destination: { lng: destCoord.lng, lat: destCoord.lat },
       profile: selectedProfile,
       engine_override: elSelectEngine.value || undefined,
+      algorithm: elSelectAlgorithm ? elSelectAlgorithm.value : 'bidirectional_dijkstra',
       alternatives: elToggleAlternatives ? elToggleAlternatives.checked : true,
       max_alternatives: 2
     };
@@ -838,38 +891,89 @@
   function renderRoute(data) {
     if (!data) return;
 
-    const primarySummary = data.summary || 'Shortest route';
-    calculatedRoutes = [
+    const rawRoutes = [
       {
         ...data,
-        isPrimary: true,
-        routeLabel: primarySummary,
-        badgeLabel: 'Shortest'
+        routeLabel: data.summary || 'Shortest route'
       }
     ];
 
     if (Array.isArray(data.alternatives)) {
       data.alternatives.forEach((alt, idx) => {
-        const altSummary = alt.summary || `Alternative ${idx + 1}`;
-        calculatedRoutes.push({
+        rawRoutes.push({
           ...alt,
-          isPrimary: false,
-          routeLabel: altSummary,
-          badgeLabel: 'Alt'
+          routeLabel: alt.summary || `Alternative ${idx + 1}`
         });
       });
     }
+
+    // Sort routes strictly by shortest physical distance first (tie-break by duration)
+    rawRoutes.sort((a, b) => {
+      const distDiff = Number(a.total_distance_meters || 0) - Number(b.total_distance_meters || 0);
+      if (Math.abs(distDiff) > 0.5) return distDiff;
+      return Number(a.total_duration_seconds || 0) - Number(b.total_duration_seconds || 0);
+    });
+
+    const baseDist = Number(rawRoutes[0].total_distance_meters || 0);
+    const baseDur = Number(rawRoutes[0].total_duration_seconds || 0);
+    const minDur = Math.min(...rawRoutes.map((r) => Number(r.total_duration_seconds || 0)));
+
+    calculatedRoutes = rawRoutes.map((r, idx) => {
+      const isPrimary = idx === 0;
+      const rDur = Number(r.total_duration_seconds || 0);
+      const isFastestAlt = !isPrimary && rDur === minDur && rDur < baseDur - 30;
+      return {
+        ...r,
+        isPrimary,
+        isFastestAlt,
+        delta_distance_meters: isPrimary ? 0 : Math.round((Number(r.total_distance_meters || 0) - baseDist) * 10) / 10,
+        delta_duration_seconds: isPrimary ? 0 : Math.round((rDur - baseDur) * 10) / 10,
+        badgeLabel: isPrimary ? 'Shortest' : (isFastestAlt ? 'Fastest' : 'Alt'),
+        badgeClass: isPrimary ? 'primary' : (isFastestAlt ? 'fastest' : 'alt'),
+        routeDesc: isPrimary
+          ? 'Shortest physical distance'
+          : (isFastestAlt ? 'Fastest route by ETA' : 'Alternative corridor option')
+      };
+    });
 
     selectedRouteIdx = 0;
     renderRouteCards();
     displayActiveRoute(0, true);
   }
 
+  function formatDurationMinutes(totalMinutes) {
+    if (totalMinutes < 60) {
+      return `${totalMinutes} min`;
+    }
+    if (totalMinutes >= 1440) {
+      const days = Math.floor(totalMinutes / 1440);
+      const remHours = Math.floor((totalMinutes % 1440) / 60);
+      return remHours > 0 ? `${days} d ${remHours} hr` : `${days} d`;
+    }
+    const hours = Math.floor(totalMinutes / 60);
+    const remMins = totalMinutes % 60;
+    return remMins > 0 ? `${hours} hr ${remMins} min` : `${hours} hr`;
+  }
+
+  function formatDurationText(seconds) {
+    const sec = Math.max(0, Number(seconds || 0));
+    const totalMins = Math.round(sec / 60);
+    if (sec > 0 && totalMins === 0) return '< 1 min';
+    return formatDurationMinutes(totalMins);
+  }
+
+  function formatDeltaDurationText(deltaSeconds) {
+    const deltaMins = Math.round(Number(deltaSeconds || 0) / 60);
+    if (deltaMins === 0) return '0 min';
+    const sign = deltaMins > 0 ? '+' : '-';
+    return `${sign}${formatDurationMinutes(Math.abs(deltaMins))}`;
+  }
+
   function renderRouteCards() {
     if (!elAltRoutesContainer) return;
     elAltRoutesContainer.innerHTML = '';
 
-    if (calculatedRoutes.length <= 1) {
+    if (calculatedRoutes.length === 0) {
       if (elAltRoutesSection) elAltRoutesSection.style.display = 'none';
       return;
     }
@@ -882,22 +986,22 @@
       card.onclick = () => switchActiveRoute(idx);
 
       const distKm = (Number(r.total_distance_meters || 0) / 1000).toFixed(1);
-      const durMin = Math.round(Number(r.total_duration_seconds || 0) / 60);
+      const durText = formatDurationText(r.total_duration_seconds);
 
       let deltaText = '';
       if (!r.isPrimary && r.delta_duration_seconds !== undefined) {
         const deltaMin = Math.round(r.delta_duration_seconds / 60);
         const deltaKm = (r.delta_distance_meters / 1000).toFixed(1);
-        const signMin = deltaMin > 0 ? `+${deltaMin}` : `${deltaMin}`;
+        const signDur = formatDeltaDurationText(r.delta_duration_seconds);
         const signKm = Number(deltaKm) > 0 ? `+${deltaKm}` : `${deltaKm}`;
         if (deltaMin === 0 && Number(deltaKm) === 0) {
           deltaText = 'Similar ETA';
         } else if (deltaMin === 0) {
           deltaText = `${signKm} km`;
         } else if (Number(deltaKm) === 0) {
-          deltaText = `${signMin} min`;
+          deltaText = signDur;
         } else {
-          deltaText = `${signMin} min, ${signKm} km`;
+          deltaText = `${signDur}, ${signKm} km`;
         }
       } else {
         deltaText = 'Shortest route';
@@ -907,12 +1011,12 @@
         <div class="alt-route-info">
           <div class="alt-route-title">
             <span style="font-weight: 600;">${r.routeLabel}</span>
-            <span class="alt-route-badge ${r.isPrimary ? 'primary' : 'alt'}">${r.badgeLabel || (r.isPrimary ? 'Shortest' : 'Alt')}</span>
+            <span class="alt-route-badge ${r.badgeClass || (r.isPrimary ? 'primary' : 'alt')}">${r.badgeLabel || (r.isPrimary ? 'Shortest' : 'Alt')}</span>
           </div>
-          <div class="alt-route-desc">${r.isPrimary ? 'Shortest physical distance' : 'Alternative corridor option'}</div>
+          <div class="alt-route-desc">${r.routeDesc || (r.isPrimary ? 'Shortest physical distance' : 'Alternative corridor option')}</div>
         </div>
         <div class="alt-route-metrics">
-          <div class="alt-route-time mono">${durMin} min • ${distKm} km</div>
+          <div class="alt-route-time mono">${durText} • ${distKm} km</div>
           <div class="alt-route-delta mono">${deltaText}</div>
         </div>
       `;
@@ -936,11 +1040,11 @@
     const totalDist = route.total_distance_meters ?? 0;
     const totalDur = route.total_duration_seconds ?? 0;
     const distKm = (Number(totalDist) / 1000).toFixed(1);
-    const durMin = Math.round(Number(totalDur) / 60);
+    const durText = formatDurationText(totalDur);
     const engineUsed = (route.engine_used || 'default').toUpperCase();
 
     elResDistance.textContent = `${distKm} km`;
-    elResDuration.textContent = `${durMin} min`;
+    elResDuration.textContent = durText;
     elResEngine.textContent = engineUsed;
 
     if (route.cost_overlay) {
@@ -980,7 +1084,7 @@
     // Primary / Active Route
     if (route.geojson && map.getSource('route-line-source')) {
       currentRouteGeoJson = route.geojson;
-      const primaryFeatures = buildRouteFeatures(route.geojson.coordinates || [], true, index, route.summary || '');
+      const primaryFeatures = buildRouteFeatures(route.geojson.coordinates || [], true, index, route.summary || '', route);
       map.getSource('route-line-source').setData({
         type: 'FeatureCollection',
         features: primaryFeatures
@@ -992,7 +1096,7 @@
       const altFeatures = [];
       calculatedRoutes.forEach((r, idx) => {
         if (idx !== index && r.geojson && r.geojson.coordinates) {
-          const feats = buildRouteFeatures(r.geojson.coordinates, false, idx, r.summary || '');
+          const feats = buildRouteFeatures(r.geojson.coordinates, false, idx, r.summary || '', r);
           altFeatures.push(...feats);
         }
       });
@@ -1233,7 +1337,12 @@
     // Remaining line ahead of vehicle (vibrant blue & dotted walking)
     const remainingCoords = [curCoord, ...navCoords.slice(segIdx + 1)];
     if (map && map.getSource('route-line-source')) {
-      const remainingFeatures = buildRouteFeatures(remainingCoords, true, selectedRouteIdx, '');
+      const activeRoute = calculatedRoutes[selectedRouteIdx] || {};
+      const navWalkOpts = {
+        has_start_walk: segIdx === 0 && Boolean(activeRoute.has_start_walk),
+        has_end_walk: typeof activeRoute.has_end_walk === 'boolean' ? activeRoute.has_end_walk : undefined
+      };
+      const remainingFeatures = buildRouteFeatures(remainingCoords, true, selectedRouteIdx, '', navWalkOpts);
       map.getSource('route-line-source').setData({
         type: 'FeatureCollection',
         features: remainingFeatures
@@ -1293,8 +1402,7 @@
     const remainingSeconds = Math.round(remainingMeters / speedMps);
 
     if (elNavMetricTime) {
-      const remMin = Math.round(remainingSeconds / 60);
-      elNavMetricTime.textContent = remMin <= 0 ? '< 1 min' : `${remMin} min`;
+      elNavMetricTime.textContent = remainingSeconds <= 0 ? '< 1 min' : formatDurationText(remainingSeconds);
     }
 
     if (elNavMetricDist) {
@@ -1626,6 +1734,9 @@
     });
 
     elBtnClearRoute.addEventListener('click', clearRoute);
+    if (elBtnSwapWaypoints) {
+      elBtnSwapWaypoints.addEventListener('click', swapWaypoints);
+    }
 
     // Profile buttons
     document.querySelectorAll('.profile-btn').forEach((btn) => {

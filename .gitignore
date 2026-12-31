@@ -193,3 +193,5 @@ valhalla_tiles/
 services/jod-router/jod-router-serve
 services/jod-router/jod-router-build
 
+
+data/routing_graph/

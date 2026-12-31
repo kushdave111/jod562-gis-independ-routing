@@ -16,7 +16,7 @@
   <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
 
   <!-- Studio Stylesheet -->
-  <link href="/static/preview/styles.css" rel="stylesheet" />
+  <link href="/static/preview/styles.css?v=hrs_min_v1" rel="stylesheet" />
 </head>
 <body>
   <!-- Top Floating Glass Navigation Bar -->
@@ -260,14 +260,22 @@
             </button>
           </div>
           <div class="coord-display-card">
-            <div class="coord-row">
-              <span class="coord-tag origin-tag">ORIGIN</span>
-              <span id="disp-origin" class="coord-val mono">Click 'Set Origin' to place</span>
+            <div class="coord-rows">
+              <div class="coord-row">
+                <span class="coord-tag origin-tag">ORIGIN</span>
+                <span id="disp-origin" class="coord-val mono">Click 'Set Origin' to place</span>
+              </div>
+              <div class="coord-row">
+                <span class="coord-tag dest-tag">DEST</span>
+                <span id="disp-dest" class="coord-val mono">Click 'Set Destination' to place</span>
+              </div>
             </div>
-            <div class="coord-row">
-              <span class="coord-tag dest-tag">DEST</span>
-              <span id="disp-dest" class="coord-val mono">Click 'Set Destination' to place</span>
-            </div>
+            <button id="btn-swap-waypoints" class="swap-waypoints-btn" type="button" title="Reverse origin and destination" aria-label="Reverse origin and destination" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M7 16V4m0 0L3 8m4-4l4 4"></path>
+                <path d="M17 8v12m0 0l4-4m-4 4l-4-4"></path>
+              </svg>
+            </button>
           </div>
         </div>
 
@@ -276,19 +284,31 @@
             <span class="block-title">Vehicle Profile &amp; Engine</span>
           </div>
           <div class="profile-grid">
-            <button class="profile-btn active" data-profile="car">
+            <button class="profile-btn active" data-profile="car" title="4-Wheeler / Car">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="8" rx="2"></rect><path d="M5 11l2-6h10l2 6"></path><circle cx="7.5" cy="16.5" r="1.5"></circle><circle cx="16.5" cy="16.5" r="1.5"></circle></svg>
-              <span>Car</span>
+              <span>Car 4W</span>
             </button>
-            <button class="profile-btn" data-profile="truck">
+            <button class="profile-btn" data-profile="motorcycle" title="2-Wheeler / Motorcycle (Expressway Prohibited)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="16" r="3"></circle><circle cx="19" cy="16" r="3"></circle><path d="M12 16l-3-6 4-2 3 3h3"></path></svg>
+              <span>2-Wheel</span>
+            </button>
+            <button class="profile-btn" data-profile="auto" title="3-Wheeler / Auto-Rickshaw">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 15V9a4 4 0 0 1 4-4h6l4 5v5"></path><circle cx="6.5" cy="17.5" r="2"></circle><circle cx="17.5" cy="17.5" r="2"></circle><line x1="11" y1="5" x2="11" y2="15"></line></svg>
+              <span>Auto 3W</span>
+            </button>
+            <button class="profile-btn" data-profile="truck" title="Commercial Heavy Truck / HGV">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
               <span>Truck</span>
             </button>
-            <button class="profile-btn" data-profile="motorcycle">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="16" r="3"></circle><circle cx="19" cy="16" r="3"></circle><path d="M12 16l-3-6 4-2 3 3h3"></path></svg>
-              <span>Moto</span>
+            <button class="profile-btn" data-profile="bus" title="Passenger Bus / Coach">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="14" rx="2"></rect><line x1="4" y1="11" x2="20" y2="11"></line><circle cx="8" cy="19" r="1.5"></circle><circle cx="16" cy="19" r="1.5"></circle></svg>
+              <span>Bus</span>
             </button>
-            <button class="profile-btn" data-profile="pedestrian">
+            <button class="profile-btn" data-profile="bicycle" title="Bicycle / Cycle">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5.5" cy="17.5" r="3.5"></circle><circle cx="18.5" cy="17.5" r="3.5"></circle><polyline points="5.5 17.5 10 9 15 17.5"></polyline><polyline points="10 9 16 9 18.5 17.5"></polyline></svg>
+              <span>Cycle</span>
+            </button>
+            <button class="profile-btn" data-profile="pedestrian" title="Pedestrian / Walk">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 4a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"></path><path d="M7 21l3-7 3 4 4 3"></path><path d="M15 11l-3-3-4 3"></path></svg>
               <span>Walk</span>
             </button>
@@ -298,6 +318,13 @@
               <option value="">Engine: Default (Auto-Selected)</option>
               <option value="osrm">OSRM Fast Matrix</option>
               <option value="valhalla">Valhalla Multimodal Engine</option>
+            </select>
+          </div>
+          <div class="select-wrapper" style="margin-top: 8px;">
+            <select id="select-algorithm" class="field-select">
+              <option value="bidirectional_dijkstra">Algorithm: Bidirectional Dijkstra (Default)</option>
+              <option value="dijkstra">Algorithm: Unidirectional Dijkstra</option>
+              <option value="astar">Algorithm: Bidirectional A* (Heuristic)</option>
             </select>
           </div>
           <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding: 0 4px;">
@@ -455,6 +482,6 @@
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 
   <!-- Studio Client Script -->
-  <script src="/static/preview/app.js?v=door_to_door"></script>
+  <script src="/static/preview/app.js?v=hrs_min_v1"></script>
 </body>
 </html>

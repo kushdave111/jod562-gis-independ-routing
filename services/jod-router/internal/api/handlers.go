@@ -105,6 +105,19 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 	avoidTolls := r.URL.Query().Get("avoid_tolls") == "true"
 	alternativesParam := r.URL.Query().Get("alternatives")
 
+	algoStr := strings.ToLower(r.URL.Query().Get("algorithm"))
+	var algo routing.RoutingAlgorithm
+	switch algoStr {
+	case "dijkstra", "unidirectional_dijkstra":
+		algo = routing.AlgorithmDijkstra
+	case "astar", "a_star", "a*":
+		algo = routing.AlgorithmAStar
+	case "bidirectional_dijkstra", "bi_dijkstra", "":
+		algo = routing.AlgorithmBidirectionalDijkstra
+	default:
+		algo = routing.AlgorithmBidirectionalDijkstra
+	}
+
 	// Determine how many route options to generate (default 3 like Google Maps)
 	maxRoutes := 3
 	if alternativesParam == "false" {
@@ -143,6 +156,7 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		endSnap   index.SnapResult
 		cost      float64
 		route     *routing.RouteResult
+		isIntra   bool
 	}
 
 	type pendingPair struct {
@@ -156,6 +170,8 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 
 	minEndDist := endCandidates[0].DistanceMeters
 	endRoadName := strings.ToLower(strings.TrimSpace(s.graph.Edges[endCandidates[0].EdgeID].RoadName))
+
+	var validPairs []candidatePair
 
 	var pairsToTest []pendingPair
 	for _, sc := range startCandidates {
@@ -172,6 +188,24 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		}
 
 		for _, ec := range endCandidates {
+			// 1. Direct Intra-Edge Navigation: if origin and destination snap to the same road segment
+			if intraRes, ok := tryIntraEdgeRoute(s.graph, sc, ec, profile); ok {
+				accessCost := startAccessCost + ec.DistanceMeters
+				cost := intraRes.TotalDistanceMeters + accessCost
+				durationCostEquiv := intraRes.TotalDurationSeconds * 2.5
+				// Prioritize direct on-street corridor travel over leaving the street for circuitous detours
+				totalScore := (cost*0.70 + durationCostEquiv*0.30) * 0.40
+
+				validPairs = append(validPairs, candidatePair{
+					startSnap: sc,
+					endSnap:   ec,
+					cost:      totalScore,
+					route:     intraRes,
+					isIntra:   true,
+				})
+				continue
+			}
+
 			if sc.NearestNodeID == ec.NearestNodeID {
 				continue
 			}
@@ -203,19 +237,33 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		return pairsToTest[i].accessCost < pairsToTest[j].accessCost
 	})
 
-	var validPairs []candidatePair
-
 	for _, p := range pairsToTest {
-		primary, ok := routing.FindRoute(
+		primary, ok := routing.FindRouteWithObjectiveAndAlgorithm(
 			s.graph,
 			p.startSnap.NearestNodeID,
 			p.endSnap.NearestNodeID,
 			profile,
 			withTraffic,
 			avoidTolls,
+			routing.ObjectiveFastest,
+			nil,
+			algo,
 		)
 		if !ok || primary == nil {
-			continue
+			primary, ok = routing.FindRouteWithObjectiveAndAlgorithm(
+				s.graph,
+				p.startSnap.NearestNodeID,
+				p.endSnap.NearestNodeID,
+				profile,
+				withTraffic,
+				avoidTolls,
+				routing.ObjectiveShortest,
+				nil,
+				algo,
+			)
+			if !ok || primary == nil {
+				continue
+			}
 		}
 
 		// Distance-based candidate scoring with travel efficiency to select the correct carriageway
@@ -229,6 +277,7 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 			endSnap:   p.endSnap,
 			cost:      totalScore,
 			route:     primary,
+			isIntra:   false,
 		})
 		// For intercity routes (> 3km), once valid routes are found, avoid unnecessary combinatorial searches
 		if directDist > 3000.0 && len(validPairs) >= 2 {
@@ -245,11 +294,11 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		startSnap = best.startSnap
 		endSnap = best.endSnap
 
-		if maxRoutes <= 1 {
+		if maxRoutes <= 1 || best.isIntra {
 			calculatedRoutes = []*routing.RouteResult{best.route}
 			found = true
 		} else {
-			routes := routing.FindAlternativeRoutes(
+			routes := routing.FindAlternativeRoutesWithAlgorithm(
 				s.graph,
 				best.startSnap.NearestNodeID,
 				best.endSnap.NearestNodeID,
@@ -257,6 +306,7 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 				withTraffic,
 				avoidTolls,
 				maxRoutes,
+				algo,
 			)
 			if len(routes) > 0 {
 				calculatedRoutes = routes
@@ -354,8 +404,9 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := map[string]any{
-		"code":   "Ok",
-		"routes": routesOutput,
+		"code":      "Ok",
+		"algorithm": string(algo),
+		"routes":    routesOutput,
 		"waypoints": []map[string]any{
 			{
 				"hint":     "",
@@ -589,6 +640,208 @@ func findNearestSegmentIdx(pt graph.Point, geom []graph.Point) int {
 	return bestIdx
 }
 
+// sliceEdgeGeometry extracts the points along an edge geometry between two snapped points
+func sliceEdgeGeometry(edge *graph.Edge, pStart, pEnd graph.Point) ([]graph.Point, float64, bool) {
+	if len(edge.Geometry) < 2 {
+		return []graph.Point{pStart, pEnd}, pStart.DistanceTo(pEnd), true
+	}
+
+	var sIdx, eIdx int
+	var sFrac, eFrac float64
+	sBestDist := math.MaxFloat64
+	eBestDist := math.MaxFloat64
+
+	for i := 0; i < len(edge.Geometry)-1; i++ {
+		p1 := edge.Geometry[i]
+		p2 := edge.Geometry[i+1]
+
+		dx := p2.Lng - p1.Lng
+		dy := p2.Lat - p1.Lat
+		lSq := dx*dx + dy*dy
+
+		var tS float64
+		if lSq > 0 {
+			tS = ((pStart.Lng-p1.Lng)*dx + (pStart.Lat-p1.Lat)*dy) / lSq
+			if tS < 0 {
+				tS = 0
+			} else if tS > 1 {
+				tS = 1
+			}
+		}
+		projS := graph.Point{Lng: p1.Lng + tS*dx, Lat: p1.Lat + tS*dy}
+		if d := pStart.DistanceTo(projS); d < sBestDist {
+			sBestDist = d
+			sIdx = i
+			sFrac = float64(i) + tS
+		}
+
+		var tE float64
+		if lSq > 0 {
+			tE = ((pEnd.Lng-p1.Lng)*dx + (pEnd.Lat-p1.Lat)*dy) / lSq
+			if tE < 0 {
+				tE = 0
+			} else if tE > 1 {
+				tE = 1
+			}
+		}
+		projE := graph.Point{Lng: p1.Lng + tE*dx, Lat: p1.Lat + tE*dy}
+		if d := pEnd.DistanceTo(projE); d < eBestDist {
+			eBestDist = d
+			eIdx = i
+			eFrac = float64(i) + tE
+		}
+	}
+
+	if sFrac <= eFrac {
+		pts := []graph.Point{pStart}
+		var dist float64
+		prev := pStart
+		if sIdx < eIdx {
+			for i := sIdx + 1; i <= eIdx; i++ {
+				pt := edge.Geometry[i]
+				dist += prev.DistanceTo(pt)
+				pts = append(pts, pt)
+				prev = pt
+			}
+		}
+		dist += prev.DistanceTo(pEnd)
+		pts = append(pts, pEnd)
+		return pts, dist, true
+	}
+
+	if edge.OneWay != 0 {
+		return nil, 0, false
+	}
+
+	pts := []graph.Point{pStart}
+	var dist float64
+	prev := pStart
+	if sIdx > eIdx {
+		for i := sIdx; i > eIdx; i-- {
+			pt := edge.Geometry[i]
+			dist += prev.DistanceTo(pt)
+			pts = append(pts, pt)
+			prev = pt
+		}
+	}
+	dist += prev.DistanceTo(pEnd)
+	pts = append(pts, pEnd)
+	return pts, dist, true
+}
+
+// tryIntraEdgeRoute checks if origin and destination snap to the same physical road segment
+// and computes direct, sub-millisecond on-road routing along the road geometry.
+func tryIntraEdgeRoute(g *graph.Graph, sc, ec index.SnapResult, profile routing.VehicleProfile) (*routing.RouteResult, bool) {
+	scEdge := &g.Edges[sc.EdgeID]
+	ecEdge := &g.Edges[ec.EdgeID]
+
+	isSame := (sc.EdgeID == ec.EdgeID) ||
+		(scEdge.FromNode == ecEdge.ToNode && scEdge.ToNode == ecEdge.FromNode) ||
+		(scEdge.FromNode == ecEdge.FromNode && scEdge.ToNode == ecEdge.ToNode)
+
+	if !isSame {
+		return nil, false
+	}
+
+	pts, dist, ok := sliceEdgeGeometry(scEdge, sc.SnappedPoint, ec.SnappedPoint)
+	chosenEdge := scEdge
+	if !ok {
+		pts, dist, ok = sliceEdgeGeometry(ecEdge, sc.SnappedPoint, ec.SnappedPoint)
+		chosenEdge = ecEdge
+	}
+	if !ok && int(scEdge.ToNode) < len(g.AdjForward) {
+		for _, edgeIdx := range g.AdjForward[scEdge.ToNode] {
+			e := &g.Edges[edgeIdx]
+			if e.ToNode == scEdge.FromNode {
+				pts, dist, ok = sliceEdgeGeometry(e, sc.SnappedPoint, ec.SnappedPoint)
+				if ok {
+					chosenEdge = e
+					break
+				}
+			}
+		}
+	}
+	if !ok && int(scEdge.FromNode) < len(g.AdjForward) {
+		for _, edgeIdx := range g.AdjForward[scEdge.FromNode] {
+			e := &g.Edges[edgeIdx]
+			if e.ToNode == scEdge.ToNode && e.ID != scEdge.ID {
+				pts, dist, ok = sliceEdgeGeometry(e, sc.SnappedPoint, ec.SnappedPoint)
+				if ok {
+					chosenEdge = e
+					break
+				}
+			}
+		}
+	}
+
+	if !ok || len(pts) < 2 {
+		return nil, false
+	}
+
+	var speedKmh float64
+	switch profile {
+	case routing.ProfileMotorcycle:
+		speedKmh = float64(chosenEdge.SpeedMotorcycle)
+	case routing.ProfileTruck:
+		speedKmh = float64(chosenEdge.SpeedHGV)
+	case routing.ProfileBicycle:
+		speedKmh = float64(chosenEdge.SpeedBicycle)
+	case routing.ProfileWalk:
+		speedKmh = float64(chosenEdge.SpeedWalk)
+	default:
+		speedKmh = float64(chosenEdge.SpeedCar)
+	}
+	if speedKmh <= 0 {
+		speedKmh = 30.0
+	}
+	speedMps := speedKmh * 1000.0 / 3600.0
+	durSec := dist / speedMps
+
+	bearing := routing.CalculateBearing(pts[0], pts[1])
+	roadName := chosenEdge.RoadName
+	if roadName == "" {
+		roadName = "Unnamed Road"
+	}
+
+	steps := []routing.RouteLegStep{
+		{
+			Instruction:     "Depart on " + roadName,
+			RoadName:        roadName,
+			RoadID:          chosenEdge.RoadID,
+			DistanceMeters:  math.Round(dist*10) / 10,
+			DurationSeconds: math.Round(durSec*10) / 10,
+			Weight:          math.Round(durSec*10) / 10,
+			Maneuver: routing.StepManeuver{
+				Type:          "depart",
+				BearingBefore: 0,
+				BearingAfter:  math.Round(bearing),
+				Location:      [2]float64{pts[0].Lng, pts[0].Lat},
+			},
+		},
+		{
+			Instruction:     "Arrive at your destination",
+			RoadName:        "",
+			DistanceMeters:  0,
+			DurationSeconds: 0,
+			Weight:          0,
+			Maneuver: routing.StepManeuver{
+				Type:          "arrive",
+				BearingBefore: math.Round(bearing),
+				BearingAfter:  0,
+				Location:      [2]float64{pts[len(pts)-1].Lng, pts[len(pts)-1].Lat},
+			},
+		},
+	}
+
+	return &routing.RouteResult{
+		TotalDistanceMeters:  math.Round(dist*10) / 10,
+		TotalDurationSeconds: math.Round(durSec*10) / 10,
+		Geometry:             pts,
+		Summary:              "via " + roadName,
+		Steps:                steps,
+	}, true
+}
+
 // stitchCompleteRouteGeometry connects the route seamlessly from the Origin pin,
 // along the road network up to the snapped destination point, and straight into the Destination pin.
 func stitchCompleteRouteGeometry(
@@ -651,7 +904,15 @@ func stitchCompleteRouteGeometry(
 			completeGeom = append(completeGeom, rRes.Geometry[1:]...)
 		}
 	} else {
-		completeGeom = append(completeGeom, rRes.Geometry...)
+		// Avoid duplicate start point if completeGeom already has startSnap
+		if len(completeGeom) > 0 && len(rRes.Geometry) > 0 &&
+			completeGeom[len(completeGeom)-1].DistanceTo(rRes.Geometry[0]) <= 1.5 {
+			if len(rRes.Geometry) > 1 {
+				completeGeom = append(completeGeom, rRes.Geometry[1:]...)
+			}
+		} else {
+			completeGeom = append(completeGeom, rRes.Geometry...)
+		}
 	}
 
 	// Prepend departure step for the start road if distance is meaningful
@@ -727,6 +988,14 @@ func stitchCompleteRouteGeometry(
 	// 4. Snapped End Point -> Exact Destination Pin (Pink Marker)
 	if endSnap.SnappedPoint.DistanceTo(destPt) > 1.0 {
 		completeGeom = append(completeGeom, destPt)
+	}
+
+	// Update arrive step maneuver location to destination pin
+	if len(rRes.Steps) > 0 {
+		lastStep := &rRes.Steps[len(rRes.Steps)-1]
+		if lastStep.Maneuver.Type == "arrive" {
+			lastStep.Maneuver.Location = [2]float64{destPt.Lng, destPt.Lat}
+		}
 	}
 
 	// Recalculate full distance including access to pins, start edge, and end edge partials

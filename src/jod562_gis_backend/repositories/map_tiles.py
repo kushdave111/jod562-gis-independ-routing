@@ -139,6 +139,7 @@ _CANONICAL_LAYERS: dict[str, dict[str, Any]] = {
     },
     "roads": {
         "table": "road_networks",
+        "sql_table": "road_networks_live",
         "description": "Road network edges with classification and routing attributes",
         "minzoom": 4,
         "maxzoom": 22,
@@ -336,7 +337,7 @@ class MapTileRepository:
         if not cfg or z < cfg["minzoom"] or z > cfg["maxzoom"]:
             return b""
 
-        table = cfg["table"]
+        table = cfg.get("sql_table", cfg["table"])
         props_str = ", ".join(f't."{p}"' for p in cfg["properties"])
         tol = get_simplification_tolerance(z)
         geom_expr = _build_geom_expression(layer_key, tol)
@@ -382,7 +383,7 @@ class MapTileRepository:
 
         for k in active_layers:
             cfg = LAYER_MAPPINGS[k]
-            table = cfg["table"]
+            table = cfg.get("sql_table", cfg["table"])
             props_str = ", ".join(f't."{p}"' for p in cfg["properties"])
             geom_expr = _build_geom_expression(k, tol)
             filter_clause = _build_filter_clause(k, z)

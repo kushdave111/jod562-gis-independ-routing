@@ -1,13 +1,21 @@
+from datetime import date
+from decimal import Decimal
+
 from geoalchemy2 import Geometry
 from geoalchemy2.elements import WKBElement
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
+    Date,
     Float,
     Index,
     Integer,
+    Numeric,
     PrimaryKeyConstraint,
     String,
+    Text,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -63,6 +71,33 @@ class RoadNetwork(GISAuditMixin, Base):
         Geometry("MULTILINESTRING", srid=4326, spatial_index=False), nullable=False
     )
 
+    # Roads use 'live' (migration u1v2w3x4y5z6 merged 'active' into it); other GIS tables keep 'active'.
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default=text("'live'")
+    )
+
+    # Extended road routing and elevation attributes (aligned with 10.10.0.1 schema)
+    max_height_m: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    max_weight_t: Mapped[Decimal | None] = mapped_column(Numeric(7, 2), nullable=True)
+    max_axle_load_t: Mapped[Decimal | None] = mapped_column(
+        Numeric(7, 2), nullable=True
+    )
+    max_length_m: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    hgv: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hgv_conditional: Mapped[str | None] = mapped_column(Text, nullable=True)
+    toll_fee_class: Mapped[str | None] = mapped_column(Text, nullable=True)
+    vertical_layer: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, server_default="0"
+    )
+    is_service_under_flyover: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True, server_default="false"
+    )
+    uturn_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    data_origin: Mapped[str | None] = mapped_column(
+        Text, nullable=True, server_default="'proprietary'"
+    )
+    source_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+
 
 class TurnRestrictionRuleLine(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
     __tablename__ = "turn_restriction_rules_lines"
@@ -80,6 +115,33 @@ class TurnRestrictionRuleLine(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
     geom: Mapped[WKBElement] = mapped_column(
         Geometry("MULTILINESTRING", srid=4326, spatial_index=False), nullable=False
     )
+
+    # Roads use 'live' (migration u1v2w3x4y5z6 merged 'active' into it); other GIS tables keep 'active'.
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default=text("'live'")
+    )
+
+    # Extended road routing and elevation attributes (aligned with 10.10.0.1 schema)
+    max_height_m: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    max_weight_t: Mapped[Decimal | None] = mapped_column(Numeric(7, 2), nullable=True)
+    max_axle_load_t: Mapped[Decimal | None] = mapped_column(
+        Numeric(7, 2), nullable=True
+    )
+    max_length_m: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    hgv: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hgv_conditional: Mapped[str | None] = mapped_column(Text, nullable=True)
+    toll_fee_class: Mapped[str | None] = mapped_column(Text, nullable=True)
+    vertical_layer: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, server_default="0"
+    )
+    is_service_under_flyover: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True, server_default="false"
+    )
+    uturn_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    data_origin: Mapped[str | None] = mapped_column(
+        Text, nullable=True, server_default="'proprietary'"
+    )
+    source_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class TurnRestrictionRulePoint(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
@@ -136,6 +198,33 @@ class RailNetwork(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
     geom: Mapped[WKBElement] = mapped_column(
         Geometry("MULTILINESTRING", srid=4326, spatial_index=False), nullable=False
     )
+
+    # Roads use 'live' (migration u1v2w3x4y5z6 merged 'active' into it); other GIS tables keep 'active'.
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default=text("'live'")
+    )
+
+    # Extended road routing and elevation attributes (aligned with 10.10.0.1 schema)
+    max_height_m: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    max_weight_t: Mapped[Decimal | None] = mapped_column(Numeric(7, 2), nullable=True)
+    max_axle_load_t: Mapped[Decimal | None] = mapped_column(
+        Numeric(7, 2), nullable=True
+    )
+    max_length_m: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    hgv: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hgv_conditional: Mapped[str | None] = mapped_column(Text, nullable=True)
+    toll_fee_class: Mapped[str | None] = mapped_column(Text, nullable=True)
+    vertical_layer: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, server_default="0"
+    )
+    is_service_under_flyover: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True, server_default="false"
+    )
+    uturn_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    data_origin: Mapped[str | None] = mapped_column(
+        Text, nullable=True, server_default="'proprietary'"
+    )
+    source_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class BusStopUpbound(BigIntPrimaryKeyMixin, GISAuditMixin, Base):
